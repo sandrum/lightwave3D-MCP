@@ -3721,3 +3721,38 @@ A side finding from this session's setup: after the reload that picked up
 the new ring code, Final_Render's earlier path/format settings read as
 defaults. Whether the reload, the closed panel or something else reset
 them wasn't determined.
+
+
+## Dialog handling (ROADMAP4.md category 12)
+
+`AlertLevel(level)` and `AutoConfirm(on_off)` were suspected to stop the
+modal dialogs that have blocked Layout. Neither was in any doc.
+
+- `AlertLevel` is the Alert Level dropdown on Preferences > Display. Cycling
+  it by hand logged `AlertLevel 2, 0, 2, 0, 2, 1, 2` in Cmd History, and
+  the field ended on Low after a `2`, so 0 = High, 1 = Medium, 2 = Low
+  (the list order on screen is High, Medium, Low). Confirmed by the user.
+- `AutoConfirm` has no control on any Preferences tab (checked all seven).
+
+Live tests, one dialog at a time, with the user reporting each result:
+
+| Dialog | High | Low | AutoConfirm 1 (Low) |
+| --- | --- | --- | --- |
+| "This option does not apply to the current light type" (`LightFalloffType 1` on a Distant light) | appears | gone | - |
+| Load an object from outside the Content Directory | none | none | - |
+| "Change Content Directory?" (load a saved scene from outside it) | appears | appears | gone |
+
+So Alert Level hides error alerts and not confirmation questions, and
+`AutoConfirm 1` handles the questions. Loading an object does not raise the
+content directory question at all on this machine (ROADMAP2 said it did).
+
+Side effect of `AutoConfirm 1`: it answers Yes, so the scene load also set
+the Content Directory to the scene's folder. It was set back with
+`ContentDirectory`. The scene was cleared, the test file deleted, and
+`AutoConfirm 0` / `AlertLevel 1` (Medium) sent afterwards. Neither setting
+has a reader, so the "before" values are assumed (the Preferences tab
+showed Medium; auto-confirm off was never read).
+
+Shipped as `lw_set_dialog_handling`. The refusals that exist to avoid
+dialogs (setting Image Cache, the GPU noise filter...) were not relaxed:
+they would need re-testing with these settings on.

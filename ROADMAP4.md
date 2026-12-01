@@ -191,10 +191,11 @@ dialogs, so it needs careful staging.
 `FasterBones`, `NumLimitedBones`, `BoneNormalization`,
 `AddBoneRestLength`, `BoneMayaStyleDraw`.
 
-### 12. Dialog handling - small but useful
-`AutoConfirm` and `AlertLevel` might stop LightWave popping the modal
-dialogs that have blocked Layout several times. If one of them works,
-it could make several current refusals unnecessary.
+### 12. Dialog handling - DONE
+`lw_set_dialog_handling` wraps `AlertLevel` (hides error alerts at Low)
+and `AutoConfirm` (answers confirmation questions, Yes). Both confirmed
+live; see PLAN.md "Dialog handling". Open: re-test the refusals that
+exist to avoid dialogs (Image Cache, GPU noise filter) with these on.
 
 ### 13. Previews - low
 `MakePreview`, `PlayPreview`, `FreePreview`, `LoadPreview`,

@@ -28,6 +28,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
+| `lw_set_dialog_handling(alert_level=, auto_confirm=)` | Stop some dialogs blocking Layout: `alert_level` high/medium/low, `auto_confirm` answers confirmation questions for you (Yes). |
 | `lw_get_content_directories()` | Read every Preferences > Paths folder (and Content, Temp, Plugins...), by LightWave's internal names. |
 | `lw_set_content_type_directory(content_type, dirname)` | Set one Paths folder ("Objects", "Scenes", "Vertex Cache", ...); reads it back. Refuses the four LightWave ignores. |
 
@@ -242,6 +243,13 @@ this is distilled from.
 - `lw_run_command` - generic passthrough to any of the ~800 native
   commands in `lwcommandport/layout/__init__.py`. One-way, no
   confirmation LightWave accepted it, just that it was sent.
+- **Dialog handling** - `lw_set_dialog_handling(alert_level=, auto_confirm=)`
+  wraps `AlertLevel` (the Alert Level dropdown on Preferences > Display;
+  0 = High, 1 = Medium, 2 = Low) and `AutoConfirm`. At Low the "option does
+  not apply to the current light type" error dialog stops appearing; the
+  "Change Content Directory?" question does not. `AutoConfirm 1` stops that
+  question and answers Yes, so the load also moves the Content Directory.
+  Neither setting can be read back, and both are Preferences that persist.
 - `lw_set_content_directory(path)` (ROADMAP3.md item 1) - wraps the
   native `ContentDirectory(dirname)` command. Confirmed live this fully
   closes the Content Directory dialog gap noted above: called with the

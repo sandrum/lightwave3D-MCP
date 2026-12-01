@@ -205,3 +205,29 @@ def test_unknown_content_type_is_refused(server, fake_layout, fake_query):
     assert "unknown content type" in reply(server.lw_set_content_type_directory("Bogus", "C:/x"))["error"]
     assert fake_layout.calls == []
 
+
+
+# --- dialog handling ------------------------------------------------------
+
+def test_alert_level_names_map_to_confirmed_numbers(server, fake_layout):
+    for name, number in (("high", 0), ("medium", 1), ("Low", 2)):
+        fake_layout.calls[:] = []
+        server.lw_set_dialog_handling(alert_level=name)
+        assert fake_layout.calls == ["AlertLevel %d" % number]
+
+
+def test_auto_confirm_sends_one_or_zero(server, fake_layout):
+    server.lw_set_dialog_handling(auto_confirm=True)
+    server.lw_set_dialog_handling(auto_confirm=False)
+    assert fake_layout.calls == ["AutoConfirm 1", "AutoConfirm 0"]
+
+
+def test_both_settings_are_sent_in_order(server, fake_layout):
+    server.lw_set_dialog_handling(alert_level="low", auto_confirm=True)
+    assert fake_layout.calls == ["AlertLevel 2", "AutoConfirm 1"]
+
+
+def test_bad_alert_level_or_nothing_sends_nothing(server, fake_layout):
+    assert "error" in reply(server.lw_set_dialog_handling(alert_level="loud"))
+    assert "error" in reply(server.lw_set_dialog_handling())
+    assert fake_layout.calls == []

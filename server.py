@@ -184,6 +184,49 @@ def lw_create_null(name: str = "MCP_Null") -> str:
         return json.dumps({"error": str(exc)})
 
 
+_ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
+
+
+@mcp.tool()
+def lw_set_dialog_handling(alert_level: str = None, auto_confirm: bool = None) -> str:
+    """Control which dialogs LightWave pops up, so a command doesn't leave
+    Layout blocked on a click. Wraps AlertLevel and AutoConfirm; either
+    can be given on its own.
+
+    `alert_level` is "high", "medium" or "low" - the Alert Level dropdown
+    on Edit > Preferences > Display (sent as 0/1/2, matched against Cmd
+    History). Confirmed live: at "low" the error dialog "This option does
+    not apply to the current light type" no longer appears, at "high" it
+    does. "low" did NOT stop the "Change Content Directory?" question.
+
+    `auto_confirm=True` (AutoConfirm 1) did stop that question - and it
+    answers Yes for you: loading a scene from another folder then also
+    moves the Content Directory there. Confirmed live; use
+    lw_set_content_directory afterwards to put it back.
+
+    Neither setting can be read back, and both are Preferences, so they
+    stay until set again. Layout's default here is "medium" with
+    auto-confirm off."""
+    if alert_level is None and auto_confirm is None:
+        return json.dumps({"error": "nothing to set"})
+    if alert_level is not None and str(alert_level).lower() not in _ALERT_LEVELS:
+        return json.dumps({"error": "alert_level must be high, medium or low"})
+    try:
+        lw = _layout()
+        sent = []
+        if alert_level is not None:
+            value = _ALERT_LEVELS[str(alert_level).lower()]
+            lw.AlertLevel(value)
+            sent.append("AlertLevel %d" % value)
+            time.sleep(0.3)
+        if auto_confirm is not None:
+            lw.AutoConfirm(1 if auto_confirm else 0)
+            sent.append("AutoConfirm %d" % (1 if auto_confirm else 0))
+        return json.dumps({"result": "sent " + ", ".join(sent)})
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+
+
 @mcp.tool()
 def lw_set_content_directory(path: str) -> str:
     """Set LightWave's Content Directory (ROADMAP3.md item 1). Wraps the
