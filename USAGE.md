@@ -32,6 +32,9 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_go_to_frame(target)` | Move the playhead: a frame number, or first/last/next/previous/next_key/previous_key. |
 | `lw_set_scene_timing(fps=, first_frame=, last_frame=, frame_step=)` | Set the frame rate, range and Step; reads the timing back. |
 | `lw_delete_key(item, frame)` | Delete the keys at one frame of an item (converts frames to the seconds DeleteKey wants). |
+| `lw_offset_item(item, position=, rotation=, scale=)` | Move/turn/scale an item BY an amount from where it is now and key it at the playhead. |
+| `lw_save_motion(item, filename)` | Save an item's keys to a .mot file. |
+| `lw_load_motion(item, filename)` | Load a .mot file onto an item, replacing its keys. |
 | `lw_set_auto_key(enabled)` | Turn Auto Key on/off; while on, setting a transform makes a key. |
 | `lw_select(mode, name=)` | Change the selection (by name, parent/child/siblings, first/last/next/previous, all objects/lights/cameras/bones) and report it. |
 | `lw_delete_item(item, auto_confirm=)` | DELETE an object, light, camera or bone; deleting an object also deletes its children. Reports everything removed. |
@@ -263,6 +266,17 @@ this is distilled from.
   30 s = frame 900), so the tool converts with the frame rate. `AutoKey 0/1`
   is the Auto Key checkbox: off, moving an item made no key; on, it made
   one. Changing the frame rate leaves the playhead's frame number alone.
+- **Transforms and keys** - `CreateKey` takes SECONDS (like `DeleteKey`), so
+  `lw_set_keyframe` converts the frame with the frame rate; before that fix
+  it left a stray key at `frame` seconds on every channel. With Auto Key
+  off, a changed position/rotation/scale is only a temporary value, lost
+  when the playhead moves, so `lw_offset_item` creates a key. `AddScale`
+  adds, it doesn't multiply. Parent in Place is on in this install's
+  Preferences, so `ParentItem` (`lw_set_parent`) rewrites the child's local
+  rotation and scale to keep it where it was.
+- **Motion files** - `lw_save_motion` / `lw_load_motion` (`SaveMotion` /
+  `LoadMotion`): a keyed null saved a 948-byte LWMO file, and loading it onto
+  another null reproduced its keys.
 - **Selection and deleting** - `lw_select`, `lw_delete_item`,
   `lw_clear_items`. Selection is kept per kind: a current object, light and
   camera are all selected at once and selecting an object leaves the others.
@@ -426,10 +440,10 @@ this is distilled from.
   `lw_get_hierarchy`'s bone traversal used. Confirmed live two ways: a
   static Null showed all 9 channels with one implicit key each at frame
   0 (real LightWave defaults); a Null keyframed at frames 0 and 30
-  showed the real multi-key data, and surfaced a new,
-  previously-unobservable behavior - every channel gets an automatic
-  extra key at the scene's end frame, and a channel whose value never
-  actually changed only gets that bonus key, not a redundant real one.
+  showed the real multi-key data plus a stray key at frame 900 on every
+  channel. That was a bug in `lw_set_keyframe`, not LightWave behaviour:
+  `CreateKey` takes seconds and was given the frame (fixed; see PLAN.md
+  "Animation and motion, part 2").
   `shape` is the raw `LWKEY_SHAPE` integer (no confirmed name mapping
   established). See `PLAN.md` "Keyframe/envelope reading" for the full
   staged investigation.

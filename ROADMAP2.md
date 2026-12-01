@@ -321,14 +321,12 @@ documented crash (`LWChannelInfo`/`nextGroup`).
    9 channels with one implicit key each at frame 0 (real LightWave
    defaults - Position 0.0, Rotation 0.0, Scale 1.0). A Null keyframed at
    frames 0 and 30 (position only, via `lw_set_keyframe`) correctly
-   showed the real multi-key data, and surfaced a new,
-   previously-unobservable LightWave behavior in the process: every
-   channel also gets an automatic extra key at the scene's configured
-   end frame, and a channel whose value never actually changed between
-   the two keyframe calls (Rotation/Scale here) gets only that end-frame
-   key, not a redundant real one - LightWave's `CreateKey` appears to
-   skip adding a keyframe when the value hasn't moved. See `PLAN.md`
-   "Keyframe/envelope reading" for the complete staged investigation.
+   showed the real multi-key data, plus a stray key at frame 900 on every
+   channel. (Corrected later: that was not LightWave bookending the scene.
+   `lw_set_keyframe` passed the frame to `CreateKey`, which takes seconds,
+   so it keyed 30 s; see `PLAN.md` "Animation and motion, part 2".) See
+   `PLAN.md` "Keyframe/envelope reading" for the complete staged
+   investigation.
 
 ## Status: all 9 items done
 

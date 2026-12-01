@@ -721,6 +721,135 @@ def lw_set_auto_key(enabled: bool) -> str:
     return json.dumps({"result": "sent AutoKey %d" % (1 if enabled else 0)})
 
 
+def _host_is_local():
+    return str(HOST).lower() in ("localhost", "127.0.0.1", "::1")
+
+
+def _channel_key_frames(name):
+    reply = _query("get_channels", name)
+    if "result" not in reply:
+        return None
+    keyed = set()
+    for channel in reply["result"].get("channels", []):
+        keyed.update(k["frame"] for k in channel.get("keys", []))
+    return sorted(keyed)
+
+
+@mcp.tool()
+def lw_offset_item(item: str, position: list = None, rotation: list = None,
+                   scale: list = None) -> str:
+    """Move, turn or scale an item BY an amount from where it is now, and
+    key it at the playhead. `position` and `scale` are [x, y, z] amounts
+    added to the current values (AddPosition, AddScale), `rotation` is
+    [heading, pitch, bank] in degrees added to the current rotation
+    (AddRotation). The item is selected by numeric ID, then CreateKey is
+    sent at the playhead's time so the change sticks.
+
+    Confirmed live: AddPosition 1 1 1 after Position 1 2 3 gave (2, 3, 4),
+    AddRotation 5 5 5 after 10 20 30 gave 15 25 35, and AddScale 1 1 1
+    after Scale 2 gave 3 - scale is ADDED, not multiplied. Without a key
+    (Auto Key off) a changed transform is only a temporary value that is
+    lost when the playhead moves, which is why this creates one. Returns
+    the item's transform read back (rotation in degrees; evaluated at the
+    playhead)."""
+    for label, value in (("position", position), ("rotation", rotation), ("scale", scale)):
+        if value is not None and (not isinstance(value, (list, tuple)) or len(value) != 3
+                                  or not all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                                             for v in value)):
+            return json.dumps({"error": "%s must be three numbers" % label})
+    if position is None and rotation is None and scale is None:
+        return json.dumps({"error": "nothing to change"})
+    timing = _timing()
+    if timing is None:
+        return json.dumps({"error": "could not read the scene timing"})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.4)
+        if position is not None:
+            lw.AddPosition(*position)
+            time.sleep(0.3)
+        if rotation is not None:
+            lw.AddRotation(*rotation)
+            time.sleep(0.3)
+        if scale is not None:
+            lw.AddScale(*scale)
+            time.sleep(0.3)
+        lw.CreateKey(timing["time"])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.8)
+    result = {"id": item_id, "keyed_at_frame": timing["frame"]}
+    if not item.isdigit():
+        now = _query("get_transform", item)
+        if "result" in now:
+            data = now["result"]
+            result["position"] = data.get("position")
+            result["rotation_degrees"] = [v * 180.0 / 3.141592653589793
+                                          for v in data.get("rotation", [])]
+            result["scale"] = data.get("scale")
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_save_motion(item: str, filename: str) -> str:
+    """Save an item's motion (its keyframes on all nine channels) to a
+    .mot file (SaveMotion, on the item selected by numeric ID). `filename`
+    is an absolute path on the machine LightWave runs on. Confirmed live:
+    a keyed null saved a 948-byte LWMO file. When LightWave runs on this
+    machine the result says whether the file now exists."""
+    if not filename or not str(filename).strip():
+        return json.dumps({"error": "filename is empty"})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.5)
+        lw.SaveMotion(filename)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(1.2)
+    result = {"sent": "SaveMotion %s" % filename, "id": item_id}
+    if _host_is_local():
+        result["file_written"] = os.path.exists(filename)
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_load_motion(item: str, filename: str) -> str:
+    """Load a .mot motion file onto an item (LoadMotion, on the item
+    selected by numeric ID), replacing its keys. Confirmed live: a null
+    with one key took on a saved null's keys at frames 0 and 30. Returns
+    the frames that now have keys. Refuses a missing file when LightWave
+    runs on this machine."""
+    if not filename or not str(filename).strip():
+        return json.dumps({"error": "filename is empty"})
+    if _host_is_local() and not os.path.isfile(filename):
+        return json.dumps({"error": "no such file: %s" % filename})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.5)
+        lw.LoadMotion(filename)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(1.2)
+    result = {"sent": "LoadMotion %s" % filename, "id": item_id}
+    if not item.isdigit():
+        frames = _channel_key_frames(item)
+        if frames is not None:
+            result["frames_with_keys"] = frames
+    return json.dumps({"result": result})
+
+
 _ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -1081,19 +1210,39 @@ def lw_set_keyframe(name: str, frame: int, position: list = None, rotation: list
     note this is a different unit than the read-path's lw_get_transform,
     which reports rotation in radians per the LWItemInfo SDK global).
     Uses the native SelectItem/GoToFrame/Position/Rotation/Scale/CreateKey
-    commands - all proven-reachable via lw_run_command already."""
+    commands - all proven-reachable via lw_run_command already.
+
+    CreateKey takes SECONDS, not a frame (confirmed live with Auto Key
+    off: CreateKey 30 made a key at 30 s = frame 900, CreateKey 1.0 made the
+    frame-30 key), so the frame is converted with the scene's frame rate.
+    Earlier versions passed the frame straight through, which left a stray
+    key at `frame` seconds on every channel. The item is selected by
+    numeric ID, with short pauses so the one-way commands arrive in order."""
+    timing = _timing()
+    if timing is None or not timing.get("fps"):
+        return json.dumps({"error": "could not read the frame rate"})
+    item_id, id_resp = _resolve_item_id(name)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    seconds = float(frame) / timing["fps"]
     lw = _layout()
     try:
-        lw.SelectItem(name)
+        lw.SelectItem(item_id)
+        time.sleep(0.3)
         lw.GoToFrame(frame)
+        time.sleep(0.3)
         if position is not None:
             lw.Position(*position)
+            time.sleep(0.2)
         if rotation is not None:
             lw.Rotation(*rotation)
+            time.sleep(0.2)
         if scale is not None:
             lw.Scale(*scale)
-        lw.CreateKey(frame)
-        return json.dumps({"result": "keyframed %s at frame %d" % (name, frame)})
+            time.sleep(0.2)
+        lw.CreateKey(seconds)
+        return json.dumps({"result": "keyframed %s at frame %d" % (name, frame),
+                           "key_time_seconds": seconds})
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"error": str(exc)})
 
@@ -1402,15 +1551,15 @@ def lw_get_channels(name: str) -> str:
     (Position 0.0, Rotation 0.0, Scale 1.0 - LightWave's real defaults).
     A Null keyframed via lw_set_keyframe at frames 0 and 30 (position
     only) correctly showed the real multi-key data - and surfaced a
-    new, previously-unobservable LightWave behavior: every
-    channel also got an extra key at the scene's configured end frame
-    (holding its last value), and channels whose value never actually
-    changed between the two lw_set_keyframe calls (Rotation/Scale) got
-    only that end-frame key, not a redundant real one at frame 30 -
-    LightWave's CreateKey appears to skip adding a keyframe when the
-    value hasn't changed. This was invisible before this tool existed,
-    since lw_get_transform can only sample a value, never see whether a
-    real key exists at a given frame."""
+    odd result: every channel also had a key at frame 900, and the
+    Rotation/Scale channels had ONLY that one. That was not LightWave
+    bookending the scene range: lw_set_keyframe passed the frame to
+    CreateKey, which takes seconds, so CreateKey 30 keyed every channel at
+    30 s (frame 900 at 30 fps); the frame-30 key on Position came from
+    Auto Key, which only keys channels that changed. Fixed in
+    lw_set_keyframe (PLAN.md "Animation and motion, part 2"). This was
+    invisible before this tool existed, since lw_get_transform can only
+    sample a value, never see whether a real key exists at a given frame."""
     return json.dumps(_query("get_channels", name))
 
 

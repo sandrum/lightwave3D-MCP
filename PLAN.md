@@ -1864,7 +1864,10 @@ for Position.X/Y/Z (three keys each: frame 0, frame 30, and a bonus
 key - see below) - and surfaced a new, previously-
 unobservable LightWave behavior in the process:
 
-- Every channel, including ones never explicitly touched, got an extra
+- (CORRECTED - see "Animation and motion, part 2": the frame-900 key was
+  `lw_set_keyframe` passing 30 to `CreateKey`, which takes seconds. Not
+  LightWave bookending the scene.) Every channel, including ones never
+  explicitly touched, got an extra
   key at `frame 900` (30 seconds at this scene's 30fps) - the scene's
   configured end frame - holding whatever its last value was. This
   looks like LightWave automatically bookending any keyed item's
@@ -3881,3 +3884,65 @@ commands below were checked against.
 Tools: `lw_get_scene_timing`, `lw_go_to_frame`, `lw_set_scene_timing`
 (refuses a backwards range before sending, and orders the sends so the
 range never goes backwards in between), `lw_delete_key`, `lw_set_auto_key`.
+
+
+## Animation and motion, part 2: a CreateKey bug, and transforms
+
+**`CreateKey` takes seconds, and `lw_set_keyframe` gave it frames.** Found
+while checking what `lw_get_channels` showed on a null keyed at frames 0
+and 20. With Auto Key off (so only `CreateKey` can make keys), a null at
+frame 30 with `Position 5 0 0`:
+
+- `CreateKey 30` -> a key at frame 900 (30 s), value 5.
+- `CreateKey 1.0` -> the key at frame 30.
+
+So every earlier `lw_set_keyframe(frame=N)` left a stray key on every
+channel at N seconds (frame 900 for N = 30 at 30 fps), and the frame-30 key
+people saw came from Auto Key, which only keys channels that changed. That
+also explains the old "Rotation/Scale only get the end-frame key" note
+(CreateKey keyed all nine channels at 30 s; Auto Key keyed Position only at
+frame 30). The earlier explanation - LightWave bookending the scene range -
+was wrong. With Auto Key off, `lw_set_keyframe` would have made no key at
+the intended frame at all.
+
+Fixed: `lw_set_keyframe` converts the frame to seconds with the scene's
+frame rate, selects by numeric ID instead of name, and pauses briefly
+between its one-way commands. The passages that gave the old explanation
+(ROADMAP2.md, USAGE.md, `lw_get_channels`' docstring, and one bullet above)
+were corrected. No existing test covered it.
+
+**Transforms.** `Position`, `Rotation`, `Scale` and the relative
+`AddPosition`, `AddRotation`, `AddScale` all worked, checked against
+`lw_get_transform` (rotation in degrees on write, radians on read).
+`AddScale 1 1 1` after `Scale 2 2 2` gave 3, so it adds, it doesn't
+multiply. Two things worth knowing:
+
+- With Auto Key off, a transform you set is a temporary value: it read back
+  right away, but was gone after moving the playhead and back, and a
+  `SaveMotion` taken then held zeros. Setting a transform only sticks if
+  Auto Key is on or a key is created.
+- Parent in Place is ON in this install's Preferences (Gen tab), so
+  `ParentItem` rewrote the child's local rotation and scale to keep it in
+  place: a child at rotation 0 / scale 1 came out at about (1.5, -28.9,
+  -32.0) degrees and 0.33. `lw_set_parent` therefore changes the child's
+  local transform. `ParentInPlace` is a bare toggle with no read.
+- `PositionItemWorld(state)` made no visible difference (a child's local
+  position stayed 0 with state 1). Its meaning is unknown and needs Cmd
+  History from the UI. `PositionItem`/`RotationItem`/`ScaleItem(itemid)`
+  weren't tried for the same reason.
+
+**Motion files.** `SaveMotion <path>` on a keyed null wrote an LWMO file
+(948 bytes, nine `Envelope` channels with their keys); `LoadMotion <path>`
+on a fresh null gave it the same keys (frames 0 and 30, values 0 and 5).
+An unkeyed null's saved motion holds zeros, which is how the Auto Key
+finding above showed up.
+
+**Relative moves.** `lw_offset_item` adds an amount and creates a key at the
+playhead. On `H_Null` (keys 0 -> 0, 30 -> 5) an offset of +1 at frame 15
+keyed 3.5 there (the evaluated 2.5 plus 1) and 10 degrees of heading.
+
+Tools: `lw_offset_item`, `lw_save_motion`, `lw_load_motion`, and the fixed
+`lw_set_keyframe`. Not done from the category: `SetTCB` (the key read has no
+tension/continuity/bias), `AddEnvelope`/`RemoveEnvelope` (channel names
+unknown, want Cmd History), the absolute/world position commands, pivots,
+paths (`SplineItem` etc.), per-channel limits and IK, `FractionalFrames`.
