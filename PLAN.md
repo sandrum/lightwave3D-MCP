@@ -3796,3 +3796,54 @@ Tools: `lw_add_item`, `lw_clone_item`, `lw_rename_item`,
 `lw_set_light_type`. Not done from the category: `Mirror`,
 `ReplaceWithObject`, `ReplaceObjectLayer`, `ReplaceWithNull`,
 `RenameLayer`/`RenameLayerID`, which need real geometry to test.
+
+
+## Selection and deleting (ROADMAP4.md category 2, second half)
+
+Tested on a throwaway scene, reading results back with `lw_get_selection`,
+`lw_get_scene_info` and `lw_get_hierarchy`. The user dismissed each dialog
+and read out its text.
+
+**Selection.**
+- Selection is per kind. A current object, light and camera can all be
+  selected at once; selecting an object leaves the light and camera alone.
+- `SelectByName` works on objects, lights and cameras. A name that doesn't
+  exist changes nothing and shows no dialog. `SelectByPartialName` picks the
+  first match only.
+- `SelectAllObjects`/`SelectAllLights`/`SelectAllCameras` add to the
+  selection, and a leftover multi-selection survived a following
+  `SelectByName` (my first round of results was muddied by that; `SelectItem
+  <id>` or a relative command clears it).
+- `SelectParent`, `SelectChild`, `NextSibling`, `PreviousSibling` replace the
+  selection with the related object; `NextSibling` on the last sibling stays
+  put. `NextItem`/`PreviousItem`/`FirstItem`/`LastItem` walk the scene order.
+- `SelectAllBones` with no bones popped "There are no bones in the current
+  object". I first wrote that it raised no error, which was wrong: I couldn't
+  see the dialog and Layout still answered reads. The user reported it.
+  Bones don't appear in the selection read.
+
+**Deleting.**
+- `ClearSelected` is the delete: it removes the item selected by
+  `SelectItem <id>` (object, light, camera or bone), and shows a
+  confirmation dialog the first time (the user's answer deleted it). It
+  acts on that one item, not on the rest of a multi-selection.
+- With `AutoConfirm 1` there is no dialog and the delete goes through.
+- Deleting a parent also deleted its child. Deleting a bone removed just
+  that bone.
+- Deleting the only light popped "There must be at least one light in the
+  scene." (an error alert, not a question: `AutoConfirm` didn't answer it,
+  the commands sent afterwards waited behind it, and everything ran once it
+  was dismissed). The only camera gives the same with "camera". The tool
+  checks the hierarchy first and refuses.
+- `ClearAllObjects` removed every object. `ClearAllLights`/`ClearAllCameras`
+  removed every extra and kept the first light and camera.
+- `ClearAllBones` removed only the current object's bones: with two objects
+  holding one bone each, the other object's bone stayed.
+- `AddBone` twice on one object gave IDs `40000002` and `40010002`, so a
+  bone's ID changes with its position in the object's chain.
+
+Tools: `lw_select`, `lw_delete_item`, `lw_clear_items`. `lw_delete_item`
+and `lw_clear_items` report what disappeared by comparing the hierarchy
+before and after. Not done: `EnableFromSelection`/`DisableFromSelection`
+(take an item ID, meaning unknown), `ClearSelected` on several selected
+items at once, and per-item state (lock, visibility, active).

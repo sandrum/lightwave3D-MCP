@@ -28,6 +28,9 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
+| `lw_select(mode, name=)` | Change the selection (by name, parent/child/siblings, first/last/next/previous, all objects/lights/cameras/bones) and report it. |
+| `lw_delete_item(item, auto_confirm=)` | DELETE an object, light, camera or bone; deleting an object also deletes its children. Reports everything removed. |
+| `lw_clear_items(kind, object=, auto_confirm=)` | DELETE all objects, lights, cameras, or one object's bones. Always keeps one light and one camera. |
 | `lw_add_item(kind, name=)` | Create a null, camera or light (distant/point/spot/linear/area); reports the names that appeared. |
 | `lw_clone_item(item, count=)` | Clone an object; reports the new names. |
 | `lw_rename_item(item, new_name)` | Rename an object, light, camera or bone (bones by numeric ID). |
@@ -247,6 +250,22 @@ this is distilled from.
 - `lw_run_command` - generic passthrough to any of the ~800 native
   commands in `lwcommandport/layout/__init__.py`. One-way, no
   confirmation LightWave accepted it, just that it was sent.
+- **Selection and deleting** - `lw_select`, `lw_delete_item`,
+  `lw_clear_items`. Selection is kept per kind: a current object, light and
+  camera are all selected at once and selecting an object leaves the others.
+  `SelectByName` works on all three kinds; a missing name does nothing. The
+  `SelectAll*` commands add to the selection; the relative ones (parent,
+  child, siblings, first/last/next/previous) replace it. `SelectAllBones`
+  pops "There are no bones in the current object" when there are none, so
+  the tool refuses without bones in the scene. Deleting is `SelectItem <id>`
+  then `ClearSelected` (which, despite sitting with the select commands,
+  deletes one item). It asks for confirmation, so the tools turn
+  `AutoConfirm` on for the call and off again (assumed to start off).
+  Deleting an object deletes its children too. The only light or camera
+  can't be deleted - Layout pops "There must be at least one light/camera
+  in the scene" - and the tool refuses first. `ClearAllLights`/
+  `ClearAllCameras` keep the first of each; `ClearAllBones` only clears the
+  current object's bones.
 - **Items: create, clone, rename, light type** - `lw_add_item`,
   `lw_clone_item`, `lw_rename_item`, `lw_set_light_type`. Each reads the
   scene back and reports what changed. LightWave keeps names unique within

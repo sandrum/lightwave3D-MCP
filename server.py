@@ -362,6 +362,203 @@ def lw_set_light_type(light: str, light_type: str) -> str:
     return json.dumps({"result": result})
 
 
+# Selection and deleting (ROADMAP4 category 2, second half).
+# mode -> (command, takes a name)
+_SELECT_MODES = {
+    "by_name": ("SelectByName", True),
+    "by_partial_name": ("SelectByPartialName", True),
+    "parent": ("SelectParent", False), "child": ("SelectChild", False),
+    "next_sibling": ("NextSibling", False), "previous_sibling": ("PreviousSibling", False),
+    "first": ("FirstItem", False), "last": ("LastItem", False),
+    "next": ("NextItem", False), "previous": ("PreviousItem", False),
+    "all_objects": ("SelectAllObjects", False), "all_lights": ("SelectAllLights", False),
+    "all_cameras": ("SelectAllCameras", False), "all_bones": ("SelectAllBones", False),
+}
+_CLEAR_COMMANDS = {"objects": "ClearAllObjects", "lights": "ClearAllLights",
+                   "cameras": "ClearAllCameras", "bones": "ClearAllBones"}
+
+
+def _hierarchy_rows():
+    """Every object, light and camera from lw_get_hierarchy, or None if the
+    read failed."""
+    reply = _query("get_hierarchy")
+    if "result" not in reply:
+        return None
+    return list(reply["result"].get("items", []))
+
+
+def _names_with_bones(rows):
+    names = []
+    for row in rows:
+        names.append(row.get("name"))
+        names.extend(b.get("name") for b in row.get("bones", []))
+    return names
+
+
+def _run_confirmed(auto_confirm, action):
+    """Run `action(lw)`, answering LightWave's confirmation dialog for it:
+    AutoConfirm 1 before, AutoConfirm 0 after (its default; the setting
+    can't be read back, so this assumes it was off)."""
+    lw = _layout()
+    if auto_confirm:
+        lw.AutoConfirm(1)
+        time.sleep(0.5)
+    try:
+        action(lw)
+    finally:
+        if auto_confirm:
+            time.sleep(0.3)
+            lw.AutoConfirm(0)
+
+
+@mcp.tool()
+def lw_select(mode: str, name: str = None) -> str:
+    """Change what is selected, then report the selection. `mode`:
+    by_name / by_partial_name (need `name`; partial picks the first match
+    only), parent, child, next_sibling, previous_sibling, first, last,
+    next, previous, all_objects, all_lights, all_cameras, all_bones.
+    These are SelectByName, SelectByPartialName, SelectParent, SelectChild,
+    NextSibling, PreviousSibling, FirstItem, LastItem, NextItem,
+    PreviousItem and the four SelectAll commands.
+
+    Confirmed live against lw_get_selection. Selection is tracked per kind:
+    a current object, light and camera can all be selected at once, and
+    selecting an object leaves the light and camera alone. by_name works
+    on objects, lights and cameras. A name that doesn't exist changes
+    nothing (no dialog). The relative modes (parent, child, siblings,
+    first/last/next/previous) replace the selection with the related
+    object, starting from the current object; next_sibling on the last
+    sibling stays put, and next/previous walk the scene's item order.
+    The all_* modes ADD to the selection and may leave an earlier
+    multi-selection in place - a later by-ID select or relative mode
+    clears it. all_bones is refused when the scene has no bones: with none
+    in the current object, Layout pops a "There are no bones in the
+    current object" dialog. Bones are not shown in the reported selection."""
+    key = str(mode).lower()
+    if key not in _SELECT_MODES:
+        return json.dumps({"error": "mode must be one of: " + ", ".join(_SELECT_MODES)})
+    command, needs_name = _SELECT_MODES[key]
+    name = (name or "").strip()
+    if needs_name and not name:
+        return json.dumps({"error": "%s needs a name" % key})
+    if key == "all_bones":
+        rows = _hierarchy_rows()
+        if rows is None:
+            return json.dumps({"error": "could not read the scene to check for bones"})
+        if not any(row.get("bones") for row in rows):
+            return json.dumps({"error": "the scene has no bones; Layout would pop a dialog"})
+    try:
+        lw = _layout()
+        if needs_name:
+            getattr(lw, command)(name)
+        else:
+            getattr(lw, command)()
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.9)
+    reply = _query("get_selection")
+    result = {"sent": ("%s %s" % (command, name)).strip()}
+    if "result" in reply:
+        result["selected"] = reply["result"].get("selected", [])
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_delete_item(item: str, auto_confirm: bool = True) -> str:
+    """DELETE one object, light, camera or bone: SelectItem by numeric ID,
+    then ClearSelected. `item` is a name or a numeric ID (bones by the ID
+    lw_get_hierarchy reports). The result lists everything that
+    disappeared, read from the scene.
+
+    Confirmed live on a null, a light, a camera and a bone. DELETING AN
+    OBJECT ALSO DELETES ITS CHILDREN: removing a parent took its child with
+    it. ClearSelected acts on the item selected by ID, not on the rest of a
+    multi-selection (Light, Camera and a second camera were selected and
+    survived).
+
+    The scene's only light can't be deleted: Layout pops "There must be at
+    least one light in the scene." (a blocking error, which AutoConfirm
+    doesn't answer), and "...at least one camera..." for the only camera -
+    both confirmed live. This refuses both up front.
+
+    LightWave asks for confirmation first, and a one-way command can't
+    answer it, so by default `auto_confirm=True` turns AutoConfirm on for
+    the delete and off again afterwards (it can't be read back; off is
+    assumed to be the starting state). With False, the dialog appears and
+    Layout waits for a click."""
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    before = _hierarchy_rows()
+    for prefix, kind, label in (("2", "LIGHT", "light"), ("3", "CAMERA", "camera")):
+        if item_id.startswith(prefix) and before is not None:
+            if sum(1 for row in before if row.get("type") == kind) <= 1:
+                return json.dumps({"error": "%s is the only %s in the scene, and Layout refuses "
+                                            "to delete it (a blocking dialog)" % (item, label)})
+
+    def action(lw):
+        lw.SelectItem(item_id)
+        time.sleep(0.6)
+        lw.ClearSelected()
+        time.sleep(1.8)
+
+    try:
+        _run_confirmed(auto_confirm, action)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    after = _hierarchy_rows()
+    result = {"sent": "SelectItem %s, ClearSelected" % item_id}
+    if before is None or after is None:
+        result["warning"] = "could not read the scene back"
+    else:
+        result["removed"] = _scene_diff(_names_with_bones(before), _names_with_bones(after))["renamed_or_removed"]
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_clear_items(kind: str, object: str = None, auto_confirm: bool = True) -> str:
+    """DELETE every item of a kind: `kind` is objects, lights, cameras or
+    bones (ClearAllObjects, ClearAllLights, ClearAllCameras, ClearAllBones).
+    Reports what disappeared.
+
+    Confirmed live: objects removed every object (children included);
+    lights and cameras removed every extra one but kept the first light and
+    the first camera, so a scene always keeps one of each. bones removes
+    only the bones of the CURRENT object, so `object` (a name or numeric
+    ID) is required for it and is selected first; another object's bones
+    were left alone. `auto_confirm` works as in lw_delete_item."""
+    key = str(kind).lower()
+    if key not in _CLEAR_COMMANDS:
+        return json.dumps({"error": "kind must be one of: " + ", ".join(_CLEAR_COMMANDS)})
+    object_id = None
+    if key == "bones":
+        if not object:
+            return json.dumps({"error": "bones needs `object`: ClearAllBones acts on the current object"})
+        object_id, id_resp = _resolve_item_id(object)
+        if object_id is None:
+            return json.dumps({"error": "could not resolve object", "detail": id_resp})
+    before = _hierarchy_rows()
+
+    def action(lw):
+        if object_id is not None:
+            lw.SelectItem(object_id)
+            time.sleep(0.6)
+        getattr(lw, _CLEAR_COMMANDS[key])()
+        time.sleep(2.0)
+
+    try:
+        _run_confirmed(auto_confirm, action)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    after = _hierarchy_rows()
+    result = {"sent": _CLEAR_COMMANDS[key]}
+    if before is None or after is None:
+        result["warning"] = "could not read the scene back"
+    else:
+        result["removed"] = _scene_diff(_names_with_bones(before), _names_with_bones(after))["renamed_or_removed"]
+    return json.dumps({"result": result})
+
+
 _ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
 
 

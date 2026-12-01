@@ -78,11 +78,13 @@ render tools don't control yet.
 `SaveBufferSet`, `SaveBufferSetPreset`, `LoadBufferSet`,
 `SyncBufferSet`, `RenderSelected`, `AutoFrameAdvance`.
 
-### 2. Item management and selection - high value (create/rename done)
+### 2. Item management and selection - high value (mostly done)
 Done: `lw_add_item`, `lw_clone_item`, `lw_rename_item`,
-`lw_set_light_type` (see PLAN.md "Item creation and naming"). Still
+`lw_set_light_type`, `lw_select`, `lw_delete_item`, `lw_clear_items` (see
+PLAN.md "Item creation and naming" and "Selection and deleting"). Still
 open: `Mirror`, the `Replace*` commands and layer renames (need real
-geometry), selection, delete and per-item state.
+geometry), `EnableFromSelection`/`DisableFromSelection`, and per-item
+state (lock, visibility, active, colour...).
 Basic scene editing that currently needs `lw_run_command` and guesswork.
 - Create: `AddCamera`, `AddDistantLight`, `AddSpotlight`,
   `AddLinearLight`, `AddAreaLight`, `Clone`, `Mirror`,
