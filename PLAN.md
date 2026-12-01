@@ -3756,3 +3756,43 @@ showed Medium; auto-confirm off was never read).
 Shipped as `lw_set_dialog_handling`. The refusals that exist to avoid
 dialogs (setting Image Cache, the GPU noise filter...) were not relaxed:
 they would need re-testing with these settings on.
+
+
+## Item creation and naming (ROADMAP4.md category 2, first half)
+
+Done on the default scene (Light, Camera), checking each result with the
+Layout reads (`lw_get_scene_info`, `lw_get_light_info`, `lw_get_hierarchy`)
+instead of Cmd History, since the scene itself answers.
+
+- **Create.** `AddCamera`, `AddPointLight`, `AddDistantLight`,
+  `AddSpotlight`, `AddLinearLight`, `AddAreaLight` and `AddNull` all work
+  with a name argument. The light types read back as Distant 0, Point 1,
+  Spot 2, Linear 3, Area 4. A name with spaces works as typed.
+- **Name clashes.** A second `Null_A` turned both into `Null_A (1)` and
+  `Null_A (2)`. Renaming a light onto an existing light's name did the
+  same. An object and a light can share a name with no renaming (a null
+  and a light were both `Live_Key`), so names are unique per kind.
+- **Rename.** `SelectItem <numeric id>` then `Rename <name>` renamed a
+  null, a light, a camera and a bone (bone ID `40000004` from
+  `lw_get_hierarchy`).
+- **Light type.** The bare `DistantLight`/`PointLight`/`Spotlight`/
+  `LinearLight`/`AreaLight` act on the selected light. One light cycled
+  through all five and the type read back correctly each time. The stub
+  has them bare and that is right.
+- **Clone.** `Clone 2` on a null made two clones and all three were
+  suffixed (1)/(2)/(3). `Clone 1` on `Null_A (1)` added `Null_A (3)`
+  without touching the original.
+- **`AddLight(type_name, name)`.** Sent with "Point" it popped a "Plug-in
+  Missing" dialog (Layout blocked until dismissed, the Ring listener timed
+  out meanwhile) and still created a light, of type -1. It takes a light
+  plug-in's name. Not wrapped.
+
+A bug in the first version of the tools: the new-name diff compared name
+lists, so a new null named like an existing light showed as "nothing
+created". It now counts occurrences; found by running the tool live, and
+covered by a unit test.
+
+Tools: `lw_add_item`, `lw_clone_item`, `lw_rename_item`,
+`lw_set_light_type`. Not done from the category: `Mirror`,
+`ReplaceWithObject`, `ReplaceObjectLayer`, `ReplaceWithNull`,
+`RenameLayer`/`RenameLayerID`, which need real geometry to test.

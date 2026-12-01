@@ -28,6 +28,10 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
+| `lw_add_item(kind, name=)` | Create a null, camera or light (distant/point/spot/linear/area); reports the names that appeared. |
+| `lw_clone_item(item, count=)` | Clone an object; reports the new names. |
+| `lw_rename_item(item, new_name)` | Rename an object, light, camera or bone (bones by numeric ID). |
+| `lw_set_light_type(light, light_type)` | Change a light between distant, point, spot, linear and area. |
 | `lw_set_dialog_handling(alert_level=, auto_confirm=)` | Stop some dialogs blocking Layout: `alert_level` high/medium/low, `auto_confirm` answers confirmation questions for you (Yes). |
 | `lw_get_content_directories()` | Read every Preferences > Paths folder (and Content, Temp, Plugins...), by LightWave's internal names. |
 | `lw_set_content_type_directory(content_type, dirname)` | Set one Paths folder ("Objects", "Scenes", "Vertex Cache", ...); reads it back. Refuses the four LightWave ignores. |
@@ -243,6 +247,16 @@ this is distilled from.
 - `lw_run_command` - generic passthrough to any of the ~800 native
   commands in `lwcommandport/layout/__init__.py`. One-way, no
   confirmation LightWave accepted it, just that it was sent.
+- **Items: create, clone, rename, light type** - `lw_add_item`,
+  `lw_clone_item`, `lw_rename_item`, `lw_set_light_type`. Each reads the
+  scene back and reports what changed. LightWave keeps names unique within
+  a kind: a clash (creating, cloning or renaming onto a used name) renames
+  BOTH items with (1)/(2) suffixes, while an object and a light can share a
+  name. `Rename` and `Clone` act on the current item, so both tools select
+  by numeric ID first; bones are renamed by the ID `lw_get_hierarchy`
+  reports. Raw `AddLight` is not offered: it wants a light plug-in name, and
+  anything else makes a broken light (type -1) plus a blocking "Plug-in
+  Missing" dialog.
 - **Dialog handling** - `lw_set_dialog_handling(alert_level=, auto_confirm=)`
   wraps `AlertLevel` (the Alert Level dropdown on Preferences > Display;
   0 = High, 1 = Medium, 2 = Low) and `AutoConfirm`. At Low the "option does

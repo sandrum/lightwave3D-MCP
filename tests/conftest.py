@@ -96,7 +96,10 @@ def fake_query(server, monkeypatch):
         if command == "get_item_id":
             return {"result": {"name": arg, "id": state.replies.get("ids", {}).get(arg)}}
         if command in state.replies:
-            return state.replies[command]
+            reply = state.replies[command]
+            if isinstance(reply, list):      # successive answers, last one repeats
+                return reply.pop(0) if len(reply) > 1 else reply[0]
+            return reply
         return {"error": "timed out"}
 
     monkeypatch.setattr(server, "_query", _query)

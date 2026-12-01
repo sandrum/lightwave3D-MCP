@@ -184,6 +184,184 @@ def lw_create_null(name: str = "MCP_Null") -> str:
         return json.dumps({"error": str(exc)})
 
 
+# Item creation and naming (ROADMAP4 category 2). Every result is read back
+# from the scene, because LightWave renames on a clash: adding a second
+# "Null_A" turns BOTH into "Null_A (1)" and "Null_A (2)", and the same
+# happens when renaming onto an existing name or cloning.
+_ADD_COMMANDS = {
+    "null": ("AddNull", "MCP_Null"), "camera": ("AddCamera", "MCP_Camera"),
+    "distant_light": ("AddDistantLight", "MCP_Distant"),
+    "point_light": ("AddPointLight", "MCP_Point"),
+    "spot_light": ("AddSpotlight", "MCP_Spot"),
+    "linear_light": ("AddLinearLight", "MCP_Linear"),
+    "area_light": ("AddAreaLight", "MCP_Area"),
+}
+# Light type -> (command that switches the selected light to it, type number
+# lw_get_light_info reports). The five commands take no argument.
+_LIGHT_TYPES = {"distant": ("DistantLight", 0), "point": ("PointLight", 1),
+                "spot": ("Spotlight", 2), "linear": ("LinearLight", 3),
+                "area": ("AreaLight", 4)}
+
+
+def _scene_items():
+    reply = _query("get_scene_info")
+    if "result" not in reply:
+        return None
+    return list(reply["result"].get("items", []))
+
+
+def _scene_diff(before, after):
+    """Compare by how many times each name occurs: an object and a light
+    can share a name (LightWave only keeps names unique within a kind), so
+    a new item can have a name that is already in the list."""
+    seen = {}
+    for name in before:
+        seen[name] = seen.get(name, 0) + 1
+    created = []
+    for name in after:
+        if seen.get(name, 0) > 0:
+            seen[name] -= 1
+        else:
+            created.append(name)
+    gone = []
+    for name, left in seen.items():
+        gone.extend([name] * left)
+    return {"created": created, "renamed_or_removed": gone}
+
+
+@mcp.tool()
+def lw_add_item(kind: str, name: str = None) -> str:
+    """Create a Null, Camera or Light and report the names that appeared.
+    `kind` is null, camera, distant_light, point_light, spot_light,
+    linear_light or area_light (AddNull, AddCamera, AddDistantLight,
+    AddPointLight, AddSpotlight, AddLinearLight, AddAreaLight). `name`
+    defaults to MCP_Null, MCP_Camera, MCP_Distant... Names with spaces work.
+
+    Confirmed live: all seven create, and the light type reads back as
+    Distant 0, Point 1, Spot 2, Linear 3, Area 4. If the name is already
+    taken by the same kind of item, LightWave renames BOTH with (1)/(2)
+    suffixes, so the result lists `created` and `renamed_or_removed` as
+    read from the scene. An object and a light may share a name: no
+    renaming happens then.
+
+    Light plug-ins are not offered: AddLight with a name that isn't an
+    installed light plug-in makes a broken light (type -1) and pops a
+    modal "Plug-in Missing" dialog that blocks Layout."""
+    key = str(kind).lower()
+    if key not in _ADD_COMMANDS:
+        return json.dumps({"error": "kind must be one of: " + ", ".join(sorted(_ADD_COMMANDS))})
+    command, default = _ADD_COMMANDS[key]
+    item_name = (name or "").strip() or default
+    before = _scene_items()
+    try:
+        getattr(_layout(), command)(item_name)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.7)
+    after = _scene_items()
+    if before is None or after is None:
+        return json.dumps({"result": "sent %s %s" % (command, item_name),
+                           "warning": "could not read the scene back"})
+    result = {"sent": "%s %s" % (command, item_name)}
+    result.update(_scene_diff(before, after))
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_clone_item(item: str, count: int = 1) -> str:
+    """Clone an object `count` times (Clone N). `item` is a name or a
+    numeric ID. Reports the names that appeared. Confirmed live on a Null:
+    `Clone 2` made two clones and all three (the original too) ended up
+    with (1)/(2)/(3) suffixes; cloning an item that already had a suffix
+    just added the next number. Clone acts on the current item, so it is
+    selected by numeric ID first."""
+    if not isinstance(count, int) or not 1 <= count <= 100:
+        return json.dumps({"error": "count must be a whole number from 1 to 100"})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    before = _scene_items()
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.5)
+        lw.Clone(count)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.5 + 0.2 * count)
+    after = _scene_items()
+    if before is None or after is None:
+        return json.dumps({"result": "sent Clone %d" % count,
+                           "warning": "could not read the scene back"})
+    result = {"sent": "Clone %d" % count, "id": item_id}
+    result.update(_scene_diff(before, after))
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_rename_item(item: str, new_name: str) -> str:
+    """Rename an object, light, camera or bone (Rename). `item` is a name,
+    or a numeric ID - bones can only be reached by the ID that
+    lw_get_hierarchy reports. Rename acts on the current item, so the item
+    is selected by numeric ID first. Confirmed live on a Null, a light, a
+    camera and a bone.
+
+    Renaming onto a name that's already used renames BOTH items with
+    (1)/(2) suffixes. The result lists the scene's items after the change
+    (bones are not in that list - check them with lw_get_hierarchy)."""
+    new_name = (new_name or "").strip()
+    if not new_name:
+        return json.dumps({"error": "new_name is empty"})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.5)
+        lw.Rename(new_name)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.7)
+    items = _scene_items()
+    result = {"sent": "Rename %s" % new_name, "id": item_id}
+    if items is not None:
+        result["items"] = items
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_light_type(light: str, light_type: str) -> str:
+    """Change an existing light's type: distant, point, spot, linear or
+    area (DistantLight, PointLight, Spotlight, LinearLight, AreaLight -
+    bare commands that act on the current light). `light` is a name or a
+    numeric ID. The type is read back with lw_get_light_info's numbering
+    (Distant 0, Point 1, Spot 2, Linear 3, Area 4). Confirmed live by
+    cycling one light through all five. Refuses items that aren't lights."""
+    key = str(light_type).lower()
+    if key not in _LIGHT_TYPES:
+        return json.dumps({"error": "light_type must be one of: " + ", ".join(_LIGHT_TYPES)})
+    item_id, id_resp = _resolve_item_id(light)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve light", "detail": id_resp})
+    if not item_id.startswith("2"):
+        return json.dumps({"error": "%s is not a light (lights have IDs starting 2)" % light})
+    command, expected = _LIGHT_TYPES[key]
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.5)
+        getattr(lw, command)()
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.7)
+    result = {"sent": command, "id": item_id, "expected_type": expected}
+    if not light.isdigit():
+        info = _query("get_light_info", light)
+        result["type"] = info.get("result", {}).get("type")
+    return json.dumps({"result": result})
+
+
 _ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
 
 
