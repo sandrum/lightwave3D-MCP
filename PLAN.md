@@ -3670,3 +3670,54 @@ differing labels, refuses the unsettable ones (and unknown names)
 before sending, and returns the folder read back afterwards. The user's
 test changes were restored and the test folder removed; Image Cache,
 still pointed at the (now deleted) test folder and was reset by hand.
+
+
+## Render output (ROADMAP4.md category 1)
+
+Goal: make a render land in a file of your choosing. The commands in the
+ROADMAP4 list (`SaveRGB`, `SaveRGBPrefix`, `SaveAlpha`, `SaveAnimation`...)
+are the old Output-tab settings. They did nothing in 2019.1.5:
+
+- `SaveRGBPrefix <path>` and `SaveRGB 1`, sent with arguments (the stub
+  declares none for the first), changed nothing on the Output tab and
+  logged nothing in Cmd History. Layout didn't complain either.
+- Editing the Output tab by hand (Save checkbox, File Format, Use
+  Preferences Output Path, Base Save Path, Base Filename) logged no
+  command at all. The tab is a per-buffer table (Final_Render, Alpha,
+  Multi-Layer, Animation) rather than the old single RGB/Alpha pair.
+
+Route found instead: `lwbufferset.h` in the SDK zip (`LWBufferSetGlobal`,
+global "Buffer List Global") has `setOutputPath`, `setFilename`,
+`setSaveFormat`, `setBufferFlags` and getters for each; Layout's own set
+is reached with `create(-1)` and must not be destroyed. The Python
+binding has all of them. Explored in three steps, asking before each:
+method names only, then `create(-1)` plus `numberOfGroups` (1 group),
+then every buffer's record. The read matched the Output tab exactly
+(Final_Render: LW_PNG32, a custom folder, filename `%mcptest%_%###%`,
+Save on, Use Preferences Output Path off). 56 buffers in all.
+
+Write test, on Final_Render: path set to a scratch folder, filename
+`mcp_test_%###%`, read back correctly. Then:
+
+- `RenderFrame` wrote no file. Neither did `RenderScene` the first time:
+  the format was unset (null), and with Auto Frame Advance off the
+  status window paused after frame 0 at Abort/Continue ("Output Files:
+  none" showed in its header).
+- With format `LW_PNG24(.png)` and `AutoFrameAdvance 1`, `RenderScene`
+  wrote 96 files, `mcp_test_000.png` to `mcp_test_095.png`, one per
+  frame of the default scene. The first one checked out as an 800x600
+  8-bit RGB PNG.
+- Settings were restored afterwards (empty path and format put a field
+  back to null) and `AutoFrameAdvance 0` sent. The test files were
+  deleted.
+
+Not done: `notify` (sending `LWBEVENT_CHANGED` so an open Render
+Properties follows a change) is untested, and so are Alpha/Multi-Layer/
+Animation outputs and the other buffers. The same global has
+`setReconstructionFilter`, which suggests ROADMAP4's "reconstruction
+filter is read-only" note can be revisited.
+
+A side finding from this session's setup: after the reload that picked up
+the new ring code, Final_Render's earlier path/format settings read as
+defaults. Whether the reload, the closed panel or something else reset
+them wasn't determined.

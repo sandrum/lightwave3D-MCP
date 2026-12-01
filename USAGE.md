@@ -121,7 +121,9 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | Tool | Description |
 | --- | --- |
 | `lw_render_frame(frame=)` | Render a single frame. |
-| `lw_render_scene()` | Render the full configured frame range. |
+| `lw_render_scene(auto_frame_advance=)` | Render the full configured frame range. Pass `auto_frame_advance=True` first: with it off, the render stops after frame 0 waiting for a click. |
+| `lw_get_render_outputs()` | Read Render Properties > Output: every buffer's save flag, output path, filename, file format and colour space. |
+| `lw_set_render_output(buffer=, output_path=, filename=, file_format=, save=, use_preferences_output=)` | Set where a buffer's render is saved. `lw_render_scene` then writes the files; `lw_render_frame` never saves. |
 | `lw_abort_render()` | Abort an in-progress render. |
 | `lw_get_render_status()` | Get real render completion state and progress, not a time-based guess. |
 | `lw_set_render_globals(threads=, tile_size=)` | Set render thread count / tile size. |
@@ -454,6 +456,18 @@ this is distilled from.
   exact frame count matters. Also fixed a real bug: the counter was
   continuing to climb across separate renders in the same session
   instead of resetting. See `PLAN.md` for the full investigation.
+- **Render output** - `lw_get_render_outputs()` /
+  `lw_set_render_output(...)`, the Render Properties > Output tab, through
+  `LWBufferSetGlobal` (the SDK's buffer set). No Layout command sets these:
+  `SaveRGB`/`SaveRGBPrefix` sent with arguments changed nothing, and editing
+  the tab by hand logs nothing in Cmd History. Confirmed live: after setting
+  a path, filename and `LW_PNG24(.png)`, `lw_render_scene(auto_frame_advance=True)`
+  wrote 96 valid 800x600 PNGs (`mcp_test_000.png` onward). `lw_render_frame`
+  writes no file, with Save on or off. A buffer with no `file_format` saves
+  nothing. With Auto Frame Advance off, `lw_render_scene` stops at a status
+  window after frame 0 and waits for a click. Empty strings put a path or
+  format back to its default. Close Render Properties before writing: the
+  open panel's behaviour wasn't tested.
 - **Colour space** - `lw_get_color_space()` /
   `lw_set_color_space(...)`, the Edit > General Options > CS tab.
   Commands from Cmd History; several don't match their labels (Picked

@@ -260,3 +260,96 @@ class LWEnvelopeFuncs(object):
 
 class LWSceneInfo(object):
     framesPerSecond = 30.0
+
+
+# --- render outputs (Render Properties > Output tab) ----------------------
+
+BufferSet_INTERNAL = -1
+LWBUFFERSETFLAG_RENDER = 0x01
+LWBUFFERSETFLAG_SAVE = 0x02
+LWBUFFERSETFLAG_USECUSTOMNAME = 0x04
+LWBUFFERSETFLAG_USEPREFOUTPUT = 0x08
+LWBUFFERSETFLAG_NOISEFILTER = 0x10
+
+
+class _BufferRecord(object):
+    def __init__(self, name, flags):
+        self.name = name
+        self.flags = flags
+        self.path = None
+        self.filename = "%buffername%_%###%"
+        self.format = None
+        self.color_space = None
+
+
+_buffers = []
+
+
+def reset_buffers():
+    del _buffers[:]
+    _buffers.append(_BufferRecord("Final_Render",
+                                  LWBUFFERSETFLAG_RENDER | LWBUFFERSETFLAG_SAVE
+                                  | LWBUFFERSETFLAG_NOISEFILTER))
+    _buffers.append(_BufferRecord("Alpha", LWBUFFERSETFLAG_RENDER))
+
+
+reset_buffers()
+
+
+class LWBufferSetGlobal(object):
+    """One group holding the buffers above. Setters return 1, like the
+    real binding; an empty string puts a field back to None, as seen live."""
+    events = []
+
+    def create(self, kind):
+        return "internal-set"
+
+    def numberOfGroups(self, bset):
+        return 1
+
+    def groupName(self, bset, group):
+        return "root"
+
+    def numberOfItems(self, bset, group):
+        return len(_buffers)
+
+    def bufferRecord(self, bset, group, item):
+        return _buffers[item]
+
+    def getBufferName(self, rec):
+        return rec.name
+
+    def getBufferFlags(self, rec):
+        return rec.flags
+
+    def setBufferFlags(self, rec, flags):
+        rec.flags = flags
+        return 1
+
+    def getOutputPath(self, rec):
+        return rec.path
+
+    def setOutputPath(self, rec, path):
+        rec.path = path or None
+        return 1
+
+    def getFilename(self, rec):
+        return rec.filename
+
+    def setFilename(self, rec, name):
+        rec.filename = name
+        return 1
+
+    def getSaveFormat(self, rec):
+        return rec.format
+
+    def setSaveFormat(self, rec, name):
+        rec.format = name or None
+        return 1
+
+    def getColorSpace(self, rec):
+        return rec.color_space
+
+    def sendBufferEvent(self, bset, code):
+        LWBufferSetGlobal.events.append(code)
+        return 1

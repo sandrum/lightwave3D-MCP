@@ -1203,6 +1203,57 @@ def lw_get_color_space() -> str:
     return json.dumps(_query("get_color_space"))
 
 
+@mcp.tool()
+def lw_get_render_outputs() -> str:
+    """Read Render Properties > Output tab: every buffer (Final_Render,
+    Alpha, the extra buffers...) with its `flags` (save, render,
+    use_preferences_output, use_custom_name), `output_path`, `filename`,
+    `format` and `color_space`. Read-only, through LWBufferSetGlobal.
+
+    Confirmed live: values matched the Output tab exactly. A null
+    `output_path`, `format` or `color_space` means the buffer is using
+    the default (the Preferences output path, no format picked yet)."""
+    return json.dumps(_query("get_render_outputs"))
+
+
+@mcp.tool()
+def lw_set_render_output(buffer: str = "Final_Render", output_path: str = None,
+                         filename: str = None, file_format: str = None,
+                         save: bool = None, use_preferences_output: bool = None,
+                         notify: bool = False) -> str:
+    """Set one buffer's Render Properties > Output settings through
+    LWBufferSetGlobal: where it's saved (`output_path`, `filename` with
+    %buffername% / %###% tokens), its `file_format` (e.g. "LW_PNG24(.png)"),
+    whether it's saved at all, and whether the Preferences output path is
+    used. Returns the buffer read back (`now`).
+
+    Confirmed live on Final_Render: path, filename and format read back
+    correctly, and `lw_render_scene` then wrote 96 valid numbered PNGs
+    (`mcp_test_000.png`...) to the chosen folder. Things worth knowing:
+    - Only a scene render saves files. `lw_render_frame` (Render Frame)
+      renders to the viewer and writes nothing, even with Save on.
+    - The older `SaveRGB`/`SaveRGBPrefix` commands do nothing here: sent
+      with arguments they changed no setting and logged nothing, and
+      editing the Output tab by hand logs no command either. This SDK
+      call is the only route found.
+    - A buffer with no `file_format` set saves nothing; pass one exactly
+      as the tab shows it, e.g. "LW_PNG24(.png)" or "LW_PNG32(.png)".
+    - Pass empty strings to put a path or format back to the default.
+    - Close Render Properties first: an open panel may not follow the
+      change (not tested; `notify` sends a refresh event, also untested)."""
+    spec = {}
+    for key, value in (("output_path", output_path), ("filename", filename),
+                       ("file_format", file_format), ("save", save),
+                       ("use_preferences_output", use_preferences_output)):
+        if value is not None:
+            spec[key] = value
+    if notify:
+        spec["notify"] = True
+    if not spec:
+        return json.dumps({"error": "nothing to set"})
+    return json.dumps(_query("set_render_output", "%s|%s" % (buffer, json.dumps(spec))))
+
+
 # (parameter, command, lw_get_color_space slot key, layer of names it takes)
 _COLOR_SPACE_SETTINGS = (
     ("display", "ColorSpaceViewer", "viewer", "rgb"),
@@ -1957,13 +2008,25 @@ def lw_render_frame(frame: int = None) -> str:
 
 
 @mcp.tool()
-def lw_render_scene() -> str:
+def lw_render_scene(auto_frame_advance: bool = None) -> str:
     """Render the full configured frame range to disk/animation output
     (native RenderScene command). Same fire-and-forget caveat as
     lw_render_frame - use lw_get_render_status() to track progress and
-    completion."""
+    completion.
+
+    With Auto Frame Advance off (LightWave's default here) the render
+    stops after frame 0 at a status window with Abort/Continue buttons,
+    and nothing more is saved until someone clicks. Pass
+    `auto_frame_advance=True` to turn it on first (AutoFrameAdvance 1, a
+    setting that stays on); False turns it off. Left as None, the
+    setting isn't touched. Where the frames are saved is set with
+    lw_set_render_output."""
     try:
-        _layout().RenderScene()
+        lw = _layout()
+        if auto_frame_advance is not None:
+            lw.AutoFrameAdvance(1 if auto_frame_advance else 0)
+            time.sleep(0.3)
+        lw.RenderScene()
         return json.dumps({"result": "sent RenderScene"})
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"error": str(exc)})

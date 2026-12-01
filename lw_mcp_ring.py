@@ -346,6 +346,96 @@ def _get_color_space():
     return result
 
 
+_BUFFER_FLAGS = (("render", "LWBUFFERSETFLAG_RENDER"), ("save", "LWBUFFERSETFLAG_SAVE"),
+                 ("use_custom_name", "LWBUFFERSETFLAG_USECUSTOMNAME"),
+                 ("use_preferences_output", "LWBUFFERSETFLAG_USEPREFOUTPUT"))
+
+
+def _get_render_outputs():
+    """Render Properties > Output tab via LWBufferSetGlobal (lwbufferset.h),
+    read-only: each buffer's name, flags, output path, filename, save
+    format and colour space. Layout's own buffer set is reached with
+    create(-1) and must never be destroyed. Confirmed live against the
+    tab. Each call is wrapped separately."""
+    glob = lwsdk.LWBufferSetGlobal()
+    bset = glob.create(lwsdk.BufferSet_INTERNAL)
+    result = {"groups": glob.numberOfGroups(bset)}
+    buffers = []
+    for g in range(min(result["groups"], 16)):
+        try:
+            group_name = glob.groupName(bset, g)
+            count = glob.numberOfItems(bset, g)
+        except Exception as exc:  # noqa: BLE001
+            buffers.append({"group": g, "error": str(exc)})
+            continue
+        for i in range(min(count, 64)):
+            entry = {"group": group_name, "index": i}
+            try:
+                rec = glob.bufferRecord(bset, g, i)
+                entry["name"] = glob.getBufferName(rec)
+                flags = glob.getBufferFlags(rec)
+                entry["flags"] = {key: bool(flags & getattr(lwsdk, const))
+                                  for key, const in _BUFFER_FLAGS}
+                entry["output_path"] = glob.getOutputPath(rec)
+                entry["filename"] = glob.getFilename(rec)
+                entry["format"] = glob.getSaveFormat(rec)
+                entry["color_space"] = glob.getColorSpace(rec)
+            except Exception as exc:  # noqa: BLE001
+                entry["error"] = str(exc)
+            buffers.append(entry)
+    result["buffers"] = buffers
+    return result
+
+
+def _find_buffer(glob, bset, name):
+    for g in range(glob.numberOfGroups(bset)):
+        for i in range(glob.numberOfItems(bset, g)):
+            rec = glob.bufferRecord(bset, g, i)
+            if glob.getBufferName(rec) == name:
+                return rec
+    return None
+
+
+def _set_render_output(arg):
+    """Write one buffer's Output tab settings via LWBufferSetGlobal.
+    `arg` is "<buffer name>|<json object>"; the object may hold
+    output_path, filename, file_format, save, use_preferences_output and
+    notify (send LWBEVENT_CHANGED afterwards, to see if the open panel
+    follows). Flags are read, changed and written back, since
+    setBufferFlags replaces the whole set. Returns the buffer read back."""
+    name, _, spec = arg.partition("|")
+    spec = json.loads(spec)
+    glob = lwsdk.LWBufferSetGlobal()
+    bset = glob.create(lwsdk.BufferSet_INTERNAL)
+    rec = _find_buffer(glob, bset, str(name))
+    if rec is None:
+        return {"error": "no buffer named %r" % name}
+    applied = {}
+    if "output_path" in spec:
+        applied["output_path"] = glob.setOutputPath(rec, str(spec["output_path"]))
+    if "filename" in spec:
+        applied["filename"] = glob.setFilename(rec, str(spec["filename"]))
+    if "file_format" in spec:
+        applied["file_format"] = glob.setSaveFormat(rec, str(spec["file_format"]))
+    flags = glob.getBufferFlags(rec)
+    for key, const in (("save", "LWBUFFERSETFLAG_SAVE"),
+                       ("use_preferences_output", "LWBUFFERSETFLAG_USEPREFOUTPUT")):
+        if key in spec:
+            bit = getattr(lwsdk, const)
+            flags = (flags | bit) if spec[key] else (flags & ~bit)
+    if "save" in spec or "use_preferences_output" in spec:
+        applied["flags"] = glob.setBufferFlags(rec, flags)
+    if spec.get("notify"):
+        applied["notify"] = glob.sendBufferEvent(bset, 1)
+    flags = glob.getBufferFlags(rec)
+    return {"buffer": name, "applied": applied,
+            "now": {"output_path": glob.getOutputPath(rec),
+                    "filename": glob.getFilename(rec),
+                    "format": glob.getSaveFormat(rec),
+                    "save": bool(flags & lwsdk.LWBUFFERSETFLAG_SAVE),
+                    "use_preferences_output": bool(flags & lwsdk.LWBUFFERSETFLAG_USEPREFOUTPUT)}}
+
+
 _OBJECT_GI_MODES = {0: "global", 1: "brute_force", 2: "interpolated"}
 
 
@@ -1976,6 +2066,10 @@ def _handle_query(text):
             payload = {"result": _get_selection()}
         elif command == "get_color_space":
             payload = {"result": _get_color_space()}
+        elif command == "set_render_output":
+            payload = {"result": _set_render_output(arg)}
+        elif command == "get_render_outputs":
+            payload = {"result": _get_render_outputs()}
         elif command == "set_node_key":
             parts_sk = arg.split("|")
             payload = {"result": _set_node_key(parts_sk[0] or "CONNECTOR", parts_sk[1],

@@ -59,7 +59,14 @@ Cmd History check.
 
 Ranked roughly by how much they'd add.
 
-### 1. Render output - high value
+### 1. Render output - high value (core done)
+Done: `lw_get_render_outputs` / `lw_set_render_output` set where a
+buffer's render is saved (path, filename, format, save flag), and
+`lw_render_scene(auto_frame_advance=)` makes the files land. The old
+`SaveRGB`/`SaveAlpha`/`SaveAnimation` commands below did nothing in
+2019 and were replaced by the SDK's buffer set; see PLAN.md "Render
+output". Still open: Multi-Layer, Animation and extra buffers,
+`AddCustomBuffer`, render settings/preset files.
 Lets a render actually land in a file of your choosing, which the
 render tools don't control yet.
 `SaveRGB`, `SaveRGBPrefix`, `SaveRGBServer`, `SaveAlpha`,
