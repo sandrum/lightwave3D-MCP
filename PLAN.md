@@ -3847,3 +3847,37 @@ and `lw_clear_items` report what disappeared by comparing the hierarchy
 before and after. Not done: `EnableFromSelection`/`DisableFromSelection`
 (take an item ID, meaning unknown), `ClearSelected` on several selected
 items at once, and per-item state (lock, visibility, active).
+
+
+## Animation and motion, part 1: time and keys (ROADMAP4.md category 3)
+
+New read first: `lw_get_scene_timing`, from `LWSceneInfo`'s plain
+attributes `frameStart`, `frameEnd`, `frameStep`, `framesPerSecond`
+(lwrender.h) plus the live playhead from `LWTimeInfo`. It's what the
+commands below were checked against.
+
+- **Transport.** `GoToFrame`, `GoToFirstFrame`, `GoToLastFrame`,
+  `NextFrame`, `PreviousFrame` all moved the playhead as expected.
+  `NextFrame` moved one frame with the Step field at 2. `NextKey` and
+  `PreviousKey` follow the current item's keys and wrap: keys at 0 and 30,
+  `NextKey` went 0 -> 30 -> 0, `PreviousKey` from 0 went to 30.
+- **Timing settings.** `FramesPerSecond`, `FirstFrame`, `LastFrame` and
+  `FrameStep` each took effect at once and read back. Changing the frame
+  rate (30 -> 24 -> 30) left the playhead's frame number alone.
+  `FrameStep` is the Step field only. Not tried: `FractionalFrames`,
+  `DefaultSceneLength`, `DefaultStartFrame` (preferences for new scenes,
+  nothing to read them back with).
+- **`DeleteKey` takes seconds.** On a null keyed at frames 0 and 30, with a
+  scene-end key at 30 s (frame 900): `DeleteKey 30` removed the frame-900
+  key, and `DeleteKey 1.0` then removed the frame-30 key. `lw_delete_key`
+  converts frames to seconds with the scene rate; frame 20 at 30 fps is
+  0.6666666666666666, and that matched the stored key exactly. A frame with
+  no key does nothing.
+- **`AutoKey`.** `AutoKey 0` then `Position 3 0 0` at frame 15 made no key;
+  `AutoKey 1` then `Position 4 0 0` at frame 20 made one (value 4). It's the
+  checkbox beside Create Key. It can't be read back; Layout starts with it
+  on.
+
+Tools: `lw_get_scene_timing`, `lw_go_to_frame`, `lw_set_scene_timing`
+(refuses a backwards range before sending, and orders the sends so the
+range never goes backwards in between), `lw_delete_key`, `lw_set_auto_key`.

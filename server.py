@@ -36,6 +36,7 @@ Requires: pip install "mcp[cli]"
 """
 
 import json
+from typing import Union
 import os
 import time
 
@@ -557,6 +558,167 @@ def lw_clear_items(kind: str, object: str = None, auto_confirm: bool = True) -> 
     else:
         result["removed"] = _scene_diff(_names_with_bones(before), _names_with_bones(after))["renamed_or_removed"]
     return json.dumps({"result": result})
+
+
+# Animation and motion (ROADMAP4 category 3): time, keys.
+_FRAME_TARGETS = {"first": "GoToFirstFrame", "last": "GoToLastFrame",
+                  "next": "NextFrame", "previous": "PreviousFrame",
+                  "next_key": "NextKey", "previous_key": "PreviousKey"}
+
+
+def _timing():
+    reply = _query("get_scene_timing")
+    return reply.get("result") if "result" in reply else None
+
+
+@mcp.tool()
+def lw_go_to_frame(target: Union[int, float, str]) -> str:
+    """Move the playhead and report where it ended up. `target` is a frame
+    number, or first, last, next, previous, next_key or previous_key
+    (GoToFrame, GoToFirstFrame, GoToLastFrame, NextFrame, PreviousFrame,
+    NextKey, PreviousKey). Read back from the scene timing.
+
+    Confirmed live. next/previous move exactly one frame whatever the Step
+    field says. next_key/previous_key follow the current item's keys and
+    WRAP AROUND: with keys at frames 0 and 30, next_key went 0 -> 30 -> 0
+    and previous_key from 0 went to 30. Animated reads (transform, camera,
+    light...) are evaluated at this playhead."""
+    if isinstance(target, str) and target.lower() in _FRAME_TARGETS:
+        command, args = _FRAME_TARGETS[target.lower()], []
+    else:
+        try:
+            frame = float(target)
+        except (TypeError, ValueError):
+            return json.dumps({"error": "target must be a frame number or one of: "
+                                        + ", ".join(_FRAME_TARGETS)})
+        if frame != frame or abs(frame) > 1e7:
+            return json.dumps({"error": "frame out of range"})
+        command, args = "GoToFrame", [int(frame) if frame == int(frame) else frame]
+    try:
+        getattr(_layout(), command)(*args)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.9)
+    result = {"sent": " ".join([command] + [str(a) for a in args])}
+    timing = _timing()
+    if timing is not None:
+        result["frame"] = timing["frame"]
+        result["time"] = timing["time"]
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_scene_timing(fps: float = None, first_frame: int = None, last_frame: int = None,
+                        frame_step: int = None) -> str:
+    """Set the scene's frame rate, frame range and Step field
+    (FramesPerSecond, FirstFrame, LastFrame, FrameStep) and read the timing
+    back. Any can be left out. Confirmed live: each took effect at once and
+    read back; changing the frame rate left the playhead's frame number
+    alone. first_frame must not be above last_frame (checked against the
+    values it would end up with, and refused before anything is sent).
+    These are scene settings, not the Default Scene Length preferences for
+    new scenes."""
+    current = _timing()
+    if current is None:
+        return json.dumps({"error": "could not read the scene timing"})
+    for name, value in (("first_frame", first_frame), ("last_frame", last_frame)):
+        if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
+            return json.dumps({"error": "%s must be a whole number" % name})
+    if frame_step is not None and (not isinstance(frame_step, int) or isinstance(frame_step, bool)
+                                   or frame_step < 1):
+        return json.dumps({"error": "frame_step must be a whole number, 1 or more"})
+    if fps is not None and not fps > 0:
+        return json.dumps({"error": "fps must be above 0"})
+    new_first = current["first_frame"] if first_frame is None else first_frame
+    new_last = current["last_frame"] if last_frame is None else last_frame
+    if new_first > new_last:
+        return json.dumps({"error": "first_frame (%s) would be above last_frame (%s)"
+                                    % (new_first, new_last)})
+    if fps is None and first_frame is None and last_frame is None and frame_step is None:
+        return json.dumps({"error": "nothing to set"})
+    try:
+        lw = _layout()
+        sent = []
+        if fps is not None:
+            lw.FramesPerSecond(fps)
+            sent.append("FramesPerSecond %s" % fps)
+            time.sleep(0.4)
+        # keep first <= last at every step of the way
+        order = ["first", "last"] if new_first <= current["last_frame"] else ["last", "first"]
+        for which in order:
+            if which == "first" and first_frame is not None:
+                lw.FirstFrame(first_frame)
+                sent.append("FirstFrame %d" % first_frame)
+                time.sleep(0.4)
+            if which == "last" and last_frame is not None:
+                lw.LastFrame(last_frame)
+                sent.append("LastFrame %d" % last_frame)
+                time.sleep(0.4)
+        if frame_step is not None:
+            lw.FrameStep(frame_step)
+            sent.append("FrameStep %d" % frame_step)
+            time.sleep(0.4)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.5)
+    result = {"sent": sent}
+    after = _timing()
+    if after is not None:
+        result["timing"] = after
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_delete_key(item: str, frame: float) -> str:
+    """Delete the keys at one frame of an object, light, camera or bone
+    (`item` is a name or numeric ID). Wraps DeleteKey on the item selected
+    by ID, and returns the frames that still have keys (from
+    lw_get_channels).
+
+    DeleteKey takes SECONDS, not frames: this converts using the scene's
+    frame rate. Confirmed live: DeleteKey 30 removed the key at 30 s (frame
+    900, the scene-end key), not the key at frame 30; DeleteKey 1.0 removed
+    the frame-30 key at 30 fps. It deletes whatever keys sit at that time;
+    nothing happens where there is none."""
+    timing = _timing()
+    if timing is None or not timing.get("fps"):
+        return json.dumps({"error": "could not read the frame rate"})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    seconds = float(frame) / timing["fps"]
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.6)
+        lw.DeleteKey(seconds)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.8)
+    result = {"sent": "DeleteKey %s (frame %s)" % (seconds, frame), "id": item_id}
+    if not item.isdigit():
+        chans = _query("get_channels", item)
+        if "result" in chans:
+            keyed = set()
+            for channel in chans["result"].get("channels", []):
+                keyed.update(k["frame"] for k in channel.get("keys", []))
+            result["frames_with_keys"] = sorted(keyed)
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_auto_key(enabled: bool) -> str:
+    """Turn Auto Key on or off (AutoKey 1/0) - the checkbox next to Create
+    Key in the bottom bar. Confirmed live: with it off, moving an item at
+    frame 15 made no key; with it on, moving it at frame 20 made one. The
+    setting can't be read back, so no read-back is reported. Layout starts
+    with it on, and any tool that sets position/rotation/scale makes keys
+    while it is."""
+    try:
+        _layout().AutoKey(1 if enabled else 0)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"result": "sent AutoKey %d" % (1 if enabled else 0)})
 
 
 _ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
@@ -1619,6 +1781,15 @@ def lw_get_color_space() -> str:
     aren't on the tab at all. These are preferences, not scene
     settings, and in testing they did NOT survive a Layout restart."""
     return json.dumps(_query("get_color_space"))
+
+
+@mcp.tool()
+def lw_get_scene_timing() -> str:
+    """Read the scene's timing: `fps`, `first_frame`, `last_frame`,
+    `frame_step` (the Step field) and the live playhead (`time` in seconds,
+    `frame`). Read-only, from LWSceneInfo and LWTimeInfo. NEW, not yet
+    confirmed live."""
+    return json.dumps(_query("get_scene_timing"))
 
 
 @mcp.tool()

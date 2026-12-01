@@ -103,7 +103,12 @@ Basic scene editing that currently needs `lw_run_command` and guesswork.
   `ItemVisibility`, `ItemColor`, `ItemShowChildren`,
   `ItemShowChannels`, `ItemIconScale`, `ObjectMeshGroup`.
 
-### 3. Animation and motion - high value
+### 3. Animation and motion - high value (time and keys done)
+Done: `lw_get_scene_timing`, `lw_go_to_frame`, `lw_set_scene_timing`,
+`lw_delete_key`, `lw_set_auto_key` (PLAN.md "Animation and motion, part
+1"). Still open below: `SetTCB` (no read for tension/continuity/bias
+yet), `AddEnvelope`/`RemoveEnvelope`, relative and absolute transforms,
+pivots, motion files, paths, limits and IK.
 - Keys and envelopes: `DeleteKey`, `AutoKey`, `AutoKeyFixedFrame`,
   `SetTCB`, `AddEnvelope`, `RemoveEnvelope`, `AddRotation`, `AddScale`.
 - Transport: `GoToFirstFrame`, `GoToLastFrame`, `PreviousFrame`,

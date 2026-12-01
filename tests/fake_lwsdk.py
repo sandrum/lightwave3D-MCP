@@ -260,6 +260,13 @@ class LWEnvelopeFuncs(object):
 
 class LWSceneInfo(object):
     framesPerSecond = 30.0
+    frameStart = 0
+    frameEnd = 120
+    frameStep = 1
+
+
+class LWTimeInfo(object):
+    time = 0.0
 
 
 # --- render outputs (Render Properties > Output tab) ----------------------

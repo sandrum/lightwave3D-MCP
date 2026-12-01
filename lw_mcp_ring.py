@@ -160,6 +160,18 @@ def _current_time():
     return lwsdk.LWTimeInfo().time
 
 
+def _get_scene_timing():
+    """Frame range, step, rate and playhead from LWSceneInfo (plain
+    attributes: frameStart, frameEnd, frameStep, framesPerSecond - lwrender.h)
+    plus the live playhead from LWTimeInfo."""
+    info = lwsdk.LWSceneInfo()
+    fps = info.framesPerSecond
+    t = _current_time()
+    return {"fps": fps, "first_frame": info.frameStart, "last_frame": info.frameEnd,
+            "frame_step": info.frameStep, "time": t,
+            "frame": t * fps if fps else None}
+
+
 def _get_camera_info(name):
     """Confirmed live signatures: resolution(id) takes just the item ID;
     focalLength/fStop/fovAngles/zoomFactor are animatable channels and
@@ -2066,6 +2078,8 @@ def _handle_query(text):
             payload = {"result": _get_selection()}
         elif command == "get_color_space":
             payload = {"result": _get_color_space()}
+        elif command == "get_scene_timing":
+            payload = {"result": _get_scene_timing()}
         elif command == "set_render_output":
             payload = {"result": _set_render_output(arg)}
         elif command == "get_render_outputs":

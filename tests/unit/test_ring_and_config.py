@@ -124,3 +124,14 @@ def test_weight_test_object_generates_and_parses(tmp_path):
     for index, (_x, y, _z) in enumerate(points):
         assert maps["Upper"][index] == pytest.approx(y)
         assert maps["Lower"][index] == pytest.approx(1 - y)
+
+
+def test_scene_timing_reads_range_rate_and_playhead(ring):
+    import fake_lwsdk
+    fake_lwsdk.LWTimeInfo.time = 0.5
+    try:
+        out = ring._get_scene_timing()
+    finally:
+        fake_lwsdk.LWTimeInfo.time = 0.0
+    assert out == {"fps": 30.0, "first_frame": 0, "last_frame": 120, "frame_step": 1,
+                   "time": 0.5, "frame": 15.0}

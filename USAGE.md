@@ -28,6 +28,11 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
+| `lw_get_scene_timing()` | Read frame rate, frame range, Step field and the playhead (frame and seconds). |
+| `lw_go_to_frame(target)` | Move the playhead: a frame number, or first/last/next/previous/next_key/previous_key. |
+| `lw_set_scene_timing(fps=, first_frame=, last_frame=, frame_step=)` | Set the frame rate, range and Step; reads the timing back. |
+| `lw_delete_key(item, frame)` | Delete the keys at one frame of an item (converts frames to the seconds DeleteKey wants). |
+| `lw_set_auto_key(enabled)` | Turn Auto Key on/off; while on, setting a transform makes a key. |
 | `lw_select(mode, name=)` | Change the selection (by name, parent/child/siblings, first/last/next/previous, all objects/lights/cameras/bones) and report it. |
 | `lw_delete_item(item, auto_confirm=)` | DELETE an object, light, camera or bone; deleting an object also deletes its children. Reports everything removed. |
 | `lw_clear_items(kind, object=, auto_confirm=)` | DELETE all objects, lights, cameras, or one object's bones. Always keeps one light and one camera. |
@@ -250,6 +255,14 @@ this is distilled from.
 - `lw_run_command` - generic passthrough to any of the ~800 native
   commands in `lwcommandport/layout/__init__.py`. One-way, no
   confirmation LightWave accepted it, just that it was sent.
+- **Time and keys** - `lw_get_scene_timing`, `lw_go_to_frame`,
+  `lw_set_scene_timing`, `lw_delete_key`, `lw_set_auto_key`. `NextFrame`/
+  `PreviousFrame` move one frame whatever the Step field says;
+  `NextKey`/`PreviousKey` follow the current item's keys and wrap around.
+  `DeleteKey` takes SECONDS, not frames (`DeleteKey 30` removed the key at
+  30 s = frame 900), so the tool converts with the frame rate. `AutoKey 0/1`
+  is the Auto Key checkbox: off, moving an item made no key; on, it made
+  one. Changing the frame rate leaves the playhead's frame number alone.
 - **Selection and deleting** - `lw_select`, `lw_delete_item`,
   `lw_clear_items`. Selection is kept per kind: a current object, light and
   camera are all selected at once and selecting an object leaves the others.
