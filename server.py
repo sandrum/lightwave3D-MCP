@@ -850,6 +850,295 @@ def lw_load_motion(item: str, filename: str) -> str:
     return json.dumps({"result": result})
 
 
+# Object Properties writes (ROADMAP4 category 4). Each setting: the command,
+# and what must already be on (checked against lw_get_object_properties so
+# a command that would only raise a warning is never sent).
+_EDGE_NAMES = ("silhouette", "unshared", "crease", "surface", "other", "patch", "intersection")
+_OBJECT_FLAG_COMMANDS = {
+    "matte": ("MatteObject", "flags", "matte"),
+    "distance_dissolve": ("DistanceDissolve", "flags", "distance_dissolve"),
+    "bump_enable": ("BumpDisplacement", "flags", "bump_enable"),
+    "cast_shadow": ("CastShadow", "shadow_options", "cast"),
+    "receive_shadow": ("ReceiveShadow", "shadow_options", "receive"),
+    "self_shadow": ("SelfShadow", "shadow_options", "self"),
+    "shrink_edges_with_distance": ("ShrinkEdgesWithDistance", "edge_options", "shrink_with_distance"),
+    "unseen_by_camera": ("UnseenByCamera", "flags", "unseen_by_camera"),
+    "unseen_by_rays": ("UnseenByRays", "flags", "unseen_by_rays"),
+    "unseen_by_radiosity": ("UnseenByRadiosity", "flags", "unseen_by_radiosity"),
+    "unaffected_by_fog": ("UnaffectedByFog", "flags", "unaffected_by_fog"),
+}
+
+
+def _object_properties(name):
+    reply = _query("get_object_properties", name)
+    return reply.get("result") if "result" in reply and "error" not in reply["result"] else None
+
+
+def _pair(value):
+    """A [display, render] pair, whether the ring sent a list or the older
+    "(3, 3)" text."""
+    if isinstance(value, str):
+        import ast
+        value = ast.literal_eval(value)
+    return [float(v) for v in value]
+
+
+def _number(value, low=None, high=None):
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+    return ok and (low is None or value >= low) and (high is None or value <= high)
+
+
+@mcp.tool()
+def lw_set_object_properties(item: str, dissolve: float = None, fog_level: float = None,
+                             shadow_offset: float = None, bump_distance: float = None,
+                             max_dissolve_distance: float = None, particle_thickness: float = None,
+                             line_thickness: float = None, edge_thickness: list = None,
+                             edge_options: dict = None, edge_color: list = None,
+                             edge_z_scale: float = None, matte_color: list = None,
+                             shrink_edges_nominal_distance: float = None,
+                             patch_level: list = None, metaball_resolution: list = None) -> str:
+    """Set an object's Object Properties; any can be left out. `item` is the
+    object's NAME (the values are read back by name). Wraps ObjectDissolve,
+    FogLevel, ShadowOffset, BumpDisplacementDistance, MaxDissolveDistance,
+    ParticleThickness, LineThickness, PolygonEdgeThickness,
+    PolygonEdgeFlags, PolygonEdgeColor, PolygonEdgeZScale, MatteColor,
+    ShrinkEdgesNominalDistance, SubPatchLevel, MetaballResolution. Returns
+    what was sent and the value read back for each (`mismatches` lists any
+    that differ).
+
+    Units, all confirmed live: `dissolve` and `fog_level` are fractions
+    0-1 (0.5 = 50%); `edge_z_scale` is 0-1 (1.5 was clamped to 1);
+    `edge_thickness` is seven numbers - silhouette, unshared, crease,
+    surface, other, patch, intersection; `edge_options` is a dict of
+    {silhouette, unshared, crease, surface, other, patch, intersection:
+    true/false} (PolygonEdgeFlags is a bitmask; names not given keep
+    their value); `edge_color`/`matte_color` are [r, g, b];
+    `patch_level` and `metaball_resolution` are [display, render].
+    `line_thickness` also sets the particle head and tail thickness, so it is
+    sent first; a `particle_thickness` given with it then overrides the head.
+
+    Needs something on first, and is refused otherwise (LightWave only
+    shows a warning): `matte_color` needs the matte (lw_set_object_flag
+    matte), `max_dissolve_distance` needs distance_dissolve,
+    `shrink_edges_nominal_distance` needs shrink_edges_with_distance,
+    `edge_color`/`edge_z_scale` need an edge option on.
+
+    Not covered - sent with no visible effect at any value tried:
+    BumpDisplacementOrder, DisplacementMapOrder, SubdivisionOrder and
+    PolygonSize. SubPatchUV doesn't exist in 2019.1.5 ("Unknown
+    command")."""
+    if item.isdigit():
+        return json.dumps({"error": "give the object's name, not an ID"})
+    spec = {}
+    checks = (
+        ("dissolve", dissolve, 0, 1), ("fog_level", fog_level, 0, 1),
+        ("shadow_offset", shadow_offset, 0, None), ("bump_distance", bump_distance, 0, None),
+        ("max_dissolve_distance", max_dissolve_distance, 0, None),
+        ("particle_thickness", particle_thickness, 0, None),
+        ("line_thickness", line_thickness, 0, None), ("edge_z_scale", edge_z_scale, 0, 1),
+        ("shrink_edges_nominal_distance", shrink_edges_nominal_distance, 0, None),
+    )
+    for key, value, low, high in checks:
+        if value is not None:
+            if not _number(value, low, high):
+                return json.dumps({"error": "%s must be a number%s" % (
+                    key, " from %s to %s" % (low, high) if high is not None else " of %s or more" % low)})
+            spec[key] = value
+    for key, value, count in (("edge_thickness", edge_thickness, 7), ("edge_color", edge_color, 3),
+                              ("matte_color", matte_color, 3), ("patch_level", patch_level, 2),
+                              ("metaball_resolution", metaball_resolution, 2)):
+        if value is not None:
+            if (not isinstance(value, (list, tuple)) or len(value) != count
+                    or not all(_number(v, 0) for v in value)):
+                return json.dumps({"error": "%s must be %d numbers, none negative" % (key, count)})
+            spec[key] = list(value)
+    if edge_options is not None:
+        if (not isinstance(edge_options, dict) or not edge_options
+                or any(k not in _EDGE_NAMES or not isinstance(v, bool) for k, v in edge_options.items())):
+            return json.dumps({"error": "edge_options must be a dict of %s: true/false"
+                                        % ", ".join(_EDGE_NAMES)})
+        spec["edge_options"] = dict(edge_options)
+    if not spec:
+        return json.dumps({"error": "nothing to set"})
+
+    now = _object_properties(item)
+    if now is None:
+        return json.dumps({"error": "could not read object %s" % item})
+    edges_after = dict(now.get("edge_options", {}))
+    edges_after.update(spec.get("edge_options", {}))
+    any_edge = any(edges_after.get(n) for n in _EDGE_NAMES)
+    needs = (("matte_color", now.get("flags", {}).get("matte"), "the matte is off (set the matte flag first)"),
+             ("max_dissolve_distance", now.get("flags", {}).get("distance_dissolve"),
+              "distance_dissolve is off"),
+             ("shrink_edges_nominal_distance", now.get("edge_options", {}).get("shrink_with_distance"),
+              "shrink_edges_with_distance is off"),
+             ("edge_color", any_edge, "no edge option is on"),
+             ("edge_z_scale", any_edge, "no edge option is on"))
+    for key, ok, why in needs:
+        if key in spec and not ok:
+            return json.dumps({"error": "%s refused: %s" % (key, why)})
+
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve object", "detail": id_resp})
+    plain = (("dissolve", "ObjectDissolve"), ("fog_level", "FogLevel"),
+             ("shadow_offset", "ShadowOffset"), ("bump_distance", "BumpDisplacementDistance"),
+             ("max_dissolve_distance", "MaxDissolveDistance"),
+             ("line_thickness", "LineThickness"), ("particle_thickness", "ParticleThickness"),
+             ("edge_z_scale", "PolygonEdgeZScale"),
+             ("shrink_edges_nominal_distance", "ShrinkEdgesNominalDistance"))
+    sent = []
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.5)
+
+        def send(command, *args):
+            getattr(lw, command)(*args)
+            sent.append(" ".join([command] + [str(a) for a in args]))
+            time.sleep(0.4)
+
+        # The edge flags go first: edge colour and z scale are refused by
+        # LightWave (a warning that blocks at Medium) until an edge is on.
+        if "edge_options" in spec:
+            edges_after.update(spec["edge_options"])
+            mask = sum(1 << i for i, n in enumerate(_EDGE_NAMES) if edges_after.get(n))
+            send("PolygonEdgeFlags", mask)
+        for key, command in plain:
+            if key in spec:
+                send(command, spec[key])
+        if "edge_thickness" in spec:
+            send("PolygonEdgeThickness", *spec["edge_thickness"])
+        if "edge_color" in spec:
+            send("PolygonEdgeColor", *spec["edge_color"])
+        if "matte_color" in spec:
+            send("MatteColor", *spec["matte_color"])
+        if "patch_level" in spec:
+            send("SubPatchLevel", *[int(v) for v in spec["patch_level"]])
+        if "metaball_resolution" in spec:
+            send("MetaballResolution", *spec["metaball_resolution"])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc), "sent": sent})
+    time.sleep(0.6)
+    after = _object_properties(item)
+    result = {"sent": sent}
+    if after is None:
+        result["warning"] = "could not read the object back"
+        return json.dumps({"result": result})
+    expect = {
+        "dissolve": ("dissolve", None), "fog_level": ("fog_level", None),
+        "shadow_offset": ("shadow_offset", None), "bump_distance": ("bump_distance", None),
+        "max_dissolve_distance": ("max_dissolve_distance", None),
+        "edge_z_scale": ("edge_z_scale", None),
+        "shrink_edges_nominal_distance": ("shrink_edges_nominal_distance", None),
+        "matte_color": ("matte_color", None), "edge_color": ("edge_color", None),
+    }
+    read_back, mismatches = {}, []
+
+    def close(a, b):
+        return abs(float(a) - float(b)) < 1e-4
+
+    for key, (field, _unused) in expect.items():
+        if key in spec:
+            got = after.get(field)
+            read_back[key] = got
+            wanted = spec[key] if isinstance(spec[key], list) else [spec[key]]
+            have = got if isinstance(got, list) else [got]
+            try:
+                same = len(wanted) == len(have) and all(close(a, b) for a, b in zip(wanted, have))
+            except (TypeError, ValueError):
+                same = False
+            if not same:
+                mismatches.append(key)
+    for key, kind in (("particle_thickness", "particle_head"), ("line_thickness", "line")):
+        if key in spec:
+            got = after.get("thickness", {}).get(kind)
+            read_back[key] = got
+            if got is None or not close(got, spec[key]):
+                mismatches.append(key)
+    if "edge_thickness" in spec:
+        order = ("silhouette", "unshared", "crease", "surface", "other", "patch", "intersection")
+        got = [after.get("thickness", {}).get(n) for n in order]
+        read_back["edge_thickness"] = got
+        if any(g is None or not close(g, w) for g, w in zip(got, spec["edge_thickness"])):
+            mismatches.append("edge_thickness")
+    if "edge_options" in spec:
+        got = dict((n, after.get("edge_options", {}).get(n)) for n in spec["edge_options"])
+        read_back["edge_options"] = got
+        if got != spec["edge_options"]:
+            mismatches.append("edge_options")
+    for key, field in (("patch_level", "patch_level"), ("metaball_resolution", "metaball_resolution")):
+        if key in spec:
+            try:
+                got = _pair(after.get(field))
+            except (TypeError, ValueError, SyntaxError):
+                got = after.get(field)
+            read_back[key] = got
+            try:
+                same = len(got) == 2 and all(close(a, b) for a, b in zip(got, spec[key]))
+            except (TypeError, ValueError):
+                same = False
+            if not same:
+                mismatches.append(key)
+    result["read_back"] = read_back
+    result["mismatches"] = mismatches
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_object_flag(item: str, flag: str, enabled: bool) -> str:
+    """Switch one Object Properties toggle to a known state. `item` is the
+    object's NAME. `flag`: matte, distance_dissolve, bump_enable,
+    cast_shadow, receive_shadow, self_shadow, shrink_edges_with_distance,
+    unseen_by_camera, unseen_by_rays, unseen_by_radiosity,
+    unaffected_by_fog.
+
+    These commands (MatteObject, DistanceDissolve, BumpDisplacement,
+    CastShadow, ReceiveShadow, SelfShadow, ShrinkEdgesWithDistance,
+    UnseenByCamera, UnseenByRays, UnseenByRadiosity, UnaffectedByFog) are
+    argument-less toggles - each flipped its flag every time, confirmed
+    live with lw_get_object_properties. Because that read exists, this
+    reads the current state and only sends the toggle when it differs, then
+    reads the result back. New objects start with all three shadow options
+    on and everything else off.
+
+    The morph toggles (MorphSurfaces, MorphMTSE) are real toggles too but
+    only work once the object has a morph target and a Morph Amount other
+    than 0% (otherwise a dialog: "This option only applies when Morph
+    Amount is not 0%"), so they're not offered here. ShadeEdges toggles
+    something this read can't see."""
+    key = str(flag).lower()
+    if key not in _OBJECT_FLAG_COMMANDS:
+        return json.dumps({"error": "flag must be one of: " + ", ".join(_OBJECT_FLAG_COMMANDS)})
+    if item.isdigit():
+        return json.dumps({"error": "give the object's name, not an ID"})
+    command, group, field = _OBJECT_FLAG_COMMANDS[key]
+    before = _object_properties(item)
+    if before is None:
+        return json.dumps({"error": "could not read object %s" % item})
+    current = bool(before.get(group, {}).get(field))
+    result = {"flag": key, "was": current}
+    if current != bool(enabled):
+        item_id, id_resp = _resolve_item_id(item)
+        if item_id is None:
+            return json.dumps({"error": "could not resolve object", "detail": id_resp})
+        try:
+            lw = _layout()
+            lw.SelectItem(item_id)
+            time.sleep(0.5)
+            getattr(lw, command)()
+        except Exception as exc:  # noqa: BLE001
+            return json.dumps({"error": str(exc)})
+        result["sent"] = command
+        time.sleep(0.8)
+    else:
+        result["sent"] = None
+    after = _object_properties(item)
+    if after is not None:
+        result["now"] = bool(after.get(group, {}).get(field))
+    return json.dumps({"result": result})
+
+
 _ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -861,9 +1150,13 @@ def lw_set_dialog_handling(alert_level: str = None, auto_confirm: bool = None) -
 
     `alert_level` is "high", "medium" or "low" - the Alert Level dropdown
     on Edit > Preferences > Display (sent as 0/1/2, matched against Cmd
-    History). Confirmed live: at "low" the error dialog "This option does
-    not apply to the current light type" no longer appears, at "high" it
-    does. "low" did NOT stop the "Change Content Directory?" question.
+    History). Confirmed live: at "low" an error such as "This option does
+    not apply to the current light type" is shown as a red message in the
+    status bar instead of a blocking dialog (seen again for "This option
+    only applies when one or more polygon edge options are turned on" and
+    "Unknown command"); at "high" and "medium" it is a dialog that blocks
+    Layout until clicked. "low" did NOT stop the "Change Content
+    Directory?" question.
 
     `auto_confirm=True` (AutoConfirm 1) did stop that question - and it
     answers Yes for you: loading a scene from another folder then also
@@ -1930,6 +2223,22 @@ def lw_get_color_space() -> str:
     aren't on the tab at all. These are preferences, not scene
     settings, and in testing they did NOT survive a Layout restart."""
     return json.dumps(_query("get_color_space"))
+
+
+@mcp.tool()
+def lw_get_object_properties(name: str) -> str:
+    """Read an object's Object Properties through LWObjectInfo:
+    `shadow_options` (self/cast/receive), `flags` (unseen by camera/rays/
+    radiosity, unaffected by fog, matte, distance dissolve, bump enable,
+    morph options...), `dissolve`, `fog_level`, `max_dissolve_distance`,
+    `bump_distance`/`bump_order`, `displacement_map_order`,
+    `subdivision_order`, `shadow_offset`, `edge_options`, `edge_z_scale`,
+    `shrink_edges_nominal_distance`, `polygon_size`, `matte_color`,
+    `edge_color`, `thickness` per edge/line/particle type, `patch_level` and
+    `metaball_resolution`. Animatable values are read at the playhead; a
+    field that fails comes back as `<field>_error`. Read-only. NEW, not yet
+    confirmed live."""
+    return json.dumps(_query("get_object_properties", name))
 
 
 @mcp.tool()

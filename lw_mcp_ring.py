@@ -552,6 +552,84 @@ def _get_object_gi(name):
     return result
 
 
+# Object Properties reads (ROADMAP4 category 4) - bit tables from lwrender.h.
+_OBJECT_FLAG_BITS = (
+    ("unseen_by_camera", 0), ("unseen_by_rays", 1), ("unaffected_by_fog", 2),
+    ("morph_mtse", 3), ("morph_surfaces", 4), ("matte", 5),
+    ("alpha_constant_color", 7), ("distance_dissolve", 8), ("bump_enable", 9),
+    ("faster_bones", 10), ("use_morphed_positions", 11), ("unseen_by_radiosity", 19),
+)
+_SHADOW_BITS = (("self", 0), ("cast", 1), ("receive", 2))
+_EDGE_BITS = (("silhouette", 0), ("unshared", 1), ("crease", 2), ("surface", 3),
+              ("other", 4), ("patch", 5), ("intersection", 6), ("shrink_with_distance", 8))
+_THICKNESS_TYPES = ("silhouette", "unshared", "crease", "surface", "other", "line",
+                    "particle_head", "particle_tail", "patch", "intersection")
+
+
+def _bits(value, table):
+    """{name: bool} for each named bit of an integer flag word."""
+    value = int(value)
+    return dict((name, bool(value & (1 << bit))) for name, bit in table)
+
+
+def _get_object_properties(name):
+    """Object Properties via LWObjectInfo (lwrender.h): shadow options,
+    dissolve, fog level, flags, bump/displacement, subdivision order, edge
+    options, matte/edge colour, thicknesses, patch and metaball levels.
+    Each getter is wrapped separately so one failing (or returning an
+    out-parameter shape this binding doesn't support) doesn't hide the
+    rest; odd returns are reported raw. Animatable values are read at the
+    live playhead."""
+    obj_id = _find_item(name)
+    if obj_id is None:
+        return {"error": "object not found: %s" % name}
+    oi = lwsdk.LWObjectInfo()
+    t = _current_time()
+    result = {"name": name, "evaluated_at_time": t}
+
+    def grab(key, fn):
+        try:
+            result[key] = fn()
+        except Exception as exc:  # noqa: BLE001
+            result[key + "_error"] = str(exc)
+
+    def vec(value):
+        try:
+            return [float(c) for c in value]
+        except TypeError:
+            return _vec_to_list(value)
+
+    grab("num_points", lambda: oi.numPoints(obj_id))
+    grab("num_polygons", lambda: oi.numPolygons(obj_id))
+    grab("shadow_options", lambda: _bits(oi.shadowOpts(obj_id), _SHADOW_BITS))
+    grab("flags", lambda: _bits(oi.flags(obj_id), _OBJECT_FLAG_BITS))
+    grab("dissolve", lambda: oi.dissolve(obj_id, t))
+    grab("fog_level", lambda: oi.fog(obj_id, t))
+    grab("max_dissolve_distance", lambda: oi.maxDissolveDistance(obj_id))
+    grab("bump_distance", lambda: oi.bumpDistance(obj_id))
+    grab("bump_order", lambda: oi.bumpOrder(obj_id))
+    grab("displacement_map_order", lambda: oi.dispMapOrder(obj_id))
+    grab("subdivision_order", lambda: oi.subdivOrder(obj_id))
+    grab("shadow_offset", lambda: oi.shadowoffsetdistance(obj_id))
+    grab("edge_options", lambda: _bits(oi.edgeOpts(obj_id), _EDGE_BITS))
+    grab("edge_z_scale", lambda: oi.edgeZScale(obj_id, t))
+    grab("shrink_edges_nominal_distance", lambda: oi.shrinkEdgesNominalDistance(obj_id, t))
+    grab("polygon_size", lambda: oi.polygonSize(obj_id, t))
+    grab("alpha_value", lambda: oi.getAlphaValue(obj_id))
+    grab("matte_color", lambda: vec(oi.matteColor(obj_id, t)))
+    grab("edge_color", lambda: vec(oi.edgeColor(obj_id, t)))
+    grab("patch_level", lambda: list(oi.patchLevel(obj_id)))
+    grab("metaball_resolution", lambda: list(oi.metaballRes(obj_id)))
+    thick = {}
+    for index, label in enumerate(_THICKNESS_TYPES):
+        try:
+            thick[label] = oi.thickness(obj_id, t, index)
+        except Exception as exc:  # noqa: BLE001
+            thick[label] = "error: %s" % exc
+    result["thickness"] = thick
+    return result
+
+
 _FOG_TYPES = {0: "Off", 1: "Linear", 2: "Nonlinear 1", 3: "Nonlinear 2", 4: "Realistic"}
 
 
@@ -2097,6 +2175,8 @@ def _handle_query(text):
             payload = {"result": _get_content_directories()}
         elif command == "get_bone_mode":
             payload = {"result": _get_bone_mode(arg)}
+        elif command == "get_object_properties":
+            payload = {"result": _get_object_properties(arg)}
         elif command == "get_object_gi":
             payload = {"result": _get_object_gi(arg)}
         elif command == "get_fog":

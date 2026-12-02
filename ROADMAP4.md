@@ -129,7 +129,13 @@ pivots, paths, per-channel limits and IK.
 - Scene timing: `FramesPerSecond`, `FractionalFrames`,
   `DefaultSceneLength`, `DefaultStartFrame`, `ParentInPlace`.
 
-### 4. Object properties - medium-high
+### 4. Object properties - medium-high (mostly done)
+Done: `lw_get_object_properties`, `lw_set_object_properties`,
+`lw_set_object_flag` (PLAN.md "Object properties"). Not done: the
+bump/displacement/subdivision order commands, `PolygonSize` and
+`ShadeEdges` (no readable effect), `AddPartigon`, `CalculateAllNormals`,
+`RenderLines`, `RenderInstances`; the morph toggles need a morph amount;
+`SubPatchUV` doesn't exist in 2019.1.5. Original list:
 `SubPatchLevel`, `SubdivisionOrder`, `SubPatchUV`, `MatteObject`,
 `MatteColor`, `ObjectDissolve`, `DistanceDissolve`,
 `MaxDissolveDistance`, `CastShadow`, `ReceiveShadow`, `SelfShadow`,
@@ -205,7 +211,8 @@ dialogs, so it needs careful staging.
 `AddBoneRestLength`, `BoneMayaStyleDraw`.
 
 ### 12. Dialog handling - DONE
-`lw_set_dialog_handling` wraps `AlertLevel` (hides error alerts at Low)
+`lw_set_dialog_handling` wraps `AlertLevel` (error alerts become a
+status-bar message at Low)
 and `AutoConfirm` (answers confirmation questions, Yes). Both confirmed
 live; see PLAN.md "Dialog handling". Open: re-test the refusals that
 exist to avoid dialogs (Image Cache, GPU noise filter) with these on.

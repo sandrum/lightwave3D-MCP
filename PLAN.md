@@ -3745,7 +3745,10 @@ Live tests, one dialog at a time, with the user reporting each result:
 | Load an object from outside the Content Directory | none | none | - |
 | "Change Content Directory?" (load a saved scene from outside it) | appears | appears | gone |
 
-So Alert Level hides error alerts and not confirmation questions, and
+So Alert Level turns error alerts into a status-bar message (a red bar at
+the bottom of Layout; seen in the user's screenshots while testing object
+properties - the dialog does not appear, but the message does) and does
+not touch confirmation questions, and
 `AutoConfirm 1` handles the questions. Loading an object does not raise the
 content directory question at all on this machine (ROADMAP2 said it did).
 
@@ -3946,3 +3949,75 @@ Tools: `lw_offset_item`, `lw_save_motion`, `lw_load_motion`, and the fixed
 tension/continuity/bias), `AddEnvelope`/`RemoveEnvelope` (channel names
 unknown, want Cmd History), the absolute/world position commands, pivots,
 paths (`SplineItem` etc.), per-channel limits and IK, `FractionalFrames`.
+
+
+## Object properties (ROADMAP4.md category 4)
+
+**Read.** `lw_get_object_properties`, from `LWObjectInfo` (lwrender.h): every
+getter worked on the first try with no errors (shadowOpts, flags, dissolve,
+fog, maxDissolveDistance, bumpDistance/bumpOrder, dispMapOrder, subdivOrder,
+shadowoffsetdistance, edgeOpts, edgeZScale, shrinkEdgesNominalDistance,
+polygonSize, getAlphaValue, matteColor/edgeColor, thickness(type),
+patchLevel, metaballRes). The out-parameter ones return plain tuples:
+`patchLevel` -> (display, render), `metaballRes` -> (display, render),
+colours -> a vector.
+
+**Method.** Each command was sent on its own and the properties re-read and
+diffed against the previous read. Alert Level was set to Low so a warning
+couldn't block, and any command with no change was retried at Medium with
+the user reading out the dialog.
+
+**Worked, with their units.**
+- `ObjectDissolve 0.5` -> dissolve 0.5 (a fraction), `FogLevel 0.5` -> 0.5.
+- `BumpDisplacementDistance`, `ShadowOffset`, `MaxDissolveDistance`,
+  `ShrinkEdgesNominalDistance`: plain numbers, read back exactly.
+- `ParticleThickness 3` -> particle head 3. `LineThickness 4` -> line,
+  particle head AND particle tail all 4.
+- `PolygonEdgeThickness 1 2 3 4 5 6 7` -> unshared 2, crease 3, surface 4,
+  other 5, patch 6, intersection 7 (silhouette was already 1).
+- `PolygonEdgeFlags 5` -> silhouette and crease: a bitmask on bits 0-6.
+- `PolygonEdgeZScale` is 0-1: 0.5 and 0.25 took, 1.5 and 2 left it at 1
+  (Cmd History logged the clamped `PolygonEdgeZScale 1`).
+- `SubPatchLevel 4 5` -> (4, 5), `MetaballResolution 8 9` -> (8, 9).
+- `MatteColor`, `PolygonEdgeColor`: [r, g, b], read back.
+- Ten argument-less toggles, each flipping its flag every time: MatteObject,
+  DistanceDissolve, CastShadow, ReceiveShadow, SelfShadow, BumpDisplacement,
+  ShrinkEdgesWithDistance, and the four earlier ones (UnseenByCamera,
+  UnseenByRays, UnseenByRadiosity, UnaffectedByFog), which now have a read.
+  New objects start with all three shadow options on, everything else off.
+
+**Preconditions** (each popped or showed a warning when missing): MatteColor
+needs the matte on; MaxDissolveDistance needs distance dissolve;
+ShrinkEdgesNominalDistance needs shrink edges; PolygonEdgeColor and
+PolygonEdgeZScale need an edge option on ("This option only applies when
+one or more polygon edge options are turned on.").
+`MorphSurfaces` and `MorphMTSE` need a morph target and a Morph Amount other
+than 0%: the dialog "This option only applies when Morph Amount is not 0%."
+came up for both. With `lw_set_morph` target + amount 0.5 set, both toggled
+their flag normally.
+
+**No visible effect at any value tried:** `BumpDisplacementOrder` and
+`DisplacementMapOrder` (0-3, with bump on; Cmd History didn't even log
+them), `SubdivisionOrder` (0-3 and bare; it was logged without an argument),
+`PolygonSize` (0.5, 2, 5). `ShadeEdges` toggles (logged each time) but
+nothing in the read changes. `SubPatchUV` is "Unknown command" in
+2019.1.5, like `EnableRadiosity1`. `AddPartigon`, `CalculateAllNormals`,
+`RenderLines`, `RenderInstances` were not tried.
+
+**Two mistakes of mine, both caught by the user's screenshots.**
+- A sweep that ran while a Morph dialog was still open showed "no change"
+  for everything: Layout was blocked behind the dialog, so none of it ran.
+  Rerun with nothing open, `PolygonEdgeZScale` did work. A "no change" read
+  means nothing if a dialog may be up.
+- The first `lw_set_object_properties` sent `PolygonEdgeZScale` before
+  `PolygonEdgeFlags` in one call, which raised the edge warning and blocked
+  Layout at Medium, so every later step in that run did nothing (and its
+  queued toggles then ran after the dialog was dismissed). The tool now sends
+  the edge flags first. It also sends `LineThickness` before
+  `ParticleThickness`, so a separate particle value sticks.
+- Correction to the dialog notes above: at Low, Alert Level does not hide
+  an error, it shows it in the red status bar instead.
+
+Tools: `lw_get_object_properties`, `lw_set_object_properties`,
+`lw_set_object_flag`. They refuse settings whose precondition is off, so
+LightWave never raises the warning.

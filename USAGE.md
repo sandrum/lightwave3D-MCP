@@ -28,6 +28,9 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
+| `lw_get_object_properties(name)` | Read an object's Object Properties: shadows, dissolve, fog level, flags (matte, unseen by camera/rays/radiosity...), bump, edges, matte/edge colour, thicknesses, patch and metaball levels. |
+| `lw_set_object_properties(item, dissolve=, fog_level=, shadow_offset=, bump_distance=, ...)` | Set the confirmed numeric Object Properties; checks preconditions first and reports the value read back. |
+| `lw_set_object_flag(item, flag, enabled)` | Switch an object toggle (matte, distance dissolve, bump, shadows, shrink edges, unseen by camera/rays/radiosity, unaffected by fog) to a known state. |
 | `lw_get_scene_timing()` | Read frame rate, frame range, Step field and the playhead (frame and seconds). |
 | `lw_go_to_frame(target)` | Move the playhead: a frame number, or first/last/next/previous/next_key/previous_key. |
 | `lw_set_scene_timing(fps=, first_frame=, last_frame=, frame_step=)` | Set the frame rate, range and Step; reads the timing back. |
@@ -258,6 +261,28 @@ this is distilled from.
 - `lw_run_command` - generic passthrough to any of the ~800 native
   commands in `lwcommandport/layout/__init__.py`. One-way, no
   confirmation LightWave accepted it, just that it was sent.
+- **Object properties** - `lw_get_object_properties`,
+  `lw_set_object_properties`, `lw_set_object_flag` (ROADMAP4 category 4), all
+  by object NAME. The read is `LWObjectInfo`; the writes were each checked
+  against it. `ObjectDissolve` and `FogLevel` are fractions 0-1;
+  `PolygonEdgeZScale` is 0-1 (larger values clamp to 1);
+  `PolygonEdgeFlags` is a bitmask (the tool takes named edge options);
+  `PolygonEdgeThickness` takes silhouette, unshared, crease, surface,
+  other, patch, intersection; `SubPatchLevel` and `MetaballResolution` take
+  (display, render). `LineThickness` also sets the particle head and tail.
+  Some settings only apply once something else is on, otherwise LightWave
+  shows a warning (a blocking dialog at Medium): `MatteColor` needs the
+  matte, `MaxDissolveDistance` needs distance dissolve,
+  `ShrinkEdgesNominalDistance` needs shrink edges, `PolygonEdgeColor` and
+  `PolygonEdgeZScale` need an edge option on - the tools refuse these
+  first. The ten toggles are argument-less: each flipped its flag every time,
+  so `lw_set_object_flag` reads the state and only toggles when needed.
+  Not covered: `BumpDisplacementOrder`, `DisplacementMapOrder`,
+  `SubdivisionOrder` and `PolygonSize` (no visible effect at any value
+  tried), `ShadeEdges` (toggles something the read can't see),
+  `MorphSurfaces`/`MorphMTSE` (real toggles, but a dialog unless the
+  object has a morph target and Morph Amount above 0%), and `SubPatchUV`
+  ("Unknown command" in 2019.1.5).
 - **Time and keys** - `lw_get_scene_timing`, `lw_go_to_frame`,
   `lw_set_scene_timing`, `lw_delete_key`, `lw_set_auto_key`. `NextFrame`/
   `PreviousFrame` move one frame whatever the Step field says;
@@ -305,9 +330,10 @@ this is distilled from.
   Missing" dialog.
 - **Dialog handling** - `lw_set_dialog_handling(alert_level=, auto_confirm=)`
   wraps `AlertLevel` (the Alert Level dropdown on Preferences > Display;
-  0 = High, 1 = Medium, 2 = Low) and `AutoConfirm`. At Low the "option does
-  not apply to the current light type" error dialog stops appearing; the
-  "Change Content Directory?" question does not. `AutoConfirm 1` stops that
+  0 = High, 1 = Medium, 2 = Low) and `AutoConfirm`. At Low an error such as
+  "option does not apply to the current light type" shows as a red message in
+  the status bar instead of a blocking dialog (at Medium and High it blocks);
+  the "Change Content Directory?" question is not affected. `AutoConfirm 1` stops that
   question and answers Yes, so the load also moves the Content Directory.
   Neither setting can be read back, and both are Preferences that persist.
 - `lw_set_content_directory(path)` (ROADMAP3.md item 1) - wraps the

@@ -135,3 +135,21 @@ def test_scene_timing_reads_range_rate_and_playhead(ring):
         fake_lwsdk.LWTimeInfo.time = 0.0
     assert out == {"fps": 30.0, "first_frame": 0, "last_frame": 120, "frame_step": 1,
                    "time": 0.5, "frame": 15.0}
+
+
+def test_object_flag_words_decode_into_named_bits(ring):
+    # LWOBJF_UNSEEN_BY_RAYS (1<<1) | LWOBJF_MATTE (1<<5) | UNSEEN_BY_RADIOSITY (1<<19)
+    flags = ring._bits((1 << 1) | (1 << 5) | (1 << 19), ring._OBJECT_FLAG_BITS)
+    assert flags["unseen_by_rays"] and flags["matte"] and flags["unseen_by_radiosity"]
+    assert not flags["unseen_by_camera"] and not flags["bump_enable"]
+
+
+def test_shadow_and_edge_words_decode(ring):
+    assert ring._bits(0b110, ring._SHADOW_BITS) == {"self": False, "cast": True, "receive": True}
+    edges = ring._bits((1 << 0) | (1 << 8), ring._EDGE_BITS)
+    assert edges["silhouette"] and edges["shrink_with_distance"] and not edges["crease"]
+
+
+def test_thickness_types_follow_the_sdk_numbering(ring):
+    assert ring._THICKNESS_TYPES[0] == "silhouette" and ring._THICKNESS_TYPES[5] == "line"
+    assert ring._THICKNESS_TYPES[9] == "intersection" and len(ring._THICKNESS_TYPES) == 10
