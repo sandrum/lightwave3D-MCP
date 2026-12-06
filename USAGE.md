@@ -28,6 +28,9 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
+| `lw_get_camera_properties(name)` | Read a camera's zoom, focal length/distance, f-stop, blur length, flags (stereo, limited region, depth of field, particle blur...), resolution, pixel aspect, film size, region, motion blur, antialiasing, diaphragm, stereo and shutter values. |
+| `lw_set_camera_properties(camera, ...)` | Set focal distance, diaphragm, pixel aspect, film height, blur length, blur passes, antialiasing, oversampling, field rendering, stereo values, resolution preset/multiplier, overscan and limited-region position; refuses a value whose precondition is off, and reports the read-back. |
+| `lw_set_camera_flag(camera, flag, enabled)` | Switch depth of field, particle blur, motion blur, stereo, use-convergence-point or limited region to a known state. |
 | `lw_get_light_properties(name)` | Read a light's shadow type and colour, flags (no diffuse/specular, lens flare, volumetric, visible to camera, cast shadows...), quality, intensity, range, cone angles, nodes and volumetric values. |
 | `lw_set_light_properties(light, shadow_type=, shadow_color=, edge_angle=)` | Set shadow type (off/raytrace), shadow colour and a spotlight's edge angle (degrees); reports the read-back. |
 | `lw_set_light_flag(light, flag, enabled)` | Switch a light toggle (affect diffuse/specular/OpenGL, volumetric, visible to camera, cast shadows, lens flare, use nodes) to a known state. |
@@ -264,6 +267,20 @@ this is distilled from.
 - `lw_run_command` - generic passthrough to any of the ~800 native
   commands in `lwcommandport/layout/__init__.py`. One-way, no
   confirmation LightWave accepted it, just that it was sent.
+- **Camera properties** - `lw_get_camera_properties`,
+  `lw_set_camera_properties`, `lw_set_camera_flag` (ROADMAP4 category 6), by
+  camera NAME; `lw_set_camera` still owns zoom, f-stop, aperture and shutter.
+  Several commands only apply when a switch is on, and without it LightWave
+  raises a BLOCKING dialog, so the tool refuses them instead: `focal_distance`,
+  `diaphragm_sides`, `diaphragm_rotation` need depth of field (as does
+  `f_stop`); `blur_length` (and the shutter values) need particle or motion
+  blur; `eye_separation` needs stereo; `convergence_point`/`convergence_toe_in`
+  need stereo and use-convergence-point; `region` needs limited region. Turn
+  them on with `lw_set_camera_flag` first. `MotionBlurPasses` with no
+  argument opens a numeric requester that blocks Layout (the stub defines it
+  with no argument); blur passes are set with `MotionBlurSubFrames`.
+  `NoiseSampler`, `EnhancedAA`, `SoftFilter` and `StereoTrackedEye` have no
+  readable effect.
 - **Light properties** - `lw_get_light_properties`, `lw_set_light_properties`,
   `lw_set_light_flag` (ROADMAP4 category 5), by light NAME. The read is
   `LWLightInfo`; cone angles come back in radians. `ShadowType` is 0 off / 1

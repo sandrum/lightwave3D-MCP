@@ -168,7 +168,11 @@ Original list:
   `SetFlareIntensity` and about 30 more `Flare*` commands. They're a
   self-contained block, and lower priority.
 
-### 6. Camera properties - medium
+### 6. Camera properties - medium (mostly done)
+Done: `lw_get_camera_properties`, `lw_set_camera_properties`,
+`lw_set_camera_flag` (PLAN.md "Camera properties"). Not done:
+`NoiseSampler`, `EnhancedAA`, `SoftFilter` (no readable effect).
+Original list:
 `FocalDistance`, `DiaphragmSides`, `DiaphragmRotation`,
 `ResolutionPreset`, `ResolutionMultiplier`, `PixelAspect`,
 `FilmHeight`, `OverscanMode`, `OverscanSize`, `LimitedRegion`,

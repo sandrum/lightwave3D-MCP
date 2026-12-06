@@ -4064,3 +4064,61 @@ Tools: `lw_get_light_properties`, `lw_set_light_properties` (edge angle only
 for spotlights), `lw_set_light_flag`. The last one makes
 `LightVisibleToCamera`/`LightCastsShadows` settable to a known state, which
 `lw_set_light` could not do.
+
+
+## Camera properties (ROADMAP4.md category 6)
+
+**Read.** `lw_get_camera_properties`, from `LWCameraInfo` (lwrender.h): zoom,
+focal length and distance, f-stop, blur length, flags, resolution, pixel
+aspect, film size, field of view, eye separation, region limits, motion blur
+mode and passes, field rendering, noise sampler, antialiasing, oversampling,
+diaphragm [sides, rotation in radians], convergence, shutter. Every getter
+worked first try on the default camera.
+
+**Worked, each checked by diffing the read.**
+- Toggles: `DepthOfField`, `ParticleBlur`, `Stereoscopic` flip their flag every
+  time; `UseConvergencePoint` flips `using_convergence_point` once stereo is on.
+- Arguments: `FocalDistance`, `DiaphragmSides`, `DiaphragmRotation` (degrees),
+  `PixelAspect`, `FilmHeight` (also rescales film size and focal length),
+  `BlurLength`, `MotionBlurSubFrames` (and `MotionBlurPasses <n>`, same field),
+  `Antialiasing`, `Oversampling`, `FieldRendering` 0/1/2, `EyeSeparation`,
+  `ConvergencePoint`, `ConvergenceToeIn`, `ResolutionPreset` (0 640x480, 1
+  800x600, 2 1024x768), `ResolutionMultiplier` (2 doubles, 1 restores),
+  `LimitedRegion` 0/1/2 (2 = no borders), `MotionBlur` 0 off / non-zero reads
+  as mode 3.
+- `RegionPosition left top width height` reads back as
+  [left, top, left+width-1, top+height-1], but only while Limited Region is on.
+- Overscan: `OverscanMode 1` then `OverscanSize w h` adds w pixels each side
+  horizontally and h vertically (40, 20 turned 800x600 into 880x640, and the
+  film width rescaled). `OverscanSize 0 0` removes it. `OverscanMode 0` alone
+  does not update the read until the next `FrameSize`, and `OverscanSize` is
+  ignored while the mode is off. The resolution read includes the overscan.
+
+**Preconditions, found by running every command with each switch off, then
+on (all at Alert Level Low).** Without these LightWave pops a modal dialog:
+- depth of field: `FocalDistance`, `DiaphragmSides`, `DiaphragmRotation`,
+  `LensFStop`;
+- particle blur or motion blur: `BlurLength`, `ShutterOpen`;
+- stereo: `EyeSeparation`; stereo plus use-convergence-point: `ConvergencePoint`,
+  `ConvergenceToeIn`; stereo: `UseConvergencePoint`;
+- limited region: `RegionPosition`.
+Always applied: `PixelAspect`, `FilmHeight`, `MotionBlurSubFrames`,
+`Antialiasing`, `Oversampling`, `FieldRendering`, `ResolutionPreset`,
+`ResolutionMultiplier`.
+
+**No readable effect:** `NoiseSampler` (1, 2, 3), `EnhancedAA`, `SoftFilter`,
+`StereoTrackedEye`, `OverscanMode` on its own. Not tried: the render-global
+anti-aliasing commands (`MinAntialiasing`, `MaxAntialiasing`, ...), which
+belong to category 7.
+
+**Mistakes of mine, both the same lesson as before.** First, the stub defines
+`MotionBlurPasses` with no argument, so I sent it bare; it opens a numeric
+requester ("$5377", showing 20), which blocked Layout, so the whole first
+value sweep read "no change". The user spotted the requester in a screenshot.
+Second, I ran `lw_set_camera_properties` at Alert Level Medium with depth of
+field and motion blur off, and the first version didn't check preconditions;
+about nine dialogs queued up and the user had to click each. The tool now
+reads the camera first and refuses a value whose precondition is off.
+
+Tools: `lw_get_camera_properties`, `lw_set_camera_properties`,
+`lw_set_camera_flag` (see their docstrings).

@@ -1311,6 +1311,290 @@ def lw_set_light_flag(light: str, flag: str, enabled: bool) -> str:
     return json.dumps({"result": result})
 
 
+# Camera Properties writes (ROADMAP4 category 6).
+_FIELD_RENDERING = {"off": 0, "even": 1, "odd": 2}
+_RADIANS = 3.141592653589793
+
+
+def _camera_properties(name):
+    reply = _query("get_camera_properties", name)
+    return reply.get("result") if "result" in reply and "error" not in reply["result"] else None
+
+
+# param -> (command, check(value), read(props) -> comparable, sent value, needs)
+# `needs` names the flags the command is ignored without (checked first).
+_CAMERA_VALUES = (
+    ("focal_distance", "FocalDistance", lambda v: _number(v, 0), lambda p: p.get("focal_distance"),
+     ("depth_of_field",)),
+    ("diaphragm_sides", "DiaphragmSides", lambda v: _number(v, 0, 64) and v == int(v),
+     lambda p: (p.get("diaphragm") or [None])[0], ("depth_of_field",)),
+    ("diaphragm_rotation", "DiaphragmRotation", lambda v: _number(v, -360, 360),
+     lambda p: (p.get("diaphragm") or [0, None])[1] * 180.0 / _RADIANS, ("depth_of_field",)),
+    ("pixel_aspect", "PixelAspect", lambda v: _number(v, 0.01, 100), lambda p: p.get("pixel_aspect"), None),
+    ("film_height", "FilmHeight", lambda v: _number(v, 1e-6), lambda p: (p.get("film_size") or [0, None])[1], None),
+    ("blur_length", "BlurLength", lambda v: _number(v, 0, 10), lambda p: p.get("blur_length"),
+     ("particle_or_motion_blur",)),
+    ("motion_blur_passes", "MotionBlurSubFrames", lambda v: _number(v, 1, 1000) and v == int(v),
+     lambda p: p.get("motion_blur_passes"), None),
+    ("antialiasing", "Antialiasing", lambda v: _number(v, 0, 8) and v == int(v),
+     lambda p: p.get("antialiasing"), None),
+    ("oversampling", "Oversampling", lambda v: _number(v, 0, 10), lambda p: p.get("oversampling"), None),
+    ("eye_separation", "EyeSeparation", lambda v: _number(v, 0), lambda p: p.get("eye_separation"), ("stereo",)),
+    ("convergence_point", "ConvergencePoint", lambda v: _number(v, 0),
+     lambda p: p.get("convergence_point"), ("stereo", "use_convergence_point")),
+    ("convergence_toe_in", "ConvergenceToeIn", lambda v: _number(v, 0, 10),
+     lambda p: p.get("convergence_toe_in"), ("stereo", "use_convergence_point")),
+)
+# Order the commands go out in: the scene-size ones first, the region last.
+_CAMERA_SEND_FIRST = ("resolution_preset", "resolution_multiplier", "overscan")
+
+# flag -> (command, how it is sent, where it is read)
+_CAMERA_FLAG_COMMANDS = {
+    "depth_of_field": ("DepthOfField", "toggle", lambda p: bool(p["flags"]["depth_of_field"])),
+    "particle_blur": ("ParticleBlur", "toggle", lambda p: bool(p["flags"]["particle_blur"])),
+    "stereo": ("Stereoscopic", "toggle", lambda p: bool(p["flags"]["stereo"])),
+    "use_convergence_point": ("UseConvergencePoint", "toggle", lambda p: bool(p["using_convergence_point"])),
+    "limited_region": ("LimitedRegion", "argument", lambda p: bool(p["flags"]["limited_region"])),
+    "motion_blur": ("MotionBlur", "argument", lambda p: p.get("motion_blur_mode", 0) != 0),
+}
+
+
+def _camera_missing_needs(props, needs):
+    states = {"stereo": bool(props["flags"]["stereo"]),
+              "use_convergence_point": bool(props.get("using_convergence_point")),
+              "depth_of_field": bool(props["flags"]["depth_of_field"]),
+              "particle_or_motion_blur": bool(props["flags"]["particle_blur"])
+              or props.get("motion_blur_mode", 0) != 0}
+    return [n.replace("_or_", " or ") for n in (needs or ()) if not states[n]]
+
+
+@mcp.tool()
+def lw_set_camera_properties(camera: str, focal_distance: float = None, diaphragm_sides: int = None,
+                             diaphragm_rotation: float = None, pixel_aspect: float = None,
+                             film_height: float = None, blur_length: float = None,
+                             motion_blur_passes: int = None, antialiasing: int = None,
+                             oversampling: float = None, field_rendering: Union[str, int] = None,
+                             eye_separation: float = None, convergence_point: float = None,
+                             convergence_toe_in: float = None, resolution_preset: int = None,
+                             resolution_multiplier: float = None, overscan: list = None,
+                             region: list = None) -> str:
+    """Set Camera Properties values; any can be left out. `camera` is the
+    camera's NAME. Reads the camera, sends the commands, then reads it back
+    and reports `read_back` and `mismatches`, so nothing here is assumed to
+    have worked (ROADMAP4 category 6; each command confirmed by diffing
+    lw_get_camera_properties). lw_set_camera still owns zoom_factor, f_stop,
+    aperture_height and the shutter values.
+
+    - `focal_distance` (FocalDistance, metres), `diaphragm_sides`
+      (DiaphragmSides), `diaphragm_rotation` (DiaphragmRotation, DEGREES; the
+      read comes back in radians) - these only apply with Depth of Field on
+      (otherwise LightWave raises "This option only applies when Depth of
+      Field is turned on" and blocks Layout), so they are refused unless
+      depth_of_field is on.
+    - `pixel_aspect` (PixelAspect) and `film_height` (FilmHeight, metres;
+      both change the film size / field of view the read reports).
+    - `blur_length` (BlurLength, 0.5 = 50%; needs Particle Blur or Motion
+      Blur on, else a blocking dialog, so it is refused otherwise),
+      `motion_blur_passes`
+      (MotionBlurSubFrames; MotionBlurPasses with no argument opens a
+      numeric requester that blocks Layout, so it is never sent bare),
+      `antialiasing` (Antialiasing level), `oversampling` (Oversampling).
+    - `field_rendering`: "off", "even" or "odd" (or 0/1/2; FieldRendering
+      0/1/2 confirmed, the names are LightWave's UI order).
+    - `eye_separation` needs Stereoscopic on; `convergence_point` and
+      `convergence_toe_in` need Stereoscopic AND Use Convergence Point on
+      (turn them on with lw_set_camera_flag first; without them the command
+      is ignored with a status-bar message), so they are refused otherwise.
+    - `resolution_preset` (ResolutionPreset index: 0 = 640x480, 1 = 800x600,
+      2 = 1024x768 confirmed) and `resolution_multiplier`
+      (ResolutionMultiplier 2 doubled the resolution, 1 restored it) change
+      the scene's render resolution; the resolution read back is reported,
+      not compared.
+    - `overscan` [width, height] pixels each side (OverscanMode 1 then
+      OverscanSize; [40, 20] turned 800x600 into 880x640). [0, 0] removes it.
+      OverscanMode 0 alone does not update until the next FrameSize.
+    - `region` [left, top, width, height] (RegionPosition) needs Limited
+      Region on; the read's `region_limits` is [left, top, right, bottom].
+
+    Not offered, no readable effect: NoiseSampler, EnhancedAA, SoftFilter,
+    StereoTrackedEye, OverscanMode on its own."""
+    if camera.isdigit():
+        return json.dumps({"error": "give the camera's name, not an ID"})
+    given = {"focal_distance": focal_distance, "diaphragm_sides": diaphragm_sides,
+             "diaphragm_rotation": diaphragm_rotation, "pixel_aspect": pixel_aspect,
+             "film_height": film_height, "blur_length": blur_length,
+             "motion_blur_passes": motion_blur_passes, "antialiasing": antialiasing,
+             "oversampling": oversampling, "eye_separation": eye_separation,
+             "convergence_point": convergence_point, "convergence_toe_in": convergence_toe_in}
+    spec = {k: v for k, v in given.items() if v is not None}
+    table = dict((row[0], row) for row in _CAMERA_VALUES)
+    for key, value in spec.items():
+        if not table[key][2](value):
+            return json.dumps({"error": "%s is out of range or not a number: %r" % (key, value)})
+    if field_rendering is not None:
+        name = str(field_rendering).lower()
+        names = {"0": "off", "1": "even", "2": "odd"}
+        name = names.get(name, name)
+        if name not in _FIELD_RENDERING:
+            return json.dumps({"error": "field_rendering must be off, even or odd"})
+        spec["field_rendering"] = _FIELD_RENDERING[name]
+    if resolution_preset is not None:
+        if not _number(resolution_preset, 0) or resolution_preset != int(resolution_preset):
+            return json.dumps({"error": "resolution_preset must be a whole number, 0 or more"})
+        spec["resolution_preset"] = int(resolution_preset)
+    if resolution_multiplier is not None:
+        if not _number(resolution_multiplier, 0.01, 16):
+            return json.dumps({"error": "resolution_multiplier must be a number from 0.01 to 16"})
+        spec["resolution_multiplier"] = resolution_multiplier
+    if overscan is not None:
+        if (not isinstance(overscan, (list, tuple)) or len(overscan) != 2
+                or not all(_number(v, 0, 10000) and v == int(v) for v in overscan)):
+            return json.dumps({"error": "overscan must be [width, height], whole pixels, 0 or more"})
+        spec["overscan"] = [int(v) for v in overscan]
+    if region is not None:
+        if (not isinstance(region, (list, tuple)) or len(region) != 4
+                or not all(_number(v, 0, 100000) and v == int(v) for v in region)
+                or region[2] < 1 or region[3] < 1):
+            return json.dumps({"error": "region must be [left, top, width, height], whole pixels, "
+                                        "width and height at least 1"})
+        spec["region"] = [int(v) for v in region]
+    if not spec:
+        return json.dumps({"error": "nothing to set"})
+    now = _camera_properties(camera)
+    if now is None:
+        return json.dumps({"error": "could not read camera %s" % camera})
+    for key in spec:
+        if key in table and table[key][4]:
+            missing = _camera_missing_needs(now, table[key][4])
+            if missing:
+                return json.dumps({"error": "%s needs %s on first (lw_set_camera_flag); without it "
+                                            "LightWave raises a blocking dialog" % (key, " and ".join(missing))})
+    if "region" in spec and not now["flags"]["limited_region"]:
+        return json.dumps({"error": "region needs limited_region on first (lw_set_camera_flag)"})
+    item_id, id_resp = _resolve_item_id(camera)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve camera", "detail": id_resp})
+    sent = []
+
+    def send(command, *args):
+        getattr(lw, command)(*args)
+        sent.append(" ".join([command] + [str(a) for a in args]))
+        time.sleep(0.5)
+
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.5)
+        if "resolution_preset" in spec:
+            send("ResolutionPreset", spec["resolution_preset"])
+        if "resolution_multiplier" in spec:
+            send("ResolutionMultiplier", spec["resolution_multiplier"])
+        if "overscan" in spec:
+            if spec["overscan"] != [0, 0]:
+                send("OverscanMode", 1)
+            send("OverscanSize", *spec["overscan"])
+            if spec["overscan"] == [0, 0]:
+                send("OverscanMode", 0)
+        for key, command, _check, _read, _needs in _CAMERA_VALUES:
+            if key in spec:
+                send(command, spec[key])
+        if "field_rendering" in spec:
+            send("FieldRendering", spec["field_rendering"])
+        if "region" in spec:
+            send("RegionPosition", *spec["region"])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc), "sent": sent})
+    time.sleep(0.6)
+    after = _camera_properties(camera)
+    result = {"sent": sent}
+    if after is None:
+        result["warning"] = "could not read the camera back"
+        return json.dumps({"result": result})
+    read_back, mismatches = {}, []
+
+    def close(got, want):
+        try:
+            return abs(float(got) - float(want)) <= 1e-3 * max(1.0, abs(float(want)))
+        except (TypeError, ValueError):
+            return False
+
+    for key, _command, _check, read, _needs in _CAMERA_VALUES:
+        if key in spec:
+            read_back[key] = read(after)
+            if not close(read_back[key], spec[key]):
+                mismatches.append(key)
+    if "field_rendering" in spec:
+        read_back["field_rendering"] = after.get("field_rendering")
+        if read_back["field_rendering"] != spec["field_rendering"]:
+            mismatches.append("field_rendering")
+    if "region" in spec:
+        left, top, width, height = spec["region"]
+        read_back["region_limits"] = after.get("region_limits")
+        if read_back["region_limits"] != [left, top, left + width - 1, top + height - 1]:
+            mismatches.append("region")
+    if any(k in spec for k in ("resolution_preset", "resolution_multiplier", "overscan")):
+        read_back["resolution"] = after.get("resolution")
+        read_back["film_size"] = after.get("film_size")
+    result["read_back"] = read_back
+    result["mismatches"] = mismatches
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_camera_flag(camera: str, flag: str, enabled: bool) -> str:
+    """Switch one Camera Properties toggle to a known state. `camera` is the
+    camera's NAME. `flag`: depth_of_field, particle_blur, stereo,
+    use_convergence_point, limited_region, motion_blur.
+
+    DepthOfField, ParticleBlur, Stereoscopic and UseConvergencePoint are
+    argument-less toggles (each flipped its flag twice in a row, confirmed
+    live), so this reads the state first and only sends one when it
+    differs. LimitedRegion (1 on / 0 off) and MotionBlur (1 on / 0 off)
+    take an argument; MotionBlur 1 reads back as photoreal (mode 3) and any
+    non-zero value does the same. use_convergence_point only works with
+    stereo on (otherwise LightWave puts "This option only applies when
+    Stereoscopic Rendering is turned on" in the status bar), so it is
+    refused otherwise. Reads the result back. These are also the
+    preconditions of lw_set_camera (f_stop needs depth_of_field; the shutter
+    values need motion_blur) and of lw_set_camera_properties."""
+    key = str(flag).lower()
+    if key not in _CAMERA_FLAG_COMMANDS:
+        return json.dumps({"error": "flag must be one of: " + ", ".join(sorted(_CAMERA_FLAG_COMMANDS))})
+    if camera.isdigit():
+        return json.dumps({"error": "give the camera's name, not an ID"})
+    command, how, read = _CAMERA_FLAG_COMMANDS[key]
+    before = _camera_properties(camera)
+    if before is None:
+        return json.dumps({"error": "could not read camera %s" % camera})
+    current = read(before)
+    result = {"flag": key, "was": current}
+    if key == "use_convergence_point" and bool(enabled) and not before["flags"]["stereo"]:
+        return json.dumps({"error": "use_convergence_point needs stereo on first"})
+    if current != bool(enabled):
+        item_id, id_resp = _resolve_item_id(camera)
+        if item_id is None:
+            return json.dumps({"error": "could not resolve camera", "detail": id_resp})
+        try:
+            lw = _layout()
+            lw.SelectItem(item_id)
+            time.sleep(0.5)
+            if how == "toggle":
+                getattr(lw, command)()
+                result["sent"] = command
+            else:
+                getattr(lw, command)(1 if enabled else 0)
+                result["sent"] = "%s %d" % (command, 1 if enabled else 0)
+        except Exception as exc:  # noqa: BLE001
+            return json.dumps({"error": str(exc)})
+        time.sleep(0.8)
+    else:
+        result["sent"] = None
+    after = _camera_properties(camera)
+    if after is not None:
+        result["now"] = read(after)
+    return json.dumps({"result": result})
+
+
 _ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -2398,6 +2682,21 @@ def lw_get_color_space() -> str:
 
 
 @mcp.tool()
+def lw_get_camera_properties(name: str = "Camera") -> str:
+    """Read a camera's properties through LWCameraInfo: `zoom_factor`,
+    `focal_length`, `focal_distance`, `f_stop`, `blur_length`, `flags`
+    (stereo, limited_region, depth_of_field, particle_blur, field...),
+    `resolution`, `pixel_aspect`, `film_size`, `fov_angles`,
+    `eye_separation`, `region_limits`, `motion_blur_mode`,
+    `motion_blur_passes`, `field_rendering`, `noise_sampler`,
+    `antialiasing`, `oversampling`, `diaphragm` [sides, rotation],
+    `convergence_point`, `using_convergence_point`, `convergence_toe_in` and
+    the shutter values. Animatable values are read at the playhead; a field
+    that fails comes back as `<field>_error`. Read-only. Confirmed live."""
+    return json.dumps(_query("get_camera_properties", name))
+
+
+@mcp.tool()
 def lw_get_light_properties(name: str) -> str:
     """Read a light's Light Properties through LWLightInfo: `type`,
     `shadow_type` (off / raytrace / map), `flags` (no_diffuse, no_specular,
@@ -2407,8 +2706,7 @@ def lw_get_light_properties(name: str) -> str:
     `shadow_map_angle`, `shadow_map_fuzziness`, `cone_angles`,
     `nodes_enabled`, `volumetric_samples`, `volumetric_intensity` and
     `projection_image`. Animatable values are read at the playhead; a field
-    that fails comes back as `<field>_error`. Read-only. NEW, not yet
-    confirmed live."""
+    that fails comes back as `<field>_error`. Read-only. Confirmed live."""
     return json.dumps(_query("get_light_properties", name))
 
 
@@ -2423,8 +2721,7 @@ def lw_get_object_properties(name: str) -> str:
     `shrink_edges_nominal_distance`, `polygon_size`, `matte_color`,
     `edge_color`, `thickness` per edge/line/particle type, `patch_level` and
     `metaball_resolution`. Animatable values are read at the playhead; a
-    field that fails comes back as `<field>_error`. Read-only. NEW, not yet
-    confirmed live."""
+    field that fails comes back as `<field>_error`. Read-only. Confirmed live."""
     return json.dumps(_query("get_object_properties", name))
 
 
@@ -2432,8 +2729,7 @@ def lw_get_object_properties(name: str) -> str:
 def lw_get_scene_timing() -> str:
     """Read the scene's timing: `fps`, `first_frame`, `last_frame`,
     `frame_step` (the Step field) and the live playhead (`time` in seconds,
-    `frame`). Read-only, from LWSceneInfo and LWTimeInfo. NEW, not yet
-    confirmed live."""
+    `frame`). Read-only, from LWSceneInfo and LWTimeInfo. Confirmed live."""
     return json.dumps(_query("get_scene_timing"))
 
 

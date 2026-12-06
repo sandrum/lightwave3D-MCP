@@ -687,6 +687,67 @@ def _get_light_properties(name):
     return result
 
 
+# Camera Properties reads (ROADMAP4 category 6) - tables from lwrender.h.
+_CAMERA_FLAG_BITS = (
+    ("stereo", 0), ("limited_region", 1), ("depth_of_field", 3), ("particle_blur", 4),
+    ("limited_region_no_borders", 5), ("field", 6), ("uses_camera_type", 7),
+    ("supports_dof", 8), ("eye", 9), ("supports_stereo", 10), ("supports_project", 11),
+)
+
+
+def _get_camera_properties(name):
+    """Camera Properties via LWCameraInfo (lwrender.h): zoom, focal length
+    and distance, f-stop, blur length, flags (stereo, limited region, depth
+    of field, particle blur...), resolution, pixel aspect, film size, eye
+    separation, region limits, motion blur mode and passes, field rendering,
+    noise sampler, antialiasing, oversampling, diaphragm, convergence and
+    shutter values. Each getter is wrapped separately so one failing (or
+    returning an out-parameter shape this binding handles differently)
+    doesn't hide the rest. Animatable values are read at the playhead."""
+    cam_id = _find_item(name)
+    if cam_id is None:
+        return {"error": "camera not found: %s" % name}
+    ci = lwsdk.LWCameraInfo()
+    t = _current_time()
+    result = {"name": name, "evaluated_at_time": t}
+
+    def grab(key, fn):
+        try:
+            result[key] = fn()
+        except Exception as exc:  # noqa: BLE001
+            result[key + "_error"] = str(exc)
+
+    def pair(value):
+        return [float(v) for v in value]
+
+    grab("zoom_factor", lambda: ci.zoomFactor(cam_id, t))
+    grab("focal_length", lambda: ci.focalLength(cam_id, t))
+    grab("focal_distance", lambda: ci.focalDistance(cam_id, t))
+    grab("f_stop", lambda: ci.fStop(cam_id, t))
+    grab("blur_length", lambda: ci.blurLength(cam_id, t))
+    grab("flags", lambda: _bits(ci.flags(cam_id), _CAMERA_FLAG_BITS))
+    grab("resolution", lambda: list(ci.resolution(cam_id)))
+    grab("pixel_aspect", lambda: ci.pixelAspect(cam_id, t))
+    grab("film_size", lambda: pair(ci.filmSize(cam_id)))
+    grab("fov_angles", lambda: pair(ci.fovAngles(cam_id, t)))
+    grab("eye_separation", lambda: ci.separation(cam_id, t))
+    grab("region_limits", lambda: list(ci.regionLimits(cam_id)))
+    grab("motion_blur_mode", lambda: ci.motionBlur(cam_id))
+    grab("motion_blur_passes", lambda: ci.motionBlurPasses(cam_id, t))
+    grab("field_rendering", lambda: ci.fieldRendering(cam_id))
+    grab("noise_sampler", lambda: ci.noiseSampler(cam_id))
+    grab("antialiasing", lambda: ci.antiAliasing(cam_id, t))
+    grab("oversampling", lambda: ci.overSampling(cam_id, t))
+    grab("diaphragm", lambda: list(ci.diaphragm(cam_id, t)))
+    grab("convergence_point", lambda: ci.convergencePoint(cam_id, t))
+    grab("using_convergence_point", lambda: bool(ci.usingConvergencePoint(cam_id)))
+    grab("convergence_toe_in", lambda: ci.convergenceToeIn(cam_id, t))
+    grab("shutter_efficiency", lambda: ci.shutterEfficiency(cam_id, t))
+    grab("shutter_open", lambda: ci.shutterOpen(cam_id, t))
+    grab("rolling_shutter", lambda: ci.rollingShutter(cam_id, t))
+    return result
+
+
 _FOG_TYPES = {0: "Off", 1: "Linear", 2: "Nonlinear 1", 3: "Nonlinear 2", 4: "Realistic"}
 
 
@@ -2232,6 +2293,8 @@ def _handle_query(text):
             payload = {"result": _get_content_directories()}
         elif command == "get_bone_mode":
             payload = {"result": _get_bone_mode(arg)}
+        elif command == "get_camera_properties":
+            payload = {"result": _get_camera_properties(arg or "Camera")}
         elif command == "get_light_properties":
             payload = {"result": _get_light_properties(arg)}
         elif command == "get_object_properties":

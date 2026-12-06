@@ -165,3 +165,11 @@ def test_light_flag_words_decode_into_named_bits(ring):
 
 def test_light_shadow_types_follow_the_sdk_numbering(ring):
     assert ring._LIGHT_SHADOW_TYPES == {0: "off", 1: "raytrace", 2: "map"}
+
+
+def test_camera_flag_words_decode_into_named_bits(ring):
+    # LWCAMF_STEREO (1<<0) | LWCAMF_DOF (1<<3) | LWCAMF_SUPPORTS_STEREO (1<<10)
+    flags = ring._bits((1 << 0) | (1 << 3) | (1 << 10), ring._CAMERA_FLAG_BITS)
+    assert flags["stereo"] and flags["depth_of_field"] and flags["supports_stereo"]
+    assert not flags["limited_region"] and not flags["particle_blur"] and not flags["field"]
+    assert len(ring._CAMERA_FLAG_BITS) == 11
