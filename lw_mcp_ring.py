@@ -748,6 +748,104 @@ def _get_camera_properties(name):
     return result
 
 
+# Global render settings reads (ROADMAP4 category 7) - bits from lwrender.h.
+_RENDER_OPT_BITS = (
+    ("raytrace_shadows", 0), ("raytrace_reflection", 1), ("raytrace_refraction", 2),
+    ("fields", 3), ("even_fields", 4), ("motion_blur", 5), ("depth_of_field", 6),
+    ("limited_region", 7), ("particle_blur", 8), ("enhanced_aa", 9),
+    ("save_anim", 10), ("save_rgb", 11), ("save_alpha", 12), ("zbuffer_aa", 13),
+    ("raytrace_transparency", 14), ("radiosity", 15), ("caustics", 16),
+    ("raytrace_occlusion", 17), ("render_lines", 18), ("interpolated", 19),
+    ("blur_background", 20), ("use_transparency", 21), ("volumetric_radiosity", 22),
+    ("use_ambient", 23), ("directional_rays", 24), ("limit_dynamic_range", 25),
+    ("cache_radiosity", 26), ("use_gradients", 27), ("use_behind_test", 28),
+    ("caustics_cache", 29), ("render_instances", 30), ("unpremultiplied_alpha", 31),
+)
+
+
+def _get_render_globals():
+    """Global render settings that LWSceneInfo and LWBackdropInfo expose
+    (lwrender.h): the whole renderOpts word as named bits, light samples
+    and threshold, ray cutoff, dynamic range, Z min/max, pixel-filter
+    multithreading, mip-map multiplier, caustics and radiosity values, lens
+    flares, antialiasing, and the backdrop (type, zenith/sky/ground/nadir
+    colours, squeeze). Each field is read separately so one failing (or an
+    out-parameter shape this binding handles differently) doesn't hide the
+    rest; the backdrop's vectors are reported raw if they aren't plain
+    sequences."""
+    scene = lwsdk.LWSceneInfo()
+    result = {}
+    try:
+        opts = int(scene.renderOpts)
+        result["render_opts_raw"] = opts
+        result["flags"] = _bits(opts, _RENDER_OPT_BITS)
+    except Exception as exc:  # noqa: BLE001
+        result["render_opts_error"] = str(exc)
+    for key, attr in (
+        ("light_samples", "lightsamples"), ("light_threshold", "lightthreshold"),
+        ("ray_cutoff", "raycutoff"), ("shading_samples", "shadingsamples"),
+        ("dynamic_range_min", "dynamicsRangeMin"), ("dynamic_range_max", "dynamicsRangeMax"),
+        ("saturation", "saturation"), ("use_z_min_max", "useZminmax"),
+        ("z_min", "zmin"), ("z_max", "zmax"),
+        ("pixel_filters_multithreaded", "pixelFilterForceMT"),
+        ("all_filters_multithreaded", "has_multithreaded_filters"),
+        ("calculate_all_normals", "calculateallnormals"),
+        ("mipmap_multiplier", "mipmapMultiplier"),
+        ("antialiasing", "antialiasing"), ("enhanced_aa", "enhancedAA"),
+        ("adaptive_sampling", "adaptiveSampling"), ("adaptive_threshold", "adaptiveThreshold"),
+        ("filter_raw", "filter"), ("double_sided_area_lights", "dblSidedAreaLights"),
+        ("enable_lens_flares", "enableLenseFlares"), ("lens_flare_intensity", "lenseFlareIntensity"),
+        ("caustics_intensity", "causticsIntensity"), ("caustics_accuracy", "causticsAccuracy"),
+        ("caustics_softness", "causticsSoftness"),
+        ("radiosity_type", "radiosityType"), ("radiosity_intensity", "radiosityIntensity"),
+        ("radiosity_multiplier", "radiosityMultiplier"), ("radiosity_flags", "radiosityFlags"),
+        ("render_mode", "rendermode"), ("render_type", "renderType"),
+    ):
+        try:
+            result[key] = getattr(scene, attr)
+        except Exception as exc:  # noqa: BLE001
+            result[key + "_error"] = str(exc)
+    t = _current_time()
+    backdrop = {}
+    try:
+        bi = lwsdk.LWBackdropInfo()
+        try:
+            backdrop["type"] = int(bi.type)
+        except Exception as exc:  # noqa: BLE001
+            backdrop["type_error"] = str(exc)
+        try:
+            cols = bi.color(t)
+            try:
+                flat = list(cols)
+                if len(flat) == 6:
+                    # this binding returns the zenith as three loose floats
+                    # followed by the sky, ground and nadir as triples
+                    vectors = [flat[0:3], flat[3], flat[4], flat[5]]
+                elif len(flat) == 4:
+                    vectors = flat
+                else:
+                    raise TypeError("unexpected shape")
+                vectors = [[float(c) for c in v] for v in vectors]
+                backdrop["zenith_color"], backdrop["sky_color"] = vectors[0], vectors[1]
+                backdrop["ground_color"], backdrop["nadir_color"] = vectors[2], vectors[3]
+            except (TypeError, ValueError):
+                backdrop["colors_raw"] = repr(cols)
+        except Exception as exc:  # noqa: BLE001
+            backdrop["colors_error"] = str(exc)
+        try:
+            sq = bi.squeeze(t)
+            try:
+                backdrop["sky_squeeze"], backdrop["ground_squeeze"] = float(sq[0]), float(sq[1])
+            except (TypeError, ValueError, IndexError):
+                backdrop["squeeze_raw"] = repr(sq)
+        except Exception as exc:  # noqa: BLE001
+            backdrop["squeeze_error"] = str(exc)
+    except Exception as exc:  # noqa: BLE001
+        backdrop["error"] = str(exc)
+    result["backdrop"] = backdrop
+    return result
+
+
 _FOG_TYPES = {0: "Off", 1: "Linear", 2: "Nonlinear 1", 3: "Nonlinear 2", 4: "Realistic"}
 
 
@@ -2303,6 +2401,8 @@ def _handle_query(text):
             payload = {"result": _get_object_gi(arg)}
         elif command == "get_fog":
             payload = {"result": _get_fog()}
+        elif command == "get_render_globals":
+            payload = {"result": _get_render_globals()}
         elif command == "get_render_options":
             payload = {"result": _get_render_options()}
         elif command == "get_antialiasing":

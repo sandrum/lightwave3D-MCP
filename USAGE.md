@@ -28,6 +28,9 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
+| `lw_get_render_globals()` | Read the global render settings: the render-options flags (raytrace transparency/occlusion, Z-buffer AA, limit dynamic range...), light samples, ray cutoff, dynamic range, Z min/max, pixel-filter multithreading, caustics/radiosity values, lens flare values and the backdrop gradient colours and squeeze. |
+| `lw_set_global_render_settings(ray_cutoff=, light_samples=, z_min=, z_max=, dynamic_range_min=, dynamic_range_max=, sky_squeeze=, ground_squeeze=)` | Set those values; reports the read-back. |
+| `lw_set_render_flag(flag, enabled)` | Switch raytrace transparency/occlusion, limit dynamic range, use Z min/max, depth buffer AA or multithreaded pixel filters to a known state. |
 | `lw_get_camera_properties(name)` | Read a camera's zoom, focal length/distance, f-stop, blur length, flags (stereo, limited region, depth of field, particle blur...), resolution, pixel aspect, film size, region, motion blur, antialiasing, diaphragm, stereo and shutter values. |
 | `lw_set_camera_properties(camera, ...)` | Set focal distance, diaphragm, pixel aspect, film height, blur length, blur passes, antialiasing, oversampling, field rendering, stereo values, resolution preset/multiplier, overscan and limited-region position; refuses a value whose precondition is off, and reports the read-back. |
 | `lw_set_camera_flag(camera, flag, enabled)` | Switch depth of field, particle blur, motion blur, stereo, use-convergence-point or limited region to a known state. |
@@ -267,6 +270,17 @@ this is distilled from.
 - `lw_run_command` - generic passthrough to any of the ~800 native
   commands in `lwcommandport/layout/__init__.py`. One-way, no
   confirmation LightWave accepted it, just that it was sent.
+- **Global render settings** - `lw_get_render_globals`,
+  `lw_set_global_render_settings`, `lw_set_render_flag` (ROADMAP4 category 7).
+  `RayTraceTransparency`, `RayTraceOcclusion` and `LimitDynamicRange` are
+  real toggles that ignore their argument (the tool reads the state and
+  only sends when it differs); `UseZMinimumMaximum`, `DepthBufferAA` and
+  `PixelFiltersMT` take a 0/1 argument (the stub declares none for the
+  first). `SkySqueezeColor`/`GroundSqueezeColor` are misnamed: they take
+  ONE number, the squeeze. `AmbientOcclusionShadows`/`Range`,
+  `CacheRadiosity`, `DitherIntensity`, `DefaultDitherIntensity`,
+  `HDRFilter`, `EnableMipMapping`, `UseBackgroundColor` and
+  `BackgroundColor` showed no readable effect.
 - **Camera properties** - `lw_get_camera_properties`,
   `lw_set_camera_properties`, `lw_set_camera_flag` (ROADMAP4 category 6), by
   camera NAME; `lw_set_camera` still owns zoom, f-stop, aperture and shutter.

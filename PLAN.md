@@ -4122,3 +4122,42 @@ reads the camera first and refuses a value whose precondition is off.
 
 Tools: `lw_get_camera_properties`, `lw_set_camera_properties`,
 `lw_set_camera_flag` (see their docstrings).
+
+
+## Global render settings (ROADMAP4.md category 7)
+
+**Read.** `lw_get_render_globals`: the whole `LWSceneInfo.renderOpts` word as
+32 named bits (lwrender.h), plus `lightsamples`, `lightthreshold`, `raycutoff`,
+the dynamic range, Z min/max, `pixelFilterForceMT`, mip-map multiplier,
+caustics and radiosity values, lens flare values, and `LWBackdropInfo` (type,
+colours, squeeze). Everything read first try. The backdrop colours come back
+from this binding as the zenith in three loose floats followed by the sky,
+ground and nadir as triples; the ring names them. Confirmed by setting four
+distinct colours with `lw_set_backdrop` and reading them back (and then
+restoring the defaults).
+
+**Worked, each checked by diffing the read.**
+- Values: `RayCutoff`, `LightSamples`, `ZBufferMinimum`, `ZBufferMaximum`,
+  `LimitDynamicRangeMin`, `LimitDynamicRangeMax`. The dynamic-range and Z
+  values apply with their on/off switch off, so there is no precondition.
+- Toggles that ignore any argument (sending the same argument twice flipped
+  twice): `RayTraceTransparency`, `RayTraceOcclusion`, `LimitDynamicRange`.
+- Set by a 0/1 argument (idempotent): `UseZMinimumMaximum` (the stub declares
+  no argument), `DepthBufferAA` (bit 13), `PixelFiltersMT`.
+- `SkySqueezeColor n` and `GroundSqueezeColor n` set the backdrop's sky and
+  ground squeeze; extra arguments are ignored. Despite the stub (r, g, b)
+  they are one number.
+
+**No readable effect:** `AmbientOcclusionShadows`/`AmbientOcclusionRange`
+(also with raytrace occlusion on), `CacheRadiosity` (bare, and with 1/0),
+`DitherIntensity`, `DefaultDitherIntensity`, `HDRFilter`, `EnableMipMapping`
+(the mip-map multiplier did not move), `UseBackgroundColor`,
+`BackgroundColor` (the flat backdrop colour has no field in
+`LWBackdropInfo`). `ImageProcessing` was not tried: it very likely opens the
+Image Processing panel.
+
+Tools: `lw_get_render_globals`, `lw_set_global_render_settings`,
+`lw_set_render_flag`. One sweep note: a stub with no arguments does not mean
+a command ignores arguments (`UseZMinimumMaximum`, `PixelFiltersMT`,
+`DepthBufferAA`), nor that a command taking arguments is a setter
+(`RayTraceOcclusion`), so each was tried both ways.

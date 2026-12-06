@@ -173,3 +173,12 @@ def test_camera_flag_words_decode_into_named_bits(ring):
     assert flags["stereo"] and flags["depth_of_field"] and flags["supports_stereo"]
     assert not flags["limited_region"] and not flags["particle_blur"] and not flags["field"]
     assert len(ring._CAMERA_FLAG_BITS) == 11
+
+
+def test_render_option_bits_decode_the_whole_word_including_bit_31(ring):
+    # LWROPT_ZBUFFERAA (1<<13) | LWROPT_LIMITDYNAMICRANGE (1<<25) | LWROPT_UNPREMULTIPLIEDALPHA (1<<31)
+    word = (1 << 13) | (1 << 25) | (1 << 31)
+    flags = ring._bits(word - (1 << 32), ring._RENDER_OPT_BITS)   # the int field comes back signed
+    assert flags["zbuffer_aa"] and flags["limit_dynamic_range"] and flags["unpremultiplied_alpha"]
+    assert not flags["radiosity"] and not flags["cache_radiosity"]
+    assert len(ring._RENDER_OPT_BITS) == 32

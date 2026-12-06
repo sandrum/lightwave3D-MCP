@@ -265,6 +265,17 @@ class LWSceneInfo(object):
     frameStep = 1
 
 
+class LWBackdropInfo(object):
+    type = 1
+
+    def color(self, t):
+        # the shape the real binding returns: zenith loose, then three triples
+        return (0.6, 0.7, 0.9, (0.9, 0.9, 0.95), (0.8, 0.8, 0.85), (0.4, 0.4, 0.4))
+
+    def squeeze(self, t):
+        return (6.0, 0.5)
+
+
 class LWTimeInfo(object):
     time = 0.0
 

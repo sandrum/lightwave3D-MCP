@@ -181,7 +181,14 @@ Original list:
 `EnhancedAA`, `SoftFilter`, `Stereoscopic`, `EyeSeparation`,
 `UseConvergencePoint`, `ConvergencePoint`, `ConvergenceToeIn`.
 
-### 7. Global render settings - medium
+### 7. Global render settings - medium (mostly done)
+Done: `lw_get_render_globals`, `lw_set_global_render_settings`,
+`lw_set_render_flag` (PLAN.md "Global render settings"). Not done:
+`ImageProcessing` (not tried), and the commands with no readable effect
+(`AmbientOcclusion*`, `CacheRadiosity`, `DitherIntensity`,
+`DefaultDitherIntensity`, `HDRFilter`, `EnableMipMapping`,
+`UseBackgroundColor`, `BackgroundColor`).
+Original list:
 `RayTraceTransparency`, `RayTraceOcclusion`, `RayCutoff`,
 `LightSamples`, `AmbientOcclusionShadows`, `AmbientOcclusionRange`,
 `UseZMinimumMaximum`, `ZBufferMinimum`, `ZBufferMaximum`,

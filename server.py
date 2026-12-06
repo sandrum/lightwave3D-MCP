@@ -1595,6 +1595,156 @@ def lw_set_camera_flag(camera: str, flag: str, enabled: bool) -> str:
     return json.dumps({"result": result})
 
 
+# Global render settings writes (ROADMAP4 category 7).
+# param -> (command, check, ring key, kind)
+_RENDER_GLOBAL_VALUES = (
+    ("ray_cutoff", "RayCutoff", lambda v: _number(v, 0, 1), "ray_cutoff"),
+    ("light_samples", "LightSamples", lambda v: _number(v, 1, 256) and v == int(v), "light_samples"),
+    ("z_min", "ZBufferMinimum", lambda v: _number(v, 0), "z_min"),
+    ("z_max", "ZBufferMaximum", lambda v: _number(v, 0), "z_max"),
+    ("dynamic_range_min", "LimitDynamicRangeMin", lambda v: _number(v, 0), "dynamic_range_min"),
+    ("dynamic_range_max", "LimitDynamicRangeMax", lambda v: _number(v, 0), "dynamic_range_max"),
+    ("sky_squeeze", "SkySqueezeColor", lambda v: _number(v, 0, 100), ("backdrop", "sky_squeeze")),
+    ("ground_squeeze", "GroundSqueezeColor", lambda v: _number(v, 0, 100), ("backdrop", "ground_squeeze")),
+)
+# flag -> (command, how it is sent, how it is read)
+_RENDER_GLOBAL_FLAGS = {
+    "raytrace_transparency": ("RayTraceTransparency", "toggle", ("flags", "raytrace_transparency")),
+    "raytrace_occlusion": ("RayTraceOcclusion", "toggle", ("flags", "raytrace_occlusion")),
+    "limit_dynamic_range": ("LimitDynamicRange", "toggle", ("flags", "limit_dynamic_range")),
+    "use_z_min_max": ("UseZMinimumMaximum", "argument", ("use_z_min_max",)),
+    "depth_buffer_aa": ("DepthBufferAA", "argument", ("flags", "zbuffer_aa")),
+    "pixel_filters_multithreaded": ("PixelFiltersMT", "argument", ("pixel_filters_multithreaded",)),
+}
+
+
+def _render_globals():
+    reply = _query("get_render_globals")
+    return reply.get("result") if "result" in reply and "error" not in reply["result"] else None
+
+
+def _dig(data, path):
+    for key in (path if isinstance(path, tuple) else (path,)):
+        data = data.get(key) if isinstance(data, dict) else None
+    return data
+
+
+@mcp.tool()
+def lw_set_global_render_settings(ray_cutoff: float = None, light_samples: int = None,
+                                  z_min: float = None, z_max: float = None,
+                                  dynamic_range_min: float = None, dynamic_range_max: float = None,
+                                  sky_squeeze: float = None, ground_squeeze: float = None) -> str:
+    """Set global render values; any can be left out. Reads the settings
+    back with lw_get_render_globals and reports `read_back` and
+    `mismatches` (ROADMAP4 category 7; each command confirmed live by
+    diffing that read).
+
+    `ray_cutoff` (RayCutoff, 0-1), `light_samples` (LightSamples),
+    `z_min`/`z_max` (ZBufferMinimum/Maximum), `dynamic_range_min`/`_max`
+    (LimitDynamicRangeMin/Max) apply whether or not the matching on/off
+    switch is on (checked both ways), so no precondition is needed.
+    `sky_squeeze`/`ground_squeeze` are the backdrop's Sky/Ground Squeeze
+    numbers: SkySqueezeColor and GroundSqueezeColor are misnamed and take
+    ONE number, not a colour (the stub declares r, g, b; only the first
+    argument is used).
+
+    Switches (raytrace transparency/occlusion, limit dynamic range, Z
+    min/max, depth buffer AA, multithreaded pixel filters) are in
+    lw_set_render_flag.
+
+    No readable effect, so not offered: AmbientOcclusionShadows and
+    AmbientOcclusionRange (even with raytrace occlusion on), CacheRadiosity,
+    DitherIntensity, DefaultDitherIntensity, HDRFilter, EnableMipMapping,
+    UseBackgroundColor, BackgroundColor. ImageProcessing probably opens a
+    panel and was not tried."""
+    given = {"ray_cutoff": ray_cutoff, "light_samples": light_samples, "z_min": z_min,
+             "z_max": z_max, "dynamic_range_min": dynamic_range_min,
+             "dynamic_range_max": dynamic_range_max, "sky_squeeze": sky_squeeze,
+             "ground_squeeze": ground_squeeze}
+    spec = {k: v for k, v in given.items() if v is not None}
+    table = dict((row[0], row) for row in _RENDER_GLOBAL_VALUES)
+    for key, value in spec.items():
+        if not table[key][2](value):
+            return json.dumps({"error": "%s is out of range or not a number: %r" % (key, value)})
+    for low, high in (("z_min", "z_max"), ("dynamic_range_min", "dynamic_range_max")):
+        if low in spec and high in spec and spec[low] > spec[high]:
+            return json.dumps({"error": "%s must not be larger than %s" % (low, high)})
+    if not spec:
+        return json.dumps({"error": "nothing to set"})
+    sent = []
+    try:
+        lw = _layout()
+        for key, command, _check, _read in _RENDER_GLOBAL_VALUES:
+            if key in spec:
+                lw._send_command(command, [spec[key]])
+                sent.append("%s %s" % (command, spec[key]))
+                time.sleep(0.4)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc), "sent": sent})
+    time.sleep(0.5)
+    after = _render_globals()
+    result = {"sent": sent}
+    if after is None:
+        result["warning"] = "could not read the render settings back"
+        return json.dumps({"result": result})
+    read_back, mismatches = {}, []
+    for key, _command, _check, read in _RENDER_GLOBAL_VALUES:
+        if key in spec:
+            got = _dig(after, read)
+            read_back[key] = got
+            try:
+                same = abs(float(got) - float(spec[key])) <= 1e-3 * max(1.0, abs(float(spec[key])))
+            except (TypeError, ValueError):
+                same = False
+            if not same:
+                mismatches.append(key)
+    result["read_back"] = read_back
+    result["mismatches"] = mismatches
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_render_flag(flag: str, enabled: bool) -> str:
+    """Switch one global render setting to a known state. `flag`:
+    raytrace_transparency, raytrace_occlusion, limit_dynamic_range,
+    use_z_min_max, depth_buffer_aa, pixel_filters_multithreaded.
+
+    RayTraceTransparency, RayTraceOcclusion and LimitDynamicRange are
+    argument-less toggles that ignore any argument (sending 0 twice flipped
+    the flag twice, confirmed live), so this reads the state first and only
+    sends one when it differs. UseZMinimumMaximum, DepthBufferAA and
+    PixelFiltersMT take a real 0/1 argument (the stub declares none for the
+    first) and are set directly. Reads the result back. The raytrace
+    shadows/reflection/refraction checkboxes are in lw_set_render_options."""
+    key = str(flag).lower()
+    if key not in _RENDER_GLOBAL_FLAGS:
+        return json.dumps({"error": "flag must be one of: " + ", ".join(sorted(_RENDER_GLOBAL_FLAGS))})
+    command, how, read = _RENDER_GLOBAL_FLAGS[key]
+    before = _render_globals()
+    if before is None:
+        return json.dumps({"error": "could not read the render settings"})
+    current = bool(_dig(before, read))
+    result = {"flag": key, "was": current}
+    if current != bool(enabled):
+        try:
+            lw = _layout()
+            if how == "toggle":
+                lw._send_command(command, [])
+                result["sent"] = command
+            else:
+                lw._send_command(command, [1 if enabled else 0])
+                result["sent"] = "%s %d" % (command, 1 if enabled else 0)
+        except Exception as exc:  # noqa: BLE001
+            return json.dumps({"error": str(exc)})
+        time.sleep(0.8)
+    else:
+        result["sent"] = None
+    after = _render_globals()
+    if after is not None:
+        result["now"] = bool(_dig(after, read))
+    return json.dumps({"result": result})
+
+
 _ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -2887,6 +3037,22 @@ def lw_set_color_space(display: str = None, picked_colors: str = None,
 
 
 @mcp.tool()
+def lw_get_render_globals() -> str:
+    """Read the global render settings LightWave exposes (LWSceneInfo and
+    LWBackdropInfo): `flags` (the whole render-options word as names -
+    raytrace_*, zbuffer_aa, limit_dynamic_range, cache_radiosity,
+    use_ambient, ...), `light_samples`, `light_threshold`, `ray_cutoff`,
+    `dynamic_range_min/max`, `saturation`, `use_z_min_max`, `z_min`,
+    `z_max`, `pixel_filters_multithreaded`, `mipmap_multiplier`, caustics
+    and radiosity values, lens flare values, and `backdrop` (`type`,
+    `zenith_color`, `sky_color`, `ground_color`, `nadir_color`,
+    `sky_squeeze`, `ground_squeeze`). A field that fails comes back as
+    `<field>_error`. Read-only. Confirmed live except the backdrop colour
+    names, which are a reading of the binding's return shape."""
+    return json.dumps(_query("get_render_globals"))
+
+
+@mcp.tool()
 def lw_get_render_options() -> str:
     """Read the Render Properties > Render tab settings LightWave
     exposes: `raytrace_shadows`/`_reflection`/`_refraction` (plus
@@ -3119,7 +3285,9 @@ def lw_set_backdrop(color: list = None, zenith_color: list = None, sky_color: li
     0)` showed red; `SkyColor(0, 1, 0)` showed green; with Gradient
     Backdrop on, `ZenithColor(1, 1, 0)`/`GroundColor(1, 0, 1)`/
     `NadirColor(0, 1, 1)` sent together correctly showed yellow/magenta/
-    cyan respectively, exactly matching."""
+    cyan respectively, exactly matching. The four gradient colours (and
+    the sky/ground squeeze) can be read back through lw_get_render_globals'
+    `backdrop`; the flat `color` has no read."""
     lw = _layout()
     sent = []
     try:
