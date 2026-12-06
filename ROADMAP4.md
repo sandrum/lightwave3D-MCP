@@ -147,7 +147,14 @@ bump/displacement/subdivision order commands, `PolygonSize` and
 `MorphSurfaces`, `MorphMTSE`, `MetaballResolution`, `AddPartigon`,
 `CalculateAllNormals`, `RenderLines`, `RenderInstances`.
 
-### 5. Light properties - medium-high
+### 5. Light properties - medium-high (mostly done)
+Done: `lw_get_light_properties`, `lw_set_light_properties`,
+`lw_set_light_flag` (PLAN.md "Light properties"). Not done: light
+nodes load/save, `ProjectionImage`, the buffer-group commands,
+`SaveLight`, the rest of the `Flare*` family; the shadow map and
+`LightSamples` commands have no readable effect, and
+`DoubleSidedAreaLights`/`AffectCaustics` don't exist in 2019.1.5.
+Original list:
 - Shadows: `ShadowType`, `ShadowColor`, `ShadowMapSize`,
   `ShadowMapFuzziness`, `ShadowMapFitCone`, `ShadowMapAngle`,
   `CacheShadowMap`, `ShadowExclusion`.

@@ -630,6 +630,63 @@ def _get_object_properties(name):
     return result
 
 
+# Light Properties reads (ROADMAP4 category 5) - tables from lwrender.h.
+_LIGHT_FLAG_BITS = (
+    ("limited_range", 0), ("no_diffuse", 1), ("no_specular", 2), ("no_caustics", 3),
+    ("lens_flare", 4), ("volumetric", 5), ("no_opengl", 6), ("fit_cone", 7),
+    ("cache_shadow_map", 8), ("visible_to_camera", 9), ("cast_shadows", 10),
+)
+_LIGHT_SHADOW_TYPES = {0: "off", 1: "raytrace", 2: "map"}
+
+
+def _get_light_properties(name):
+    """Light Properties via LWLightInfo (lwrender.h): type, shadow type,
+    shadow colour and map settings, flags (no diffuse/specular/caustics,
+    lens flare, volumetric, no OpenGL, fit cone, visible to camera, cast
+    shadows), quality, intensity, range, cone angles, node use and the
+    volumetric values. Each getter is wrapped separately so one failing (or
+    returning an out-parameter shape this binding handles differently)
+    doesn't hide the rest. Animatable values are read at the playhead."""
+    light_id = _find_item(name)
+    if light_id is None:
+        return {"error": "light not found: %s" % name}
+    li = lwsdk.LWLightInfo()
+    t = _current_time()
+    result = {"name": name, "evaluated_at_time": t}
+
+    def grab(key, fn):
+        try:
+            result[key] = fn()
+        except Exception as exc:  # noqa: BLE001
+            result[key + "_error"] = str(exc)
+
+    def vec(value):
+        try:
+            return [float(c) for c in value]
+        except TypeError:
+            return _vec_to_list(value)
+
+    grab("type", lambda: li.type(light_id))
+    grab("shadow_type", lambda: li.shadowType(light_id))
+    if "shadow_type" in result:
+        result["shadow_type_name"] = _LIGHT_SHADOW_TYPES.get(result["shadow_type"], "unknown")
+    grab("flags", lambda: _bits(li.flags(light_id), _LIGHT_FLAG_BITS))
+    grab("intensity", lambda: li.intensity(light_id, t))
+    grab("range", lambda: li.range(light_id, t))
+    grab("falloff", lambda: li.falloff(light_id))
+    grab("quality", lambda: li.quality(light_id, t))
+    grab("shadow_color", lambda: vec(li.shadowColor(light_id, t)))
+    grab("shadow_map_size", lambda: li.shadMapSize(light_id))
+    grab("shadow_map_angle", lambda: li.shadMapAngle(light_id, t))
+    grab("shadow_map_fuzziness", lambda: li.shadMapFuzz(light_id, t))
+    grab("cone_angles", lambda: [float(v) for v in li.coneAngles(light_id, t)])
+    grab("nodes_enabled", lambda: bool(li.nodesEnabled(light_id)))
+    grab("volumetric_samples", lambda: li.numVolumetricSamples(light_id, t))
+    grab("volumetric_intensity", lambda: li.volumetricIntensity(light_id, t))
+    grab("projection_image", lambda: repr(li.projImage(light_id)))
+    return result
+
+
 _FOG_TYPES = {0: "Off", 1: "Linear", 2: "Nonlinear 1", 3: "Nonlinear 2", 4: "Realistic"}
 
 
@@ -2175,6 +2232,8 @@ def _handle_query(text):
             payload = {"result": _get_content_directories()}
         elif command == "get_bone_mode":
             payload = {"result": _get_bone_mode(arg)}
+        elif command == "get_light_properties":
+            payload = {"result": _get_light_properties(arg)}
         elif command == "get_object_properties":
             payload = {"result": _get_object_properties(arg)}
         elif command == "get_object_gi":

@@ -153,3 +153,15 @@ def test_shadow_and_edge_words_decode(ring):
 def test_thickness_types_follow_the_sdk_numbering(ring):
     assert ring._THICKNESS_TYPES[0] == "silhouette" and ring._THICKNESS_TYPES[5] == "line"
     assert ring._THICKNESS_TYPES[9] == "intersection" and len(ring._THICKNESS_TYPES) == 10
+
+
+def test_light_flag_words_decode_into_named_bits(ring):
+    # LWLFL_NO_DIFFUSE (1<<1) | LWLFL_VISIBLE_TO_CAMERA (1<<9) | LWLFL_CAST_SHADOWS (1<<10)
+    flags = ring._bits((1 << 1) | (1 << 9) | (1 << 10), ring._LIGHT_FLAG_BITS)
+    assert flags["no_diffuse"] and flags["visible_to_camera"] and flags["cast_shadows"]
+    assert not flags["no_specular"] and not flags["lens_flare"] and not flags["fit_cone"]
+    assert len(ring._LIGHT_FLAG_BITS) == 11
+
+
+def test_light_shadow_types_follow_the_sdk_numbering(ring):
+    assert ring._LIGHT_SHADOW_TYPES == {0: "off", 1: "raytrace", 2: "map"}

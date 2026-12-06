@@ -1139,6 +1139,178 @@ def lw_set_object_flag(item: str, flag: str, enabled: bool) -> str:
     return json.dumps({"result": result})
 
 
+# Light Properties writes (ROADMAP4 category 5).
+_LIGHT_SHADOW_COMMAND_VALUES = {"off": 0, "raytrace": 1}
+# flag -> (command, where to read it, inverted: the read is the opposite)
+_LIGHT_FLAG_COMMANDS = {
+    "affect_diffuse": ("AffectDiffuse", "flags", "no_diffuse", True),
+    "affect_specular": ("AffectSpecular", "flags", "no_specular", True),
+    "affect_opengl": ("AffectOpenGL", "flags", "no_opengl", True),
+    "volumetric": ("VolumetricLighting", "flags", "volumetric", False),
+    "visible_to_camera": ("LightVisibleToCamera", "flags", "visible_to_camera", False),
+    "cast_shadows": ("LightCastsShadows", "flags", "cast_shadows", False),
+    "lens_flare": ("LensFlare", "flags", "lens_flare", False),
+    "use_nodes": ("LightUseNodes", None, "nodes_enabled", False),
+}
+
+
+def _light_properties(name):
+    reply = _query("get_light_properties", name)
+    return reply.get("result") if "result" in reply and "error" not in reply["result"] else None
+
+
+@mcp.tool()
+def lw_set_light_properties(light: str, shadow_type: str = None, shadow_color: list = None,
+                            edge_angle: float = None) -> str:
+    """Set a light's shadow type, shadow colour and spotlight edge angle,
+    and report what was read back. `light` is the light's NAME. Wraps
+    ShadowType, ShadowColor and LightEdgeAngle (the cone angle is in
+    lw_set_light).
+
+    `shadow_type` is "off" or "raytrace" (ShadowType 0/1, confirmed live).
+    ShadowType 2, the old shadow map, changes nothing in 2019, and the
+    ShadowMapSize / ShadowMapFuzziness / ShadowMapAngle / ShadowMapFitCone /
+    CacheShadowMap commands showed no effect either, so none are offered.
+    `shadow_color` is [r, g, b]. `edge_angle` is in DEGREES (10 read back as
+    0.1745 rad) and is only accepted for a spotlight, where a cone has
+    meaning. The read-back `cone_angles` is in radians.
+
+    Not offered: LightSamples (no readable effect on any light type),
+    SaveLight, ProjectionImage, and the buffer-group commands. The stub's
+    DoubleSidedAreaLights and AffectCaustics don't exist in 2019.1.5
+    ("Unknown command")."""
+    if light.isdigit():
+        return json.dumps({"error": "give the light's name, not an ID"})
+    spec = {}
+    if shadow_type is not None:
+        key = str(shadow_type).lower()
+        if key not in _LIGHT_SHADOW_COMMAND_VALUES:
+            return json.dumps({"error": "shadow_type must be off or raytrace"})
+        spec["shadow_type"] = key
+    if shadow_color is not None:
+        if (not isinstance(shadow_color, (list, tuple)) or len(shadow_color) != 3
+                or not all(_number(v, 0) for v in shadow_color)):
+            return json.dumps({"error": "shadow_color must be three numbers, none negative"})
+        spec["shadow_color"] = list(shadow_color)
+    if edge_angle is not None:
+        if not _number(edge_angle, 0, 180):
+            return json.dumps({"error": "edge_angle must be a number of degrees from 0 to 180"})
+        spec["edge_angle"] = edge_angle
+    if not spec:
+        return json.dumps({"error": "nothing to set"})
+    now = _light_properties(light)
+    if now is None:
+        return json.dumps({"error": "could not read light %s" % light})
+    if "edge_angle" in spec and now.get("type") != 2:
+        return json.dumps({"error": "edge_angle only applies to a spotlight (this light's type is %s)"
+                                    % now.get("type")})
+    item_id, id_resp = _resolve_item_id(light)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve light", "detail": id_resp})
+    sent = []
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.5)
+        if "shadow_type" in spec:
+            lw.ShadowType(_LIGHT_SHADOW_COMMAND_VALUES[spec["shadow_type"]])
+            sent.append("ShadowType %d" % _LIGHT_SHADOW_COMMAND_VALUES[spec["shadow_type"]])
+            time.sleep(0.4)
+        if "shadow_color" in spec:
+            lw.ShadowColor(*spec["shadow_color"])
+            sent.append("ShadowColor %s" % " ".join(str(v) for v in spec["shadow_color"]))
+            time.sleep(0.4)
+        if "edge_angle" in spec:
+            lw.LightEdgeAngle(spec["edge_angle"])
+            sent.append("LightEdgeAngle %s" % spec["edge_angle"])
+            time.sleep(0.4)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc), "sent": sent})
+    time.sleep(0.6)
+    after = _light_properties(light)
+    result = {"sent": sent}
+    if after is None:
+        result["warning"] = "could not read the light back"
+        return json.dumps({"result": result})
+    read_back, mismatches = {}, []
+    if "shadow_type" in spec:
+        read_back["shadow_type"] = after.get("shadow_type_name")
+        if read_back["shadow_type"] != spec["shadow_type"]:
+            mismatches.append("shadow_type")
+    if "shadow_color" in spec:
+        got = after.get("shadow_color")
+        read_back["shadow_color"] = got
+        try:
+            same = len(got) == 3 and all(abs(a - b) < 1e-4 for a, b in zip(got, spec["shadow_color"]))
+        except (TypeError, ValueError):
+            same = False
+        if not same:
+            mismatches.append("shadow_color")
+    if "edge_angle" in spec:
+        cones = after.get("cone_angles") or []
+        degrees = cones[1] * 180.0 / 3.141592653589793 if len(cones) == 2 else None
+        read_back["edge_angle"] = degrees
+        read_back["cone_angles_radians"] = cones
+        if degrees is None or abs(degrees - spec["edge_angle"]) > 1e-3:
+            mismatches.append("edge_angle")
+    result["read_back"] = read_back
+    result["mismatches"] = mismatches
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_light_flag(light: str, flag: str, enabled: bool) -> str:
+    """Switch one Light Properties toggle to a known state. `light` is the
+    light's NAME. `flag`: affect_diffuse, affect_specular, affect_opengl,
+    volumetric, visible_to_camera, cast_shadows, lens_flare, use_nodes.
+
+    These commands (AffectDiffuse, AffectSpecular, AffectOpenGL,
+    VolumetricLighting, LightVisibleToCamera, LightCastsShadows,
+    LensFlare, LightUseNodes) are argument-less toggles - each flipped its
+    flag every time on distant, point, spot and area lights, confirmed live
+    with lw_get_light_properties. The read stores affect_* as "no_*", so
+    `enabled` means what the checkbox says. Because the state can be read,
+    this reads it first and only sends the toggle when it differs, then
+    reads the result back. This is how LightVisibleToCamera and
+    LightCastsShadows, which could not be set to a known state before, are
+    now set."""
+    key = str(flag).lower()
+    if key not in _LIGHT_FLAG_COMMANDS:
+        return json.dumps({"error": "flag must be one of: " + ", ".join(_LIGHT_FLAG_COMMANDS)})
+    if light.isdigit():
+        return json.dumps({"error": "give the light's name, not an ID"})
+    command, group, field, inverted = _LIGHT_FLAG_COMMANDS[key]
+
+    def state(props):
+        raw = bool(props.get(group, {}).get(field)) if group else bool(props.get(field))
+        return (not raw) if inverted else raw
+
+    before = _light_properties(light)
+    if before is None:
+        return json.dumps({"error": "could not read light %s" % light})
+    current = state(before)
+    result = {"flag": key, "was": current}
+    if current != bool(enabled):
+        item_id, id_resp = _resolve_item_id(light)
+        if item_id is None:
+            return json.dumps({"error": "could not resolve light", "detail": id_resp})
+        try:
+            lw = _layout()
+            lw.SelectItem(item_id)
+            time.sleep(0.5)
+            getattr(lw, command)()
+        except Exception as exc:  # noqa: BLE001
+            return json.dumps({"error": str(exc)})
+        result["sent"] = command
+        time.sleep(0.8)
+    else:
+        result["sent"] = None
+    after = _light_properties(light)
+    if after is not None:
+        result["now"] = state(after)
+    return json.dumps({"result": result})
+
+
 _ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -2226,6 +2398,21 @@ def lw_get_color_space() -> str:
 
 
 @mcp.tool()
+def lw_get_light_properties(name: str) -> str:
+    """Read a light's Light Properties through LWLightInfo: `type`,
+    `shadow_type` (off / raytrace / map), `flags` (no_diffuse, no_specular,
+    no_caustics, lens_flare, volumetric, no_opengl, fit_cone,
+    cache_shadow_map, visible_to_camera, cast_shadows), `intensity`,
+    `range`, `falloff`, `quality`, `shadow_color`, `shadow_map_size`,
+    `shadow_map_angle`, `shadow_map_fuzziness`, `cone_angles`,
+    `nodes_enabled`, `volumetric_samples`, `volumetric_intensity` and
+    `projection_image`. Animatable values are read at the playhead; a field
+    that fails comes back as `<field>_error`. Read-only. NEW, not yet
+    confirmed live."""
+    return json.dumps(_query("get_light_properties", name))
+
+
+@mcp.tool()
 def lw_get_object_properties(name: str) -> str:
     """Read an object's Object Properties through LWObjectInfo:
     `shadow_options` (self/cast/receive), `flags` (unseen by camera/rays/
@@ -2987,11 +3174,10 @@ def lw_set_light(light: str, intensity: float = None, color: list = None,
     shows a bare "LightVisibleToCamera"/"LightCastsShadows" with no
     following number after clicking their checkboxes - unlike
     MotionBlur, which looked the same way but turned out to take a real
-    argument; this pair does not), so there's no way to set them to a
-    known state or read one back. Use lw_run_command
-    ("LightVisibleToCamera", []) / lw_run_command("LightCastsShadows",
-    []) directly if needed, the same way lw_run_command("DepthOfField",
-    []) is used to satisfy lw_set_camera's f_stop precondition. Also
+    argument; this pair does not). They can now be read back, through
+    lw_get_light_properties' `flags`, so lw_set_light_flag sets them to a
+    known state (visible_to_camera, cast_shadows); this tool still does not
+    wrap them. Also
     confirmed live: "Visible to Camera" is itself grayed out/disabled
     in the UI for Point lights - only Spot and Distant lights can use
     it at all, the mirror image of falloff_type's Point/Spot-only

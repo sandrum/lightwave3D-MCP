@@ -4021,3 +4021,46 @@ nothing in the read changes. `SubPatchUV` is "Unknown command" in
 Tools: `lw_get_object_properties`, `lw_set_object_properties`,
 `lw_set_object_flag`. They refuse settings whose precondition is off, so
 LightWave never raises the warning.
+
+
+## Light properties (ROADMAP4.md category 5)
+
+**Read.** `lw_get_light_properties`, from `LWLightInfo` (lwrender.h): type,
+shadowType, flags, intensity, range, falloff, quality, shadowColor,
+shadMapSize/Angle/Fuzz, coneAngles, nodesEnabled, volumetric samples and
+intensity, projImage. Every getter worked first try. `coneAngles` returns
+(radius, edge) in radians (a default spotlight: 30 and 5 degrees =
+0.5236 and 0.0873). The two flags ROADMAP2 called unreadable,
+`LWLFL_VISIBLE_TO_CAMERA` and `LWLFL_CAST_SHADOWS`, are in the flag word.
+
+**Worked, each checked by diffing the read.**
+- `ShadowType 0` -> off, `1` -> raytrace; `2` (shadow map) no change.
+- `ShadowColor r g b`; `LightEdgeAngle 10` -> edge 0.1745 rad (degrees);
+  `LightConeAngle 40` -> 0.698 rad (degrees).
+- Eight argument-less toggles, each flipping its flag every time on all four
+  light types: AffectDiffuse (no_diffuse), AffectSpecular (no_specular),
+  AffectOpenGL (no_opengl) - these invert - and VolumetricLighting,
+  LightVisibleToCamera, LightCastsShadows, LensFlare, LightUseNodes.
+  `LensFlare` is the lens flare toggle; `LightLensFlare` does nothing.
+
+**No readable effect:** `ShadowMapSize`, `ShadowMapFuzziness`,
+`ShadowMapAngle`, `ShadowMapFitCone`, `CacheShadowMap` (shadow maps are
+deprecated; type 2 doesn't take), `ShadowExclusion` (probably a panel),
+`LightSamples` (4, 8, 1 on area, point and spot; the read's `quality`
+never moved), `EnableLensFlares`, `SetFlareIntensity`.
+**Unknown command in 2019.1.5:** `DoubleSidedAreaLights` and
+`AffectCaustics`, although the stub defines the first and the SDK has a
+`no_caustics` flag. Not tried: `ProjectionImage`, the buffer-group commands,
+`SaveLight`, the light node load/save commands, `FlareOptions`.
+
+**Mistake of mine, caught by the user.** I ran the point-light toggles while
+the `AffectCaustics` dialog was still open (its message was the second of
+two queued dialogs, and I'd only heard about the first). Layout was blocked,
+so every toggle read "no change", which looked like point lights ignoring
+them. Rerun with nothing open, all eight flip on point lights too. The
+same rule as before: a "no change" read means nothing if a dialog may be up.
+
+Tools: `lw_get_light_properties`, `lw_set_light_properties` (edge angle only
+for spotlights), `lw_set_light_flag`. The last one makes
+`LightVisibleToCamera`/`LightCastsShadows` settable to a known state, which
+`lw_set_light` could not do.
