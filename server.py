@@ -1745,6 +1745,284 @@ def lw_set_render_flag(flag: str, enabled: bool) -> str:
     return json.dumps({"result": result})
 
 
+# Scene and object file I/O (ROADMAP4 category 8). Every save is checked on
+# disk when LightWave runs on this machine: the Command Port is one-way, so
+# the only proof a save happened is the file itself.
+_LEGACY_SCENE_COMMANDS = {"4.0": "SaveLWSC_4_0", "5.6": "SaveLWSC_5_6", "6.0": "SaveLWSC_6_0",
+                          "9.2": "SaveLWSC_9_2", "9.5": "SaveLWSC_9_5"}
+# format -> (command, takes the object id first, first bytes of a good file)
+_OBJECT_EXPORTS = {
+    "lwo_copy": ("SaveObjectCopy", False, b"FORM"),
+    "lwo2": ("ExportLWO2", False, b"FORM"),
+    "lwo_transformed": ("SaveTransformed", False, b"FORM"),
+    "obj": ("SaveWavefrontObj", True, b"####"),
+    "obj_transformed": ("SaveTransformedWavefrontObj", True, b"####"),
+}
+_OBJ_EXPORT_OPTIONS = {
+    "one_layer": "OBJOneLayer", "one_vmap": "OBJOneVMap", "pivot_in_center": "OBJPivotInCenter",
+    "write_normals": "OBJWriteNormals", "merge_points": "OBJMergePoints",
+    "reverse_ka_kd": "OBJReverseKaKd", "parts": "OBJParts", "remove_hidden": "OBJRemoveHidden",
+    "foreground": "OBJForegound", "continuous_uv": "OBJContinuousUV", "double_sided": "OBJDoubleSided",
+}
+
+
+def _file_target_error(filename, overwrite, no_spaces=False):
+    """Why `filename` can't be written, or None. The checks that need the
+    disk only run when LightWave is on this machine."""
+    if not filename or not str(filename).strip():
+        return "filename is empty"
+    filename = str(filename)
+    if not os.path.isabs(filename):
+        return "filename must be an absolute path"
+    if no_spaces and " " in filename:
+        return ("this command takes the object id before the path and splits the path at the "
+                "first space, so the path must not contain spaces: %s" % filename)
+    if _host_is_local():
+        folder = os.path.dirname(filename)
+        if not os.path.isdir(folder):
+            return "folder does not exist: %s" % folder
+        if os.path.exists(filename) and not overwrite:
+            return "file already exists (pass overwrite=True to replace it): %s" % filename
+    return None
+
+
+def _file_report(filename, before):
+    """Wait for `filename` to be (re)written, then describe it. `before` is
+    its modification time beforehand, or None if it didn't exist."""
+    if not _host_is_local():
+        return {"path": filename, "checked": False}
+    for _ in range(40):
+        if os.path.exists(filename) and (before is None or os.path.getmtime(filename) > before):
+            time.sleep(0.4)
+            return {"path": filename, "written": True, "size": os.path.getsize(filename)}
+        time.sleep(0.2)
+    return {"path": filename, "written": False}
+
+
+def _write_file(filename, overwrite, action):
+    """Run `action(lw)` (which sends the save), answering LightWave's overwrite
+    confirmation when replacing, and report the file."""
+    existed = _host_is_local() and os.path.exists(filename)
+    before = os.path.getmtime(filename) if existed else None
+    _run_confirmed(bool(overwrite) and existed, action)
+    report = _file_report(filename, before)
+    if report.get("written") is False:
+        report["warning"] = ("no file appeared - a dialog or file picker may be open in Layout; "
+                             "check it before sending anything else")
+    return report
+
+
+@mcp.tool()
+def lw_save_scene_copy(filename: str, overwrite: bool = False) -> str:
+    """Save a COPY of the current scene to `filename` (SaveSceneCopy),
+    leaving the scene's own name and file untouched - unlike
+    lw_save_scene_as, which renames the scene. `filename` is an absolute path
+    on the machine LightWave runs on (spaces are fine). Refuses to replace an
+    existing file unless `overwrite` is true (then it answers LightWave's
+    "Overwrite existing file?" prompt). When LightWave runs on this machine
+    the result reports the file's size and whether it was written. Confirmed
+    live: the file appeared, the scene kept its filename, overwriting needed
+    the confirmation answered."""
+    error = _file_target_error(filename, overwrite)
+    if error:
+        return json.dumps({"error": error})
+    try:
+        report = _write_file(filename, overwrite, lambda lw: lw.SaveSceneCopy(filename))
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"result": {"sent": "SaveSceneCopy", "file": report}})
+
+
+@mcp.tool()
+def lw_save_scene_legacy(filename: str, version: str, overwrite: bool = False) -> str:
+    """Save a copy of the scene in an older LWS format, for an older
+    LightWave: `version` "4.0", "5.6", "6.0", "9.2" or "9.5"
+    (SaveLWSC_4_0 ... SaveLWSC_9_5). Like lw_save_scene_copy the scene keeps
+    its own name. Confirmed live: they write LWSC format 1, 2, 3, 4 and 5
+    respectively (the file's header), with older formats dropping what they
+    can't hold (the same scene was 6 KB as 4.0 and 33 KB as 9.5).
+    SaveLWSC1/3/4 are aliases of 4.0, 6.0 and 9.2. Absolute path; refuses to
+    replace a file unless `overwrite`."""
+    if str(version) not in _LEGACY_SCENE_COMMANDS:
+        return json.dumps({"error": "version must be one of: " + ", ".join(_LEGACY_SCENE_COMMANDS)})
+    error = _file_target_error(filename, overwrite)
+    if error:
+        return json.dumps({"error": error})
+    command = _LEGACY_SCENE_COMMANDS[str(version)]
+    try:
+        report = _write_file(filename, overwrite, lambda lw: getattr(lw, command)(filename))
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"result": {"sent": command, "file": report}})
+
+
+def _scene_file():
+    info = _query("get_scene_info")
+    result = info.get("result") if isinstance(info, dict) else None
+    name = result.get("filename") if isinstance(result, dict) else None
+    if not name or name == "(unnamed)":
+        return None, result
+    return name, result
+
+
+@mcp.tool()
+def lw_save_scene() -> str:
+    """Save the current scene to the file it already has (the bare SaveScene
+    command), answering the "Overwrite existing file?" prompt LightWave
+    raises for it. Refuses an unnamed scene - use lw_save_scene_as for the
+    first save, since SaveScene on a scene with no file opens a file picker
+    that a one-way command can't answer. Reports whether the file was
+    rewritten when LightWave runs on this machine. Confirmed live: the file
+    grew when an item had been added."""
+    filename, _ = _scene_file()
+    if filename is None:
+        return json.dumps({"error": "the scene has no file yet - use lw_save_scene_as first"})
+    try:
+        report = _write_file(filename, True, lambda lw: lw.SaveScene())
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"result": {"sent": "SaveScene", "file": report}})
+
+
+@mcp.tool()
+def lw_revert_scene(confirm: bool = False) -> str:
+    """Reload the scene from its saved file, DISCARDING every unsaved change
+    (RevertScene). It does not ask first, so `confirm` must be true. Refuses
+    an unnamed scene. RevertScene is a scene load: when the scene's file is
+    outside LightWave's Content Directory it raises the "Change Content
+    Directory?" dialog, which a one-way command can't answer (Yes changes the
+    content path, No still loads) - so this refuses that case; call
+    lw_set_content_directory first, or save the scene inside the content
+    path. Reports the scene's items before and after. Confirmed live: an
+    item added after the last save was gone afterwards."""
+    if not confirm:
+        return json.dumps({"error": "this discards unsaved changes - pass confirm=true to proceed"})
+    filename, before = _scene_file()
+    if filename is None:
+        return json.dumps({"error": "the scene has no file to revert to"})
+    content = _query("get_content_directories")
+    root = ((content.get("result") or {}).get("directories") or {}).get("Content") if isinstance(content, dict) else None
+    if root:
+        inside = os.path.normcase(os.path.abspath(filename)).startswith(
+            os.path.normcase(os.path.abspath(root)) + os.sep)
+        if not inside:
+            return json.dumps({"error": "the scene file is outside the Content Directory (%s), so "
+                                        "RevertScene would raise a Change Content Directory dialog; "
+                                        "use lw_set_content_directory first" % root})
+    try:
+        _layout().RevertScene()
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(3.0)
+    _, after = _scene_file()
+    return json.dumps({"result": {"sent": "RevertScene", "items_before": (before or {}).get("items"),
+                                  "items_after": (after or {}).get("items")}})
+
+
+@mcp.tool()
+def lw_export_object(item: str, filename: str, format: str = "lwo_copy", overwrite: bool = False) -> str:
+    """Write one object to a file, leaving the scene alone. `item` is the
+    object's NAME; `filename` an absolute path on the machine LightWave runs
+    on. `format`:
+    - "lwo_copy" (SaveObjectCopy): a copy in LWO3, the scene's object is not
+      renamed or redirected (unlike lw_save_object);
+    - "lwo2" (ExportLWO2): an LWO2 file;
+    - "lwo_transformed" (SaveTransformed): LWO3 with the object's Layout
+      transform applied;
+    - "obj" (SaveWavefrontObj) and "obj_transformed"
+      (SaveTransformedWavefrontObj): Wavefront OBJ plus a .mtl. These take
+      the object id before the path and split the path at the first space,
+      so their path must not contain spaces; the others are fine with them.
+    Refuses to replace a file unless `overwrite` (the exports themselves
+    overwrite silently). Reports the file's size and checks its header (FORM
+    for LWO, "####" for OBJ). Confirmed live on a two-layer test object; the
+    OBJ options (lw_toggle_obj_export_option, lw_set_obj_export_scale) change
+    what the OBJ formats write.
+
+    Not offered: SaveFrozenLwo and SaveFrozenWavefrontObj wrote EMPTY meshes
+    (a 46-byte LWO, an OBJ header with no vertices) with either value of
+    their `trippled` flag, and SaveFrozenLwo without an id opens a file
+    picker. SaveAllObjects writes every modified object back to its own file
+    after a "Are you sure" prompt, so it isn't wrapped."""
+    key = str(format).lower()
+    if key not in _OBJECT_EXPORTS:
+        return json.dumps({"error": "format must be one of: " + ", ".join(_OBJECT_EXPORTS)})
+    command, with_id, magic = _OBJECT_EXPORTS[key]
+    if str(item).isdigit():
+        return json.dumps({"error": "give the object's name, not an ID"})
+    error = _file_target_error(filename, overwrite, no_spaces=with_id)
+    if error:
+        return json.dumps({"error": error})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve object", "detail": id_resp})
+    if not str(item_id).startswith("1"):
+        # object ids start with 1, lights 2, cameras 3; selecting a light and
+        # sending an object save opens a dialog that blocks Layout
+        return json.dumps({"error": "%s is not an object (its id is %s)" % (item, item_id)})
+
+    def action(lw):
+        lw.SelectItem(item_id)
+        time.sleep(0.5)
+        if with_id:
+            getattr(lw, command)(item_id, filename)
+        else:
+            getattr(lw, command)(filename)
+
+    try:
+        report = _write_file(filename, overwrite, action)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    if report.get("written"):
+        try:
+            with open(filename, "rb") as handle:
+                report["header_ok"] = handle.read(len(magic)) == magic
+        except OSError:
+            pass
+    return json.dumps({"result": {"sent": command, "object": item, "file": report}})
+
+
+@mcp.tool()
+def lw_set_obj_export_scale(scale: float) -> str:
+    """Set the scale applied when OBJ files are exported (OBJExportScale).
+    Confirmed live: 2 doubled every exported coordinate, 1 restored them.
+    Nothing reads the setting back, so check it with an export
+    (lw_export_object, format "obj")."""
+    if not _number(scale, 1e-6, 1e6):
+        return json.dumps({"error": "scale must be a positive number"})
+    try:
+        # the stub declares no argument, so it can't be called as a method
+        _layout()._send_command("OBJExportScale", [scale])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"result": "sent OBJExportScale %s" % scale})
+
+
+@mcp.tool()
+def lw_toggle_obj_export_option(option: str) -> str:
+    """FLIP one OBJ export option. `option`: one_layer, one_vmap,
+    pivot_in_center, write_normals, merge_points, reverse_ka_kd, parts,
+    remove_hidden, foreground, continuous_uv, double_sided (the OBJ*
+    commands). They are argument-less toggles and LightWave can't read their
+    state, so this can only flip, not set: sending one twice returned every
+    one to its baseline (confirmed by diffing exports). Their effects,
+    confirmed on a two-layer test object: write_normals is on by default and
+    flipping it removes the `vn` lines; merge_points flipped on merged 16
+    vertices to 15 and 32 normals to 6; one_layer changes what is exported
+    (the other layer's geometry). The rest changed nothing for that object -
+    which doesn't prove they do nothing for others. To see the current
+    state, export a small object and look at the file."""
+    key = str(option).lower()
+    if key not in _OBJ_EXPORT_OPTIONS:
+        return json.dumps({"error": "option must be one of: " + ", ".join(_OBJ_EXPORT_OPTIONS)})
+    try:
+        getattr(_layout(), _OBJ_EXPORT_OPTIONS[key])()
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"result": "flipped %s (%s); the state can't be read back"
+                                 % (key, _OBJ_EXPORT_OPTIONS[key])})
+
+
 _ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
 
 

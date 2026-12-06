@@ -25,6 +25,13 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_object(filename)` | Load a real mesh object (`.lwo`) into the scene. |
 | `lw_save_object(name, filename)` | Save one object to its own file. |
 | `lw_save_scene_as(filename)` | Save the current scene to a file. |
+| `lw_save_scene_copy(filename, overwrite=)` | Save a copy of the scene without changing which file is current; checks the file appeared. |
+| `lw_save_scene_legacy(filename, version, overwrite=)` | Save the scene in an old format (4.0, 5.6, 6.0, 9.2 or 9.5). |
+| `lw_save_scene()` | Save the scene to its own file (refuses an unnamed scene). |
+| `lw_revert_scene(confirm=)` | Reload the scene from disk, discarding changes; needs `confirm=True`. |
+| `lw_export_object(item, filename, format=, overwrite=)` | Export one object as LWO copy, LWO2, transformed LWO, OBJ or transformed OBJ; checks the file appeared. |
+| `lw_set_obj_export_scale(scale)` | Set the scale applied to OBJ exports. |
+| `lw_toggle_obj_export_option(option)` | Flip one OBJ export option (write normals, merge points, ...). |
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
@@ -270,6 +277,18 @@ this is distilled from.
 - `lw_run_command` - generic passthrough to any of the ~800 native
   commands in `lwcommandport/layout/__init__.py`. One-way, no
   confirmation LightWave accepted it, just that it was sent.
+- **Scene and object file I/O** - `lw_save_scene_copy`,
+  `lw_save_scene_legacy`, `lw_save_scene`, `lw_revert_scene`,
+  `lw_export_object`, `lw_set_obj_export_scale`,
+  `lw_toggle_obj_export_option` (ROADMAP4 category 8). The tools check the
+  file on disk, so they need the MCP server on the same machine as Layout
+  (they say so otherwise). Overwriting is refused unless `overwrite=True`
+  (then `AutoConfirm 1` answers Layout's prompt and is switched back). OBJ
+  paths must not contain spaces. `lw_revert_scene` refuses a scene that is
+  outside the Content Directory (Layout would ask to change it).
+  Not wrapped: `LoadFromScene` and `LoadElementsFromScene` (they open
+  interactive panels and pickers), `SaveAllObjects` (an "Are you sure"
+  dialog), `SaveFrozenLwo`/`SaveFrozenWavefrontObj` (wrote empty meshes).
 - **Global render settings** - `lw_get_render_globals`,
   `lw_set_global_render_settings`, `lw_set_render_flag` (ROADMAP4 category 7).
   `RayTraceTransparency`, `RayTraceOcclusion` and `LimitDynamicRange` are

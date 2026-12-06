@@ -4161,3 +4161,67 @@ Tools: `lw_get_render_globals`, `lw_set_global_render_settings`,
 a command ignores arguments (`UseZMinimumMaximum`, `PixelFiltersMT`,
 `DepthBufferAA`), nor that a command taking arguments is a setter
 (`RayTraceOcclusion`), so each was tried both ways.
+
+## Scene and object file I/O (ROADMAP4.md category 8)
+
+Everything here was checked against the file on disk (the MCP server and
+Layout run on the same machine; the tools use `_host_is_local()` and say so
+when they can't check). A write is "confirmed" when the file appears with a
+new modification time and a valid header (`FORM` for LWO, text for OBJ and
+LWS).
+
+**Worked.**
+- `SaveSceneCopy <file>`: saves a copy, the current scene filename does not
+  change. `SaveSceneCopy` with no argument opens a picker, so the argument is
+  always sent.
+- The old-format variants `SaveLWSC40`, `SaveLWSC56`, `SaveLWSC60`,
+  `SaveLWSC92`, `SaveLWSC95` (`lw_save_scene_legacy`, versions 4.0, 5.6,
+  6.0, 9.2, 9.5) wrote files with the matching header version.
+- `SaveScene`: with a named scene it asks to overwrite; the tool sends
+  `AutoConfirm 1` first and restores `AutoConfirm 0`. An unnamed scene opens a
+  save picker, so the tool refuses.
+- `RevertScene` reloads from disk. For a scene outside the Content Directory
+  Layout opens "Change Content Directory", so the tool refuses that case;
+  it also needs `confirm=True`.
+- Object exports, by item id: `SaveObjectCopy <id> <file>`,
+  `ExportLWO2`, `SaveTransformed` (LWO) and `SaveWavefrontObj`,
+  `SaveTransformedWavefrontObj` (OBJ). Each wrote a valid file.
+  OBJ paths with spaces fail (the command splits on spaces, so the tool
+  refuses them); LWO paths with spaces work.
+- OBJ options: `OBJExportScale <n>` (2 doubled every coordinate, 1 restored
+  them; the stub declares no argument so it is sent with `_send_command`, not
+  as a method call). The 11 `OBJ*` toggles take no argument and cannot be
+  read back; flipping `OBJWriteNormals` removed the `vn` lines and flipping
+  it again restored them. `OBJMergePoints` merged 16 vertices to 15 and 32
+  normals to 6, and `OBJOneLayer` changed which layer was exported. The rest
+  changed nothing for the two-layer test object, which does not prove they do
+  nothing for other objects.
+
+**Dead ends and limits.**
+- `LoadFromScene` opens a panel and `LoadElementsFromScene` opens a file
+  picker; neither can be driven from the Command Port, so they are not
+  wrapped.
+- `SaveFrozenLwo` and `SaveFrozenWavefrontObj` wrote empty meshes, so they
+  are not offered (and `SaveFrozenLwo <file>` without an id opens a picker).
+- `SaveAllObjects` shows an "Are you sure" dialog that blocks Layout, so it
+  is not wrapped.
+- `LoadAudio`, `ClearAudio` and `OBJOptions` (a panel, most likely) were not
+  tried.
+
+**Mistakes made while finding this out (so they are not repeated).** Several
+probes were sent blind and opened dialogs that blocked Layout: a bare
+`SaveScene` (overwrite prompt), `RevertScene` outside the Content Directory,
+`LoadFromScene`, `LoadElementsFromScene`, `SaveFrozenLwo <file>` and
+`SaveAllObjects`. The user cancelled each. The first version of
+`lw_export_object` also accepted a light: the object-properties read answers
+for lights, so the tool sent `SaveObjectCopy` with a light selected and
+Layout showed "The dialog only applies when editing objects". The tool now
+resolves the id and refuses anything whose id does not start with `1`
+(confirmed live: "Light is not an object"). `lw_set_obj_export_scale` was
+first written as a method call and failed on the stub's signature before it
+was found; the docstring claim was only made true after the live scale test.
+
+Tools: `lw_save_scene_copy`, `lw_save_scene_legacy`, `lw_save_scene`,
+`lw_revert_scene`, `lw_export_object`, `lw_set_obj_export_scale`,
+`lw_toggle_obj_export_option`. `lw_load_object`, `lw_save_scene_as` and
+`lw_save_object` are unchanged.

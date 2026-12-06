@@ -198,7 +198,14 @@ Original list:
 `ImageProcessing`, `UseBackgroundColor`, `BackgroundColor`,
 `GroundSqueezeColor`.
 
-### 8. Scene and object file I/O - medium
+### 8. Scene and object file I/O - medium (mostly done)
+Done: `lw_save_scene_copy`, `lw_save_scene_legacy`, `lw_save_scene`,
+`lw_revert_scene`, `lw_export_object`, `lw_set_obj_export_scale`,
+`lw_toggle_obj_export_option` (PLAN.md "Scene and object file I/O"). Not
+done: `LoadFromScene`, `LoadElementsFromScene` (interactive),
+`SaveAllObjects` (dangerous dialog), `SaveFrozenLwo`/`SaveFrozenWavefrontObj`
+(empty output), `LoadAudio`/`ClearAudio` and `OBJOptions` (not tried).
+Original list:
 `SaveSceneCopy`, `RevertScene`, `LoadFromScene`,
 `LoadElementsFromScene`, `SaveAllObjects`, `SaveObjectCopy`,
 `ExportLWO2`, `SaveFrozenLwo`, `SaveTransformed`, `SaveWavefrontObj`,
