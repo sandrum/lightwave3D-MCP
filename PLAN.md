@@ -4225,3 +4225,72 @@ Tools: `lw_save_scene_copy`, `lw_save_scene_legacy`, `lw_save_scene`,
 `lw_revert_scene`, `lw_export_object`, `lw_set_obj_export_scale`,
 `lw_toggle_obj_export_option`. `lw_load_object`, `lw_save_scene_as` and
 `lw_save_object` are unchanged.
+
+## Plug-ins and servers (ROADMAP4.md category 9)
+
+**Read.** Two ring handlers. `get_item_servers <item>` uses
+`LWItemInfo.server(item, class, index)` and `serverFlags` (1-based index;
+the loop runs until it returns None) for the item classes
+(DisplacementHandler, ItemMotionHandler, CustomObjHandler,
+ObjReplacementHandler), and with an empty item uses `LWITEM_NULL` for the
+scene-wide classes (ImageFilterHandler, PixelFilterHandler, VolumetricHandler,
+EnvironmentHandler, MasterHandler, LayoutGeneric). `list_plugins <class>` uses
+`LWServerInfo.list` and `.path`. Built-in mesh deformers show up in an
+object's DisplacementHandler list (`_Morphing`, `_Bones`, `_Subdivision`,
+`_NodalDisplacement`, `_SurfaceDisplacement`, `_DisplacementMap`, several
+flagged disabled).
+
+**Class names.** The SDK names are the ones in the header, not the labels in
+the UI: `MotionHandler`, `ImageFilter`, `PixelFilter` and `ShaderHandler`
+return nothing; `ItemMotionHandler`, `ImageFilterHandler` and
+`PixelFilterHandler` work. Registered counts at the time: 40 displacement, 48
+item motion, 38 image filter, 3 pixel filter, 3 volumetric, 6 environment, 32
+master, 330 generic.
+
+**Worked, each checked by reading the plug-in list (and the saved scene where
+the list can't show it).** All of these with alert level Low, no dialog ever
+appeared.
+- `ApplyServerByItemID <id> <class> <name>` for all four item classes
+  (LW_Oscillator, LW_Jolt, LW_Deform::Bend, FX_Gravity, LW_PyRandomNumber);
+  `ApplyServer <class> <name>` for ImageFilterHandler (LW_PyNegative),
+  PixelFilterHandler (Tonemap), VolumetricHandler (LW_GroundFog) and
+  EnvironmentHandler (LW_TextureEnvironment). It appends at the end.
+- `RemoveServerByItemID`, `RemoveServer` (by 1-based index; removing past
+  the end does nothing).
+- `EnableServerByItemID <id> <class> <index> 0|1` and `EnableServer
+  <class> <index> 0|1` toggle the `disabled` flag.
+- `ReorderServerByItemID <id> <class> <index> <position>` and
+  `PositionServerByItemID <id> <class> <name> <position>`.
+- `SetServerDescriptionByItemID <id> <class> <index> <words...>`: no read
+  path, but a saved scene shows `PluginUserDescLn wobbly` and
+  `PluginUserDescLn my note`, so multi-word text works.
+- `ActivateMasterUnique <name>` and `ActivateMaster <name>` add the master
+  to the Master Plugins list (read from the MasterHandler list); neither
+  added `CameraSelector` twice. `RemoveMaster <name>` removes it.
+- `AddPlugins <file>` registers a file in the running Layout with no
+  restart (a test Python generic plug-in appeared in the LayoutGeneric list
+  within a second), also with spaces in the path. There is no command to
+  unregister it. `FlushUnusedPlugins` did not unregister it either.
+
+**Dead ends and limits.**
+- `SaveServerDataByItemID` and `LoadServerDataByItemID`: tried with and
+  without the optional format word, on a motion and a displacement plug-in:
+  no file, no dialog. Not wrapped.
+- `EditServer` opens the plug-in's own panel by design, and `Generics` very
+  likely opens the Generic Plugins panel; neither was tried or wrapped.
+- The first read of the scene-wide classes used the first object as the
+  item and came back empty even though the filters were in the scene file;
+  `LWITEM_NULL` works.
+- Plug-ins whose apply would need user input were not seen, but only a
+  handful of plug-ins were tried.
+
+**Mistakes made while finding this out.** The first class list used the
+wrong SDK names (see above) and returned nothing for three classes. One probe
+script died on a transient read error after applying two filters, so they
+stayed in the scene until a follow-up script removed them. The three test
+plug-ins (`LW_MCP_AddTest`, `...2`, `...3`) stay registered in the running
+Layout until it restarts.
+
+Tools: see USAGE.md. Writes refuse bad class/item combinations, unregistered
+or space-containing names, the built-in `_` deformers, and anything starting
+`LW_MCP` in `lw_remove_master`.

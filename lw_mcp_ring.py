@@ -846,6 +846,69 @@ def _get_render_globals():
     return result
 
 
+# Plug-ins and servers reads (ROADMAP4 category 9).
+_ITEM_SERVER_CLASSES = ("DisplacementHandler", "ItemMotionHandler", "CustomObjHandler",
+                        "ObjReplacementHandler")
+_GLOBAL_SERVER_CLASSES = ("ImageFilterHandler", "PixelFilterHandler", "VolumetricHandler",
+                          "EnvironmentHandler", "MasterHandler", "LayoutGeneric")
+
+
+def _server_flags(ii, item, klass, index):
+    try:
+        flags = int(ii.serverFlags(item, klass, index))
+    except Exception:  # noqa: BLE001
+        return None
+    return {"raw": flags, "disabled": bool(flags & lwsdk.LWSRVF_DISABLED),
+            "hidden": bool(flags & lwsdk.LWSRVF_HIDDEN)}
+
+
+def _get_item_servers(name):
+    """Plug-ins applied to an item (LWItemInfo.server and serverFlags,
+    1-based indexes), per class. Also the plug-in lists that aren't tied to
+    an item (image/pixel filters, volumetrics, masters...) when `name` is
+    empty, using the first object as the item (the id is ignored for those
+    classes)."""
+    ii = lwsdk.LWItemInfo()
+    classes = _ITEM_SERVER_CLASSES
+    if name:
+        item = _find_item(name)
+        if item is None:
+            return {"error": "item not found: %s" % name}
+    else:
+        item = lwsdk.LWITEM_NULL
+        classes = _GLOBAL_SERVER_CLASSES
+    result = {"item": name or None, "classes": {}}
+    for klass in classes:
+        entries = []
+        try:
+            for index in range(1, 200):
+                server_name = ii.server(item, klass, index)
+                if not server_name:
+                    break
+                entry = {"index": index, "name": server_name}
+                entry["flags"] = _server_flags(ii, item, klass, index)
+                entries.append(entry)
+        except Exception as exc:  # noqa: BLE001
+            result["classes"][klass] = {"error": str(exc)}
+            continue
+        result["classes"][klass] = entries
+    return result
+
+
+def _list_plugins(klass):
+    """Every plug-in registered under a class (LWServerInfo.list) with the
+    module path (empty for built-ins)."""
+    si = lwsdk.LWServerInfo()
+    names = list(si.list(klass))
+    out = []
+    for n in names:
+        try:
+            out.append({"name": n, "path": si.path(klass, n)})
+        except Exception as exc:  # noqa: BLE001
+            out.append({"name": n, "path_error": str(exc)})
+    return {"class": klass, "count": len(out), "plugins": out}
+
+
 _FOG_TYPES = {0: "Off", 1: "Linear", 2: "Nonlinear 1", 3: "Nonlinear 2", 4: "Realistic"}
 
 
@@ -2391,6 +2454,10 @@ def _handle_query(text):
             payload = {"result": _get_content_directories()}
         elif command == "get_bone_mode":
             payload = {"result": _get_bone_mode(arg)}
+        elif command == "get_item_servers":
+            payload = {"result": _get_item_servers(arg or "")}
+        elif command == "list_plugins":
+            payload = {"result": _list_plugins(arg or "")}
         elif command == "get_camera_properties":
             payload = {"result": _get_camera_properties(arg or "Camera")}
         elif command == "get_light_properties":

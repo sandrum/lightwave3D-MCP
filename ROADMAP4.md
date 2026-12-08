@@ -213,7 +213,14 @@ Original list:
 export options (13), the old-format `SaveLWSC*` variants (9),
 `LoadAudio`, `ClearAudio`.
 
-### 9. Plug-ins and servers - medium, riskier
+### 9. Plug-ins and servers - medium, riskier (mostly done)
+Done: `lw_get_item_plugins`, `lw_list_plugins`, `lw_apply_plugin`,
+`lw_remove_plugin`, `lw_set_plugin_enabled`, `lw_reorder_plugin`,
+`lw_set_plugin_description`, `lw_activate_master`, `lw_remove_master`,
+`lw_add_plugins`, `lw_flush_unused_plugins` (PLAN.md "Plug-ins and
+servers"). Not done: `EditServer` (opens a panel), `Generics` (not tried),
+`SaveServerDataByItemID`/`LoadServerDataByItemID` (no file written).
+Original list:
 This is the way into displacement/motion modifiers, image filters,
 pixel filters and probably the dynamics plug-ins. Plug-in UIs can pop
 dialogs, so it needs careful staging.

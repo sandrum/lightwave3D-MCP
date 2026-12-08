@@ -35,6 +35,16 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
+| `lw_get_item_plugins(item=)` | Read the plug-ins applied to an item (displacement, motion, custom object, object replacement) with their 1-based indexes and disabled flags; with no item, the scene-wide ones (image/pixel filters, volumetrics, environments, masters, generics). |
+| `lw_list_plugins(plugin_class)` | List every plug-in registered under a class, with its file path. |
+| `lw_apply_plugin(plugin_class, name, item=)` | Apply a plug-in with default settings; reports the new index. |
+| `lw_remove_plugin(plugin_class, index, item=)` | Remove the plug-in at an index. |
+| `lw_set_plugin_enabled(plugin_class, index, enabled, item=)` | Enable or disable a plug-in; reads the flag back. |
+| `lw_reorder_plugin(item, plugin_class, position, index= or name=)` | Move an item's plug-in to a position in its list. |
+| `lw_set_plugin_description(item, plugin_class, index, description)` | Set the note shown beside a plug-in. |
+| `lw_activate_master(name)` / `lw_remove_master(name)` | Add or remove a Master plug-in in Master Plugins (never the connector's own). |
+| `lw_add_plugins(filename)` | Register a plug-in file with the running Layout; reports the new plug-in names. |
+| `lw_flush_unused_plugins()` | Unload plug-in modules that are not in use. |
 | `lw_get_render_globals()` | Read the global render settings: the render-options flags (raytrace transparency/occlusion, Z-buffer AA, limit dynamic range...), light samples, ray cutoff, dynamic range, Z min/max, pixel-filter multithreading, caustics/radiosity values, lens flare values and the backdrop gradient colours and squeeze. |
 | `lw_set_global_render_settings(ray_cutoff=, light_samples=, z_min=, z_max=, dynamic_range_min=, dynamic_range_max=, sky_squeeze=, ground_squeeze=)` | Set those values; reports the read-back. |
 | `lw_set_render_flag(flag, enabled)` | Switch raytrace transparency/occlusion, limit dynamic range, use Z min/max, depth buffer AA or multithreaded pixel filters to a known state. |
@@ -277,6 +287,22 @@ this is distilled from.
 - `lw_run_command` - generic passthrough to any of the ~800 native
   commands in `lwcommandport/layout/__init__.py`. One-way, no
   confirmation LightWave accepted it, just that it was sent.
+- **Plug-ins and servers** (ROADMAP4 category 9) - `lw_get_item_plugins`,
+  `lw_list_plugins`, `lw_apply_plugin`, `lw_remove_plugin`,
+  `lw_set_plugin_enabled`, `lw_reorder_plugin`,
+  `lw_set_plugin_description`, `lw_activate_master`, `lw_remove_master`,
+  `lw_add_plugins`, `lw_flush_unused_plugins`. The class names are the SDK's:
+  DisplacementHandler, ItemMotionHandler, CustomObjHandler and
+  ObjReplacementHandler belong to an item; ImageFilterHandler,
+  PixelFilterHandler, VolumetricHandler and EnvironmentHandler belong to the
+  scene (leave `item` empty). Indexes are 1-based and shift when an earlier
+  plug-in is removed. A plug-in is applied with its default settings and its
+  panel is never opened. Plug-in names containing spaces are refused (the
+  Command Port can't quote). `lw_add_plugins` has no undo: a registered
+  plug-in stays registered until Layout restarts. Reads need the ring
+  reloaded (two new handlers). Not wrapped: `EditServer` (opens the
+  plug-in's panel), `Generics`, `SaveServerDataByItemID` and
+  `LoadServerDataByItemID` (wrote nothing).
 - **Scene and object file I/O** - `lw_save_scene_copy`,
   `lw_save_scene_legacy`, `lw_save_scene`, `lw_revert_scene`,
   `lw_export_object`, `lw_set_obj_export_scale`,

@@ -2043,6 +2043,396 @@ def lw_toggle_obj_export_option(option: str) -> str:
                                  % (key, _OBJ_EXPORT_OPTIONS[key])})
 
 
+@mcp.tool()
+def lw_get_item_plugins(item: str = "") -> str:
+    """Read the plug-ins applied to an item: per class (DisplacementHandler,
+    ItemMotionHandler, CustomObjHandler, ObjReplacementHandler)
+    a list of `{index, name, flags}` (index is 1-based, the one the
+    plug-in commands take; flags has `disabled` and `hidden`). With no
+    `item`, lists the plug-ins that aren't tied to an item
+    (ImageFilterHandler, PixelFilterHandler, VolumetricHandler,
+    EnvironmentHandler, MasterHandler, LayoutGeneric). Read-only. NEW, not yet
+    confirmed live (ROADMAP4 category 9)."""
+    return json.dumps(_query("get_item_servers", item))
+
+
+@mcp.tool()
+def lw_list_plugins(plugin_class: str) -> str:
+    """List every plug-in registered under a class (LWServerInfo), with its
+    module path (empty for built-ins): e.g. ImageFilterHandler,
+    PixelFilterHandler, DisplacementHandler, ItemMotionHandler,
+    CustomObjHandler, ObjReplacementHandler, MasterHandler, LayoutGeneric,
+    VolumetricHandler, EnvironmentHandler (also ChannelHandler,
+    ImageLoader, ImageSaver, SceneConverter). Not every SDK class name is
+    known to this binding: MotionHandler, ImageFilter, PixelFilter and
+    ShaderHandler return nothing. Use it to find the exact name to
+    apply. Read-only. NEW, not yet confirmed live (ROADMAP4 category 9)."""
+    if not plugin_class or not str(plugin_class).strip():
+        return json.dumps({"error": "plugin_class is required"})
+    return json.dumps(_query("list_plugins", str(plugin_class).strip()))
+
+
+# Plug-ins and servers writes (ROADMAP4 category 9).
+_ITEM_PLUGIN_CLASSES = ("DisplacementHandler", "ItemMotionHandler", "CustomObjHandler",
+                        "ObjReplacementHandler")
+_GLOBAL_PLUGIN_CLASSES = ("ImageFilterHandler", "PixelFilterHandler", "VolumetricHandler",
+                          "EnvironmentHandler")
+# classes whose registered plug-ins add_plugins compares before and after
+_ADD_PLUGINS_CLASSES = _ITEM_PLUGIN_CLASSES + _GLOBAL_PLUGIN_CLASSES + (
+    "MasterHandler", "LayoutGeneric", "ChannelHandler", "ImageLoader", "ImageSaver", "SceneConverter")
+
+
+def _plugin_class_error(plugin_class, item):
+    """None when the class/item combination is acceptable, else the message."""
+    if plugin_class in _ITEM_PLUGIN_CLASSES:
+        if not item:
+            return "%s plug-ins belong to an item; give `item`" % plugin_class
+    elif plugin_class in _GLOBAL_PLUGIN_CLASSES:
+        if item:
+            return "%s plug-ins belong to the scene, not an item; leave `item` empty" % plugin_class
+    else:
+        return "plugin_class must be one of: " + ", ".join(_ITEM_PLUGIN_CLASSES + _GLOBAL_PLUGIN_CLASSES)
+    return None
+
+
+def _plugins_on(item, plugin_class):
+    """The plug-ins in one class (of an item, or of the scene when `item` is
+    empty) as [{index, name, flags}], or None if the read failed."""
+    reply = _query("get_item_servers", item)
+    classes = (reply.get("result") or {}).get("classes") if "error" not in reply else None
+    if not isinstance(classes, dict) or not isinstance(classes.get(plugin_class), list):
+        return None
+    return classes[plugin_class]
+
+
+def _registered_plugin_names(plugin_class):
+    reply = _query("list_plugins", plugin_class)
+    plugins = (reply.get("result") or {}).get("plugins") if "error" not in reply else None
+    return None if plugins is None else [p["name"] for p in plugins]
+
+
+def _plugin_target(plugin_class, item):
+    """(item id or None, error JSON or None)."""
+    error = _plugin_class_error(plugin_class, item)
+    if error:
+        return None, json.dumps({"error": error})
+    if not item:
+        return None, None
+    item_id, reply = _resolve_item_id(item)
+    if not item_id:
+        return None, json.dumps({"error": "could not find item %r" % item, "reply": reply})
+    return item_id, None
+
+
+@mcp.tool()
+def lw_apply_plugin(plugin_class: str, name: str, item: str = "") -> str:
+    """Apply a plug-in with its default settings (ROADMAP4 category 9).
+    `plugin_class`: DisplacementHandler, ItemMotionHandler, CustomObjHandler
+    or ObjReplacementHandler (these need `item`), or ImageFilterHandler,
+    PixelFilterHandler, VolumetricHandler or EnvironmentHandler (these are
+    scene-wide, leave `item` empty). `name` must be one lw_list_plugins
+    shows for the class (e.g. LW_Oscillator, LW_Deform::Bend, LW_PyNegative,
+    Tonemap, LW_GroundFog); names with spaces are refused (the Command Port
+    can't quote). Applying adds it at the END of the class's list and
+    reports the new 1-based `index`, or `applied: false` if it did not
+    appear (a class that doesn't fit the item, say). Confirmed live for all
+    eight classes, with no dialogs; the plug-in's own panel is not opened
+    (EditServer would, and is not offered)."""
+    plugin_class, name, item = str(plugin_class).strip(), str(name).strip(), str(item or "").strip()
+    item_id, error = _plugin_target(plugin_class, item)
+    if error:
+        return error
+    if not name or any(ch.isspace() for ch in name):
+        return json.dumps({"error": "name must be one plug-in name without spaces"})
+    registered = _registered_plugin_names(plugin_class)
+    if registered is None:
+        return json.dumps({"error": "could not list the registered %s plug-ins" % plugin_class})
+    if name not in registered:
+        return json.dumps({"error": "%r is not a registered %s plug-in (see lw_list_plugins)" % (name, plugin_class)})
+    before = _plugins_on(item, plugin_class)
+    if before is None:
+        return json.dumps({"error": "could not read the plug-ins first"})
+    try:
+        lw = _layout()
+        if item_id:
+            lw._send_command("ApplyServerByItemID", [item_id, plugin_class, name])
+        else:
+            lw._send_command("ApplyServer", [plugin_class, name])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(1.0)
+    after = _plugins_on(item, plugin_class)
+    result = {"sent": "%s %s" % (plugin_class, name), "item": item or None}
+    if after is None:
+        result["warning"] = "could not read the plug-ins back"
+    else:
+        result["applied"] = len(after) == len(before) + 1 and after[-1]["name"] == name
+        if result["applied"]:
+            result["index"] = after[-1]["index"]
+        result["plugins"] = [e["name"] for e in after]
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_remove_plugin(plugin_class: str, index: int, item: str = "") -> str:
+    """Remove the plug-in at 1-based `index` (as lw_get_item_plugins shows
+    it) from an item's class, or from the scene's class when `item` is empty
+    (same class/item rules as lw_apply_plugin). Later plug-ins move up one
+    index, so re-read before removing another. Refuses the built-in
+    mesh deformers whose names start with an underscore (_Bones,
+    _Subdivision...). Reads the list back. Confirmed live."""
+    plugin_class, item = str(plugin_class).strip(), str(item or "").strip()
+    if not isinstance(index, int) or isinstance(index, bool) or index < 1:
+        return json.dumps({"error": "index must be a whole number from 1"})
+    item_id, error = _plugin_target(plugin_class, item)
+    if error:
+        return error
+    before = _plugins_on(item, plugin_class)
+    if before is None:
+        return json.dumps({"error": "could not read the plug-ins first"})
+    target = next((e for e in before if e["index"] == index), None)
+    if target is None:
+        return json.dumps({"error": "no %s plug-in at index %d" % (plugin_class, index),
+                           "plugins": [e["name"] for e in before]})
+    if target["name"].startswith("_"):
+        return json.dumps({"error": "%s is built in; not removing it" % target["name"]})
+    try:
+        lw = _layout()
+        if item_id:
+            lw._send_command("RemoveServerByItemID", [item_id, plugin_class, index])
+        else:
+            lw._send_command("RemoveServer", [plugin_class, index])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(1.0)
+    after = _plugins_on(item, plugin_class)
+    result = {"removed": target["name"], "index": index}
+    if after is None:
+        result["warning"] = "could not read the plug-ins back"
+    else:
+        result["gone"] = len(after) == len(before) - 1
+        result["plugins"] = [e["name"] for e in after]
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_plugin_enabled(plugin_class: str, index: int, enabled: bool, item: str = "") -> str:
+    """Enable or disable the plug-in at 1-based `index` (same class/item
+    rules as lw_apply_plugin). Reads the `disabled` flag back. Confirmed
+    live on item and scene-wide plug-ins."""
+    plugin_class, item = str(plugin_class).strip(), str(item or "").strip()
+    if not isinstance(index, int) or isinstance(index, bool) or index < 1:
+        return json.dumps({"error": "index must be a whole number from 1"})
+    item_id, error = _plugin_target(plugin_class, item)
+    if error:
+        return error
+    before = _plugins_on(item, plugin_class)
+    target = None if before is None else next((e for e in before if e["index"] == index), None)
+    if target is None:
+        return json.dumps({"error": "no %s plug-in at index %d (or the read failed)" % (plugin_class, index)})
+    flag = 1 if enabled else 0
+    try:
+        lw = _layout()
+        if item_id:
+            lw._send_command("EnableServerByItemID", [item_id, plugin_class, index, flag])
+        else:
+            lw._send_command("EnableServer", [plugin_class, index, flag])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(1.0)
+    after = _plugins_on(item, plugin_class)
+    now = None if after is None else next((e for e in after if e["index"] == index), None)
+    result = {"plugin": target["name"], "index": index}
+    if now and now.get("flags"):
+        result["enabled"] = not now["flags"]["disabled"]
+        result["as_requested"] = result["enabled"] == bool(enabled)
+    else:
+        result["warning"] = "could not read the state back"
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_reorder_plugin(item: str, plugin_class: str, position: int, index: int = None, name: str = None) -> str:
+    """Move one plug-in on an item to 1-based `position` in its class's
+    list. Identify it by `index` (ReorderServerByItemID) or by `name`
+    (PositionServerByItemID), exactly one of them; both confirmed live (the
+    order matters for motion and displacement plug-ins: they run top to
+    bottom). Reads the order back."""
+    plugin_class, item = str(plugin_class).strip(), str(item or "").strip()
+    if plugin_class not in _ITEM_PLUGIN_CLASSES or not item:
+        return json.dumps({"error": "needs an item and one of: " + ", ".join(_ITEM_PLUGIN_CLASSES)})
+    if (index is None) == (name is None):
+        return json.dumps({"error": "give exactly one of index or name"})
+    if not isinstance(position, int) or isinstance(position, bool) or position < 1:
+        return json.dumps({"error": "position must be a whole number from 1"})
+    item_id, error = _plugin_target(plugin_class, item)
+    if error:
+        return error
+    before = _plugins_on(item, plugin_class)
+    if before is None:
+        return json.dumps({"error": "could not read the plug-ins first"})
+    if position > len(before):
+        return json.dumps({"error": "position %d is past the end (%d plug-ins)" % (position, len(before))})
+    if index is not None:
+        if not any(e["index"] == index for e in before):
+            return json.dumps({"error": "no %s plug-in at index %r" % (plugin_class, index)})
+        command, args = "ReorderServerByItemID", [item_id, plugin_class, index, position]
+    else:
+        if any(ch.isspace() for ch in str(name)) or not any(e["name"] == name for e in before):
+            return json.dumps({"error": "%r is not applied to %s (names with spaces are refused)" % (name, item)})
+        command, args = "PositionServerByItemID", [item_id, plugin_class, name, position]
+    try:
+        _layout()._send_command(command, args)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(1.0)
+    after = _plugins_on(item, plugin_class)
+    result = {"sent": command, "before": [e["name"] for e in before]}
+    if after is None:
+        result["warning"] = "could not read the plug-ins back"
+    else:
+        result["after"] = [e["name"] for e in after]
+        result["changed"] = result["after"] != result["before"]
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_plugin_description(item: str, plugin_class: str, index: int, description: str) -> str:
+    """Set the user description (the note shown beside a plug-in in its
+    list) of the plug-in at 1-based `index`. Confirmed live by saving the
+    scene: it appears as a `PluginUserDescLn` line, multi-word text included.
+    Nothing in the SDK reads it back, so this reports `sent` only; no
+    newlines."""
+    plugin_class, item = str(plugin_class).strip(), str(item or "").strip()
+    if plugin_class not in _ITEM_PLUGIN_CLASSES or not item:
+        return json.dumps({"error": "needs an item and one of: " + ", ".join(_ITEM_PLUGIN_CLASSES)})
+    if not isinstance(index, int) or isinstance(index, bool) or index < 1:
+        return json.dumps({"error": "index must be a whole number from 1"})
+    text = str(description).strip()
+    if not text or "\n" in text or "\r" in text:
+        return json.dumps({"error": "description must be one non-empty line"})
+    item_id, error = _plugin_target(plugin_class, item)
+    if error:
+        return error
+    current = _plugins_on(item, plugin_class)
+    if current is None or not any(e["index"] == index for e in current):
+        return json.dumps({"error": "no %s plug-in at index %d (or the read failed)" % (plugin_class, index)})
+    try:
+        _layout()._send_command("SetServerDescriptionByItemID", [item_id, plugin_class, index, text])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"result": {"sent": "SetServerDescriptionByItemID", "index": index, "description": text}})
+
+
+def _master_names():
+    reply = _query("get_item_servers", "")
+    classes = (reply.get("result") or {}).get("classes") if "error" not in reply else None
+    masters = classes.get("MasterHandler") if isinstance(classes, dict) else None
+    return None if masters is None else [e["name"] for e in masters]
+
+
+@mcp.tool()
+def lw_activate_master(name: str) -> str:
+    """Add a Master plug-in to the Master Plugins list (ActivateMasterUnique,
+    so one that is already there is not added twice). `name` must be a
+    registered MasterHandler (lw_list_plugins MasterHandler), e.g.
+    CameraSelector. Reads the list back. Confirmed live; no dialog.
+    LW_MCP_Ring4 can be activated here too, but a ring that was just loaded
+    still has to be added through Add Plugins first."""
+    name = str(name).strip()
+    if not name or any(ch.isspace() for ch in name):
+        return json.dumps({"error": "name must be one plug-in name without spaces"})
+    registered = _registered_plugin_names("MasterHandler")
+    if registered is None or name not in registered:
+        return json.dumps({"error": "%r is not a registered MasterHandler (see lw_list_plugins)" % name})
+    before = _master_names()
+    try:
+        _layout()._send_command("ActivateMasterUnique", [name])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(1.2)
+    after = _master_names()
+    return json.dumps({"result": {"sent": "ActivateMasterUnique " + name, "before": before, "after": after,
+                                  "active": bool(after) and name in after}})
+
+
+@mcp.tool()
+def lw_remove_master(name: str) -> str:
+    """Remove a Master plug-in from the Master Plugins list (RemoveMaster).
+    Refuses anything starting LW_MCP, because removing LW_MCP_Ring4 would cut
+    off every read tool until someone re-adds it by hand. Reads the list
+    back. Confirmed live (removing a master that isn't there does nothing)."""
+    name = str(name).strip()
+    if not name or any(ch.isspace() for ch in name):
+        return json.dumps({"error": "name must be one plug-in name without spaces"})
+    if name.startswith("LW_MCP"):
+        return json.dumps({"error": "not removing %s: it is part of this connector" % name})
+    before = _master_names()
+    if before is None or name not in before:
+        return json.dumps({"error": "%r is not in the Master Plugins list" % name, "masters": before})
+    try:
+        _layout()._send_command("RemoveMaster", [name])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(1.2)
+    after = _master_names()
+    return json.dumps({"result": {"sent": "RemoveMaster " + name, "before": before, "after": after,
+                                  "removed": bool(after is not None) and name not in after}})
+
+
+@mcp.tool()
+def lw_add_plugins(filename: str) -> str:
+    """Register a plug-in file with the running Layout (AddPlugins), the
+    command-line version of Utilities > Add Plugins; no restart needed.
+    Checks that the file exists (this needs the MCP server on the same
+    machine as Layout) and reports which plug-in names are new in each
+    class (item, scene, master, generic, channel, image loader/saver and
+    scene converter classes), `new_plugins`; empty means nothing registered
+    (a bad file, or names already registered). Confirmed live with a Python
+    generic plug-in, including a path containing spaces. A registered
+    plug-in stays registered until Layout restarts (there is no remove
+    command; FlushUnusedPlugins only unloads modules)."""
+    name = str(filename).strip()
+    if not name:
+        return json.dumps({"error": "filename is required"})
+    if not _host_is_local():
+        return json.dumps({"error": "this tool checks the file on disk, so the MCP server must run on the same machine as Layout"})
+    if not os.path.isfile(name):
+        return json.dumps({"error": "no such file: %s" % name})
+    snapshot = {}
+    for klass in _ADD_PLUGINS_CLASSES:
+        names = _registered_plugin_names(klass)
+        if names is None:
+            return json.dumps({"error": "could not list the registered plug-ins first (is the ring loaded?)"})
+        snapshot[klass] = set(names)
+    try:
+        _layout()._send_command("AddPlugins", [name])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    new = {}
+    for _ in range(8):
+        time.sleep(1.0)
+        for klass in _ADD_PLUGINS_CLASSES:
+            names = _registered_plugin_names(klass)
+            if names is not None and set(names) - snapshot[klass]:
+                new[klass] = sorted(set(names) - snapshot[klass])
+        if new:
+            break
+    return json.dumps({"result": {"sent": "AddPlugins", "file": name, "new_plugins": new}})
+
+
+@mcp.tool()
+def lw_flush_unused_plugins() -> str:
+    """Unload plug-in modules that are not in use (FlushUnusedPlugins). It
+    does not unregister anything (confirmed: a freshly added plug-in was
+    still listed afterwards). Sent only; there is nothing to read back."""
+    try:
+        _layout().FlushUnusedPlugins()
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"result": "sent FlushUnusedPlugins"})
+
+
 _ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
 
 
