@@ -4,7 +4,9 @@ PLAN.md "Scene and object file I/O"). Checks which commands go out, what is
 refused before sending, and how the result on disk is reported."""
 import json
 import os
+import posixpath
 import time
+import types
 
 import pytest
 
@@ -221,3 +223,43 @@ def test_obj_scale_and_toggles(server, fake_layout):
     server.lw_toggle_obj_export_option("MERGE_POINTS")
     assert fake_layout.calls == ["OBJExportScale 2", "OBJWriteNormals", "OBJMergePoints"]
     assert "error" in reply(server.lw_toggle_obj_export_option("make_coffee"))
+
+
+# --- paths are judged the same on any host OS -----------------------------------------
+# Layout's paths are Windows or POSIX paths whatever this server runs on, and CI runs
+# these tests on Linux. posixpath stands in for a Linux host here.
+
+@pytest.fixture
+def linux_host(server, monkeypatch):
+    shim = types.SimpleNamespace(**{name: getattr(os, name) for name in dir(os)})
+    shim.path = posixpath                     # only the server's view of os changes
+    monkeypatch.setattr(server, "os", shim)
+    monkeypatch.setattr(server, "_host_is_local", lambda: False)
+
+
+@pytest.mark.parametrize("path", ["C:\\Scenes\\a.lws", "c:/scenes/a.lws", "\\\\server\\share\\a.lws", "/home/me/a.lws"])
+def test_absolute_paths_of_either_flavour_are_accepted(server, linux_host, path):
+    assert server._is_abs_path(path)
+    assert server._file_target_error(path, False) is None
+
+
+@pytest.mark.parametrize("path", ["a.lws", "scenes\\a.lws", "../a.lws"])
+def test_relative_paths_are_refused_on_any_host(server, linux_host, path):
+    assert "absolute" in server._file_target_error(path, False)
+
+
+def test_windows_paths_sent_from_a_linux_host_reach_layout_unchanged(server, linux_host, fake_layout):
+    out = reply(server.lw_save_scene_copy("C:\\Scenes\\a.lws"))["result"]
+    assert fake_layout.calls == ["SaveSceneCopy C:\\Scenes\\a.lws"] and out["file"]["checked"] is False
+
+
+@pytest.mark.parametrize("path, root, inside", [
+    ("C:\\Proj\\Scenes\\a.lws", "C:\\Proj", True),
+    ("c:/proj/scenes/a.lws", "C:\\Proj\\", True),
+    ("C:\\Projects\\a.lws", "C:\\Proj", False),          # a sibling that shares a prefix
+    ("D:\\Proj\\a.lws", "C:\\Proj", False),
+    ("/work/proj/a.lws", "/work/proj", True),
+    ("/work/project/a.lws", "/work/proj", False),
+])
+def test_path_inside_follows_the_flavour_of_the_paths(server, linux_host, path, root, inside):
+    assert server._path_inside(path, root) is inside

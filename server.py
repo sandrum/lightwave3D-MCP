@@ -37,7 +37,10 @@ Requires: pip install "mcp[cli]"
 
 import json
 from typing import Union
+import ntpath
 import os
+import posixpath
+import re
 import time
 
 try:
@@ -1766,13 +1769,32 @@ _OBJ_EXPORT_OPTIONS = {
 }
 
 
+def _is_abs_path(path):
+    """True for an absolute path in either flavour. Layout's paths are
+    Windows or POSIX paths whatever OS this server runs on (the MCP server
+    can be on Linux while Layout is on Windows), so the host's os.path alone
+    isn't enough."""
+    return os.path.isabs(path) or ntpath.isabs(path) or posixpath.isabs(path)
+
+
+def _path_inside(path, root):
+    """True when `path` is under folder `root`, comparing like LightWave's
+    host does: Windows rules (case-insensitive, either slash) when either
+    path starts with a drive letter or UNC prefix, the host's rules
+    otherwise. Doesn't touch the disk."""
+    windows = any(re.match(r"^([A-Za-z]:|[\\/]{2})", p) for p in (path, root))
+    flavour = ntpath if windows else os.path
+    norm = lambda p: flavour.normcase(flavour.normpath(p))  # noqa: E731
+    return norm(path).startswith(norm(root).rstrip("\\/") + flavour.sep)
+
+
 def _file_target_error(filename, overwrite, no_spaces=False):
     """Why `filename` can't be written, or None. The checks that need the
     disk only run when LightWave is on this machine."""
     if not filename or not str(filename).strip():
         return "filename is empty"
     filename = str(filename)
-    if not os.path.isabs(filename):
+    if not _is_abs_path(filename):
         return "filename must be an absolute path"
     if no_spaces and " " in filename:
         return ("this command takes the object id before the path and splits the path at the "
@@ -1903,9 +1925,7 @@ def lw_revert_scene(confirm: bool = False) -> str:
     content = _query("get_content_directories")
     root = ((content.get("result") or {}).get("directories") or {}).get("Content") if isinstance(content, dict) else None
     if root:
-        inside = os.path.normcase(os.path.abspath(filename)).startswith(
-            os.path.normcase(os.path.abspath(root)) + os.sep)
-        if not inside:
+        if not _path_inside(filename, root):
             return json.dumps({"error": "the scene file is outside the Content Directory (%s), so "
                                         "RevertScene would raise a Change Content Directory dialog; "
                                         "use lw_set_content_directory first" % root})
