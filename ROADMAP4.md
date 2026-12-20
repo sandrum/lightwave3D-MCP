@@ -110,7 +110,8 @@ Done: `lw_get_scene_timing`, `lw_go_to_frame`, `lw_set_scene_timing`,
 seconds); see PLAN.md "Animation and motion" parts 1 and 2. Still open
 below: `SetTCB` (no read for tension/continuity/bias yet),
 `AddEnvelope`/`RemoveEnvelope`, the absolute/world position commands,
-pivots, paths, per-channel limits and IK.
+paths, and the `*Transform` / `*Follow` per-channel commands. Pivots, per-channel
+limits, controllers and stiffness are done (PLAN.md "Per-channel motion options").
 - Keys and envelopes: `DeleteKey`, `AutoKey`, `AutoKeyFixedFrame`,
   `SetTCB`, `AddEnvelope`, `RemoveEnvelope`, `AddRotation`, `AddScale`.
 - Transport: `GoToFirstFrame`, `GoToLastFrame`, `PreviousFrame`,
@@ -125,7 +126,10 @@ pivots, paths, per-channel limits and IK.
 - Per-channel limits and IK (9 channels each: X Y Z H P B SX SY SZ):
   `*Controller`, `*Limits`, `Limit*`, `*Stiffness`, `*Transform`,
   `*Follow`, and `RecordMin/MaxPosition/Angles/Scale` - about 60
-  commands, all one pattern. Worth one tool.
+  commands, all one pattern. DONE except `*Transform` and `*Follow` (no
+  effect found) and `Record*` (side effects): `lw_get_motion_options`,
+  `lw_set_channel_limits`, `lw_set_channel_controller`,
+  `lw_set_channel_stiffness`, `lw_set_pivot`.
 - Scene timing: `FramesPerSecond`, `FractionalFrames`,
   `DefaultSceneLength`, `DefaultStartFrame`, `ParentInPlace`.
 

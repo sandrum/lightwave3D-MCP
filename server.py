@@ -36,6 +36,7 @@ Requires: pip install "mcp[cli]"
 """
 
 import json
+import math
 from typing import Union
 import ntpath
 import os
@@ -2051,8 +2052,8 @@ def lw_get_item_plugins(item: str = "") -> str:
     plug-in commands take; flags has `disabled` and `hidden`). With no
     `item`, lists the plug-ins that aren't tied to an item
     (ImageFilterHandler, PixelFilterHandler, VolumetricHandler,
-    EnvironmentHandler, MasterHandler, LayoutGeneric). Read-only. NEW, not yet
-    confirmed live (ROADMAP4 category 9)."""
+    EnvironmentHandler, MasterHandler, LayoutGeneric). Read-only. Confirmed live
+    (ROADMAP4 category 9)."""
     return json.dumps(_query("get_item_servers", item))
 
 
@@ -2066,7 +2067,7 @@ def lw_list_plugins(plugin_class: str) -> str:
     ImageLoader, ImageSaver, SceneConverter). Not every SDK class name is
     known to this binding: MotionHandler, ImageFilter, PixelFilter and
     ShaderHandler return nothing. Use it to find the exact name to
-    apply. Read-only. NEW, not yet confirmed live (ROADMAP4 category 9)."""
+    apply. Read-only. Confirmed live (ROADMAP4 category 9)."""
     if not plugin_class or not str(plugin_class).strip():
         return json.dumps({"error": "plugin_class is required"})
     return json.dumps(_query("list_plugins", str(plugin_class).strip()))
@@ -2431,6 +2432,257 @@ def lw_flush_unused_plugins() -> str:
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"error": str(exc)})
     return json.dumps({"result": "sent FlushUnusedPlugins"})
+
+
+@mcp.tool()
+def lw_get_motion_options(item: str) -> str:
+    """Read an item's per-channel motion options (LWItemInfo): for position,
+    rotation and scale - `controller` (per channel X/Y/Z, H/P/B or
+    SX/SY/SZ: keyframes, targeting, align_to_velocity, ik, align_to_path or
+    pole), `multiplier` and `offset` (the controller transform), `limited`
+    (which channels have a limit) with `limit_min` / `limit_max`, and
+    `axis_locks`. Also `pivot_position`, `pivot_rotation`, `look_ahead` and
+    `max_look_steps`. Rotation values are radians. Read-only. Confirmed live on a
+    null, and used to read back every write tool below (ROADMAP4 category 3)."""
+    return json.dumps(_query("get_motion_options", item))
+
+
+_MOTION_CHANNELS = {
+    "x": ("position", 0), "y": ("position", 1), "z": ("position", 2),
+    "h": ("rotation", 0), "p": ("rotation", 1), "b": ("rotation", 2),
+    "sx": ("scale", 0), "sy": ("scale", 1), "sz": ("scale", 2),
+}
+_MOTION_CONTROLLER_CODES = {"keyframes": 0, "targeting": 1, "align_to_velocity": 2,
+                            "ik": 3, "align_to_path": 4, "pole": 5}
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _motion_channel(channel):
+    key = str(channel).strip().lower()
+    if key not in _MOTION_CHANNELS:
+        return None, None, None
+    group, index = _MOTION_CHANNELS[key]
+    return key.upper(), group, index
+
+
+def _read_motion(item):
+    reply = _query("get_motion_options", item)
+    return reply.get("result") if isinstance(reply.get("result"), dict) \
+        and "error" not in reply["result"] else None
+
+
+def _select_for_motion(item):
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return None, id_resp
+    lw = _layout()
+    lw.SelectItem(item_id)
+    time.sleep(0.4)
+    return lw, None
+
+
+_CHANNEL_HELP = "channel must be one of X, Y, Z, H, P, B, SX, SY, SZ"
+
+
+@mcp.tool()
+def lw_set_channel_limits(item: str, channel: str, minimum: float = None,
+                          maximum: float = None, enabled: bool = None) -> str:
+    """Set or switch off the limit on one motion channel of an item.
+    `channel` is X, Y, Z (position), H, P, B (rotation, in DEGREES) or SX,
+    SY, SZ (scale). Give `minimum` and/or `maximum` to set the range (the
+    limit is switched on if it was off; whichever you leave out keeps its
+    current value), or `enabled=False` to switch the limit off, or
+    `enabled=True` on its own to switch it on with the current range.
+
+    Confirmed live on a null, read back with lw_get_motion_options: the
+    native LimitX is a TOGGLE (so the tool reads the state first and only
+    toggles when needed), and XLimits min max is silently ignored while the
+    limit is off (so the tool switches it on first). Same for H/P/B (the
+    values are degrees going in, radians in the read) and SX/SY/SZ. Refuses
+    minimum > maximum. Returns the limit as read back."""
+    key, group, index = _motion_channel(channel)
+    if key is None:
+        return json.dumps({"error": _CHANNEL_HELP})
+    for label, value in (("minimum", minimum), ("maximum", maximum)):
+        if value is not None and not _is_number(value):
+            return json.dumps({"error": "%s must be a number" % label})
+    has_values = minimum is not None or maximum is not None
+    if not has_values and enabled is None:
+        return json.dumps({"error": "nothing to set"})
+    if enabled is False and has_values:
+        return json.dumps({"error": "enabled=False can't be combined with a range"})
+    before = _read_motion(item)
+    if before is None:
+        return json.dumps({"error": "could not read the motion options of %s" % item})
+    part = before[group]
+    to_user = 180.0 / math.pi if group == "rotation" else 1.0
+    was_on = bool(part["limited"][index])
+    new_min = minimum if minimum is not None else part["limit_min"][index] * to_user
+    new_max = maximum if maximum is not None else part["limit_max"][index] * to_user
+    want_on = True if enabled is None else bool(enabled)
+    if want_on and new_min > new_max:
+        return json.dumps({"error": "minimum %s is above maximum %s" % (new_min, new_max)})
+    try:
+        lw, failure = _select_for_motion(item)
+        if lw is None:
+            return json.dumps({"error": "could not resolve item", "detail": failure})
+        if want_on != was_on:
+            lw._send_command("Limit" + key)
+            time.sleep(0.5)
+        if want_on and has_values:
+            lw._send_command(key + "Limits", [new_min, new_max])
+            time.sleep(0.5)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.3)
+    after = _read_motion(item)
+    if after is None:
+        return json.dumps({"error": "sent, but could not read the result back"})
+    got = after[group]
+    result = {"item": item, "channel": key, "limited": bool(got["limited"][index]),
+              "minimum": round(got["limit_min"][index] * to_user, 6),
+              "maximum": round(got["limit_max"][index] * to_user, 6)}
+    if group == "rotation":
+        result["unit"] = "degrees"
+    ok = result["limited"] == want_on
+    if want_on and has_values:
+        ok = ok and abs(result["minimum"] - new_min) < 1e-3 * max(1.0, abs(new_min)) \
+            and abs(result["maximum"] - new_max) < 1e-3 * max(1.0, abs(new_max))
+    if not ok:
+        return json.dumps({"error": "the read-back doesn't match what was sent", "read": result})
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_channel_controller(item: str, channel: str, controller) -> str:
+    """Choose what controls one motion channel of an item (the Controller
+    column in Motion Options): `controller` is a name - keyframes,
+    targeting, align_to_velocity, ik, align_to_path, pole - or its code
+    0 to 5. `channel` is X, Y, Z, H, P, B, SX, SY or SZ.
+
+    Confirmed live on a null, read back with lw_get_motion_options: codes
+    0-5 in that order set position X, rotation H and scale SY, with no
+    dialog. The native command does NOT validate: XController 6 was stored
+    as an invalid code 6, which is why anything outside 0-5 is refused
+    here. Returns the controller read back. Note that choosing targeting,
+    ik and so on only changes the channel's controller; set the target or
+    goal with lw_set_target / lw_set_goal."""
+    key, group, index = _motion_channel(channel)
+    if key is None:
+        return json.dumps({"error": _CHANNEL_HELP})
+    if isinstance(controller, str) and controller.strip().lower() in _MOTION_CONTROLLER_CODES:
+        code = _MOTION_CONTROLLER_CODES[controller.strip().lower()]
+    elif isinstance(controller, int) and not isinstance(controller, bool) \
+            and 0 <= controller <= 5:
+        code = controller
+    elif isinstance(controller, str) and controller.strip() in ("0", "1", "2", "3", "4", "5"):
+        code = int(controller.strip())
+    else:
+        return json.dumps({"error": "controller must be one of %s, or 0-5"
+                                    % ", ".join(sorted(_MOTION_CONTROLLER_CODES,
+                                                       key=_MOTION_CONTROLLER_CODES.get))})
+    if _read_motion(item) is None:
+        return json.dumps({"error": "could not read the motion options of %s" % item})
+    try:
+        lw, failure = _select_for_motion(item)
+        if lw is None:
+            return json.dumps({"error": "could not resolve item", "detail": failure})
+        lw._send_command(key + "Controller", [code])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.8)
+    after = _read_motion(item)
+    if after is None:
+        return json.dumps({"error": "sent, but could not read the result back"})
+    got = after[group]["controller_codes"][index]
+    result = {"item": item, "channel": key, "controller": after[group]["controller"][index],
+              "code": got}
+    if got != code:
+        return json.dumps({"error": "the read-back doesn't match what was sent", "read": result})
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_channel_stiffness(item: str, channel: str, stiffness: float) -> str:
+    """Set the joint stiffness of one motion channel (XStiffness and the
+    like; X, Y, Z, H, P, B, SX, SY, SZ). Only meaningful while that
+    channel's controller is IK, so this refuses otherwise - confirmed
+    live that a stiffness sent while the channel was on keyframes,
+    targeting, align to velocity, align to path or pole was not kept,
+    while with the controller on IK the saved scene gained
+    `XJointStiffness 50`. There is no reader for it, so the result only
+    says what was sent; the saved scene is where it shows. Use
+    lw_set_channel_controller first."""
+    key, group, index = _motion_channel(channel)
+    if key is None:
+        return json.dumps({"error": _CHANNEL_HELP})
+    if not _is_number(stiffness) or stiffness < 0:
+        return json.dumps({"error": "stiffness must be a number from 0 up"})
+    current = _read_motion(item)
+    if current is None:
+        return json.dumps({"error": "could not read the motion options of %s" % item})
+    if current[group]["controller"][index] != "ik":
+        return json.dumps({"error": "channel %s is on %s; stiffness only applies to ik - "
+                                    "set the controller first"
+                                    % (key, current[group]["controller"][index])})
+    try:
+        lw, failure = _select_for_motion(item)
+        if lw is None:
+            return json.dumps({"error": "could not resolve item", "detail": failure})
+        lw._send_command(key + "Stiffness", [stiffness])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"result": "sent %sStiffness %s; it can't be read back" % (key, stiffness)})
+
+
+@mcp.tool()
+def lw_set_pivot(item: str, position: list = None, rotation: list = None) -> str:
+    """Set an item's pivot point: `position` is [x, y, z] (PivotPosition)
+    and `rotation` is [heading, pitch, bank] in DEGREES (PivotRotation),
+    both in the item's own coordinates. Confirmed live on a null: sending
+    1 2 3 and 10 20 30 read back as the same values (rotation in radians
+    in the read) and put `PivotPosition 1 2 3` / `PivotRotation 10 20 30`
+    in the saved scene. The record-from-current-rotation command
+    (RecordPivotRotation) is not offered: it changed (10, 20, 30) to
+    (20, 40, 60) for reasons that weren't worked out. Returns the pivot
+    read back."""
+    for label, value in (("position", position), ("rotation", rotation)):
+        if value is not None and (not isinstance(value, (list, tuple)) or len(value) != 3
+                                  or not all(_is_number(v) for v in value)):
+            return json.dumps({"error": "%s must be three numbers" % label})
+    if position is None and rotation is None:
+        return json.dumps({"error": "nothing to set"})
+    if _read_motion(item) is None:
+        return json.dumps({"error": "could not read the motion options of %s" % item})
+    try:
+        lw, failure = _select_for_motion(item)
+        if lw is None:
+            return json.dumps({"error": "could not resolve item", "detail": failure})
+        if position is not None:
+            lw._send_command("PivotPosition", list(position))
+            time.sleep(0.4)
+        if rotation is not None:
+            lw._send_command("PivotRotation", list(rotation))
+            time.sleep(0.4)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.4)
+    after = _read_motion(item)
+    if after is None:
+        return json.dumps({"error": "sent, but could not read the result back"})
+    result = {"item": item, "position": after["pivot_position"],
+              "rotation_degrees": [round(v * 180.0 / math.pi, 6)
+                                  for v in after["pivot_rotation"]]}
+    bad = (position is not None and any(abs(a - b) > 1e-4 * max(1.0, abs(b))
+                                        for a, b in zip(result["position"], position))) \
+        or (rotation is not None and any(abs(a - b) > 1e-3 * max(1.0, abs(b))
+                                         for a, b in zip(result["rotation_degrees"], rotation)))
+    if bad:
+        return json.dumps({"error": "the read-back doesn't match what was sent", "read": result})
+    return json.dumps({"result": result})
 
 
 _MAX_UNDO_STEPS = 50

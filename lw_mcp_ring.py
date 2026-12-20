@@ -895,6 +895,70 @@ def _get_item_servers(name):
     return result
 
 
+_MOTION_PARAMS = (("position", "LWIP_POSITION"), ("rotation", "LWIP_ROTATION"),
+                  ("scale", "LWIP_SCALING"))
+_MOTION_CONTROLLERS = ("LWMOTCTL_KEYFRAMES", "LWMOTCTL_TARGETING", "LWMOTCTL_ALIGN_TO_VELOCITY",
+                       "LWMOTCTL_IK", "LWMOTCTL_ALIGN_TO_PATH", "LWMOTCTL_POLE")
+
+
+def _get_motion_options(name):
+    """Per-channel motion options of an item (LWItemInfo): the controller
+    code of each channel, the controller multiplier/offset, the limits (with
+    which channels have one), the axis locks, the pivot and the align-to-path
+    look-ahead. Each part is read on its own so one failure doesn't hide the
+    rest. Rotation values are radians; `degrees` copies are added."""
+    item = _find_item(name)
+    if item is None:
+        return {"error": "item not found: %s" % name}
+    ii = lwsdk.LWItemInfo()
+    names = {}
+    for label in _MOTION_CONTROLLERS:
+        if hasattr(lwsdk, label):
+            names[getattr(lwsdk, label)] = label[len("LWMOTCTL_"):].lower()
+    t = _current_time()
+    out = {"item": name}
+    for label, attr in _MOTION_PARAMS:
+        kind = getattr(lwsdk, attr)
+        part = {}
+        try:
+            codes = list(ii.controller(item, kind))
+            part["controller"] = [names.get(c, c) for c in codes]
+            part["controller_codes"] = codes
+        except Exception as exc:  # noqa: BLE001
+            part["controller_error"] = str(exc)
+        try:
+            mul, add = ii.controllerTrans(item, kind)
+            part["multiplier"] = _vec_to_list(mul)
+            part["offset"] = _vec_to_list(add)
+        except Exception as exc:  # noqa: BLE001
+            part["transform_error"] = str(exc)
+        try:
+            flags, low, high = ii.limits(item, kind)
+            part["limit_flags"] = flags
+            part["limited"] = [bool(flags & (1 << i)) for i in range(3)]
+            part["limit_min"] = _vec_to_list(low)
+            part["limit_max"] = _vec_to_list(high)
+        except Exception as exc:  # noqa: BLE001
+            part["limits_error"] = str(exc)
+        try:
+            part["axis_locks"] = int(ii.axisLocks(item, kind))
+        except Exception as exc:  # noqa: BLE001
+            part["axis_locks_error"] = str(exc)
+        out[label] = part
+    for label, attr in (("pivot_position", "LWIP_PIVOT"), ("pivot_rotation", "LWIP_PIVOT_ROT")):
+        try:
+            out[label] = _vec_to_list(ii.param(item, getattr(lwsdk, attr), t))
+        except Exception as exc:  # noqa: BLE001
+            out[label + "_error"] = str(exc)
+    for label, method in (("look_ahead", "lookAhead"), ("max_look_steps", "maxLookSteps")):
+        try:
+            value = getattr(ii, method)(item)
+            out[label] = float(value) if label == "look_ahead" else int(value)
+        except Exception as exc:  # noqa: BLE001
+            out[label + "_error"] = str(exc)
+    return out
+
+
 def _list_plugins(klass):
     """Every plug-in registered under a class (LWServerInfo.list) with the
     module path (empty for built-ins)."""
@@ -2458,6 +2522,8 @@ def _handle_query(text):
             payload = {"result": _get_item_servers(arg or "")}
         elif command == "list_plugins":
             payload = {"result": _list_plugins(arg or "")}
+        elif command == "get_motion_options":
+            payload = {"result": _get_motion_options(arg)}
         elif command == "get_camera_properties":
             payload = {"result": _get_camera_properties(arg or "Camera")}
         elif command == "get_light_properties":

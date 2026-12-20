@@ -35,6 +35,11 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
+| `lw_get_motion_options(item)` | Read an item's per-channel motion options: controller per channel, controller multiplier/offset, limits (which channels, min/max), axis locks, pivot, align-to-path look-ahead. Rotation in radians. |
+| `lw_set_channel_limits(item, channel, minimum=, maximum=, enabled=)` | Set or switch off the limit on one channel (X Y Z H P B SX SY SZ; rotation in degrees). Switches the limit on first, because the native range command is ignored while it is off. |
+| `lw_set_channel_controller(item, channel, controller)` | Choose the controller of one channel: keyframes, targeting, align_to_velocity, ik, align_to_path, pole (or 0-5). Anything else is refused: the native command stores invalid codes. |
+| `lw_set_channel_stiffness(item, channel, stiffness)` | Joint stiffness of one channel; refused unless its controller is IK. Can't be read back. |
+| `lw_set_pivot(item, position=, rotation=)` | Set the pivot point ([x,y,z]) and pivot rotation ([h,p,b] degrees). |
 | `lw_get_item_plugins(item=)` | Read the plug-ins applied to an item (displacement, motion, custom object, object replacement) with their 1-based indexes and disabled flags; with no item, the scene-wide ones (image/pixel filters, volumetrics, environments, masters, generics). |
 | `lw_list_plugins(plugin_class)` | List every plug-in registered under a class, with its file path. |
 | `lw_apply_plugin(plugin_class, name, item=)` | Apply a plug-in with default settings; reports the new index. |
@@ -289,6 +294,12 @@ this is distilled from.
 - `lw_run_command` - generic passthrough to any of the ~800 native
   commands in `lwcommandport/layout/__init__.py`. One-way, no
   confirmation LightWave accepted it, just that it was sent.
+- **Per-channel motion options** (ROADMAP4 category 3) - `lw_get_motion_options`,
+  `lw_set_channel_limits`, `lw_set_channel_controller`,
+  `lw_set_channel_stiffness`, `lw_set_pivot`. `channel` is X, Y, Z, H, P, B, SX, SY or SZ.
+  Each write reads the item first, sends, reads it again and reports an error if the
+  read-back differs. Not wrapped: `*Transform` and `*Follow` (no effect found),
+  `Record*` (side effects), see PLAN.md "Per-channel motion options".
 - **Plug-ins and servers** (ROADMAP4 category 9) - `lw_get_item_plugins`,
   `lw_list_plugins`, `lw_apply_plugin`, `lw_remove_plugin`,
   `lw_set_plugin_enabled`, `lw_reorder_plugin`,

@@ -3764,6 +3764,39 @@ dialogs (setting Image Cache, the GPU noise filter...) were not relaxed:
 they would need re-testing with these settings on.
 
 
+## Per-channel motion options (ROADMAP4.md category 3)
+
+The SDK has reads for all of it on `LWItemInfo`: `controller`,
+`controllerTrans`, `limits`, `axisLocks`, `param(LWIP_PIVOT / LWIP_PIVOT_ROT)`,
+`lookAhead`, `maxLookSteps`. They became the ring read `get_motion_options` and
+the tool `lw_get_motion_options`. Writes were probed on a null with that read
+diffed after each command (Alert Level Low), and with a saved scene copy diffed
+where there is no read.
+
+| Command | Result |
+| --- | --- |
+| `LimitX` | TOGGLES the limit on that channel (shows in `limit_flags`). Same for Y Z H P B SX SY SZ. |
+| `XLimits min max` | Stored only while the limit is ON; with it off nothing changes. Rotation is given in degrees and read in radians. |
+| `XController n` | n = 0..5 is keyframes, targeting, align to velocity, IK, align to path, pole - the SDK codes. Not validated: 6 was stored as an invalid code 6. Worked on X, H and SY. |
+| `XStiffness n` | Not readable. With the channel on IK the saved scene gained `XJointStiffness 50`; sent on keyframes, targeting, align to velocity, align to path or pole it was not kept. Once saved it stays in the file after the controller goes back to keyframes. |
+| `PivotPosition x y z`, `PivotRotation h p b` | Read back and saved as sent (degrees). |
+| `RecordMinPosition` etc. | Sets the minimum to the item's current value, the maximum is pushed up to match, and it switches the limit on for all three channels. Not wrapped. |
+| `RecordPivotRotation` | Changed a pivot rotation of (10, 20, 30) to (20, 40, 60) with the item rotated (10, 20, 30); not understood, not wrapped. |
+| `XTransform mult offset` | Read (`controllerTrans`) never changed and the saved scene never changed, on keyframes, targeting, align to velocity, IK, align to path or pole. Dead end so far. |
+| `XFollow n` | No change in the read or the saved scene for 0-9, -1, "Y", "H", "Rotation.H", on X, Y, H and SX. Dead end so far. |
+| `RecordRestPosition` | No change in the read. Not investigated further. |
+
+Tools: `lw_get_motion_options`, `lw_set_channel_limits`,
+`lw_set_channel_controller`, `lw_set_channel_stiffness`, `lw_set_pivot`. The
+write tools read the item first (to toggle only when needed and to refuse
+bad input before anything is sent), then read it back and return an error when
+the read-back differs. They select the item by numeric id.
+
+Not tried: Transform and Follow on a bone or with a real target, the axis
+locks (no command found), `*Controller` with a target actually assigned. The
+test null was deleted afterwards and Alert Level put back to Medium.
+
+
 ## Undo and Redo (ROADMAP4.md category 14)
 
 `Undo` and `Redo` take no arguments and have no reader, so every result was
