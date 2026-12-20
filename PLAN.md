@@ -3764,6 +3764,42 @@ dialogs (setting Image Cache, the GPU noise filter...) were not relaxed:
 they would need re-testing with these settings on.
 
 
+## Plug-in settings (ROADMAP4.md category 14)
+
+Settings of plug-ins have no reader in the SDK, and `SaveServerDataByItemID` /
+`LoadServerDataByItemID` were already dead ends. A saved scene does carry them,
+so a copy saved with `SaveSceneCopy` was read after applying plug-ins to a
+null and a loaded object.
+
+- Each plug-in is a block `Plugin <class> <n> <name>` ... `EndPlugin`. Its body
+  is private to the plug-in: LW_Oscillator writes `Channels 0 0 0.00 4.00` and
+  nine rows of five numbers; LW_Jolt nine bare numbers; the Bend deformer
+  `Version 2` and five numbers; Tonemap and the nodal displacement a
+  brace-structured text; LW_GroundFog thirteen lines of numbers; a Python image
+  filter one `PCore <path>` line.
+- `n` is the SDK index (`DisplacementHandler 7 LW_Deform::Bend` is index 7 in
+  `lw_get_item_plugins`). The built-in deformers use the file classes
+  `MeshDeformerHandler` and `MeshModifierHandler` but share the numbering of
+  the displacement class, so those are matched by number.
+- A disabled plug-in is followed by `PluginEnabled 0`, and a description by
+  `PluginUserDescLn <text>`, after `EndPlugin`.
+- Item sections start at `AddNullObject <id> <name>`, `LoadObjectLayer <layer>
+  <id> <path>`, `AddLight <id>` or `AddCamera <id>`; the id is the same one the
+  ring reports. Scene-wide classes (environment, volumetric, pixel and image
+  filters) sit after the camera, are not tied to it, and use the SDK class
+  names. Masters did not appear in the file.
+
+Shipped as `lw_get_plugin_settings(plugin_class, index, item=)`: it saves the
+copy to a temporary folder (not the Content Directory), parses it with
+`_parse_scene_plugins`, returns the block's lines with `enabled` and
+`description`, and removes the folder. Live on all eight classes; refusals
+confirmed for the wrong item, a number that does not exist and a missing item.
+
+Writing a setting back is not done. The only route found is to edit the block in
+the copy and load that scene (a `LoadScene` replaces the whole scene), and
+loading from outside the Content Directory pops "Change Content Directory?".
+
+
 ## Per-channel motion options (ROADMAP4.md category 3)
 
 The SDK has reads for all of it on `LWItemInfo`: `controller`,

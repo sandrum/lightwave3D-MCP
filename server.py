@@ -42,6 +42,8 @@ import ntpath
 import os
 import posixpath
 import re
+import shutil
+import tempfile
 import time
 
 try:
@@ -2683,6 +2685,135 @@ def lw_set_pivot(item: str, position: list = None, rotation: list = None) -> str
     if bad:
         return json.dumps({"error": "the read-back doesn't match what was sent", "read": result})
     return json.dumps({"result": result})
+
+
+# Plug-in settings live in a saved scene as `Plugin <file class> <n> <name>` ...
+# `EndPlugin` blocks whose body is private to each plug-in. The file's class
+# names differ from the SDK's for displacements (the built-in deformers are
+# MeshDeformerHandler / MeshModifierHandler), but the number is the SDK index.
+_SETTINGS_FILE_CLASSES = {
+    "ItemMotionHandler": ("ItemMotionHandler",),
+    "DisplacementHandler": ("MeshDeformerHandler", "MeshModifierHandler",
+                            "DisplacementHandler"),
+    "CustomObjHandler": ("CustomObjHandler",),
+    "ObjReplacementHandler": ("ObjReplacementHandler",),
+    "ImageFilterHandler": ("ImageFilterHandler",),
+    "PixelFilterHandler": ("PixelFilterHandler",),
+    "VolumetricHandler": ("VolumetricHandler",),
+    "EnvironmentHandler": ("EnvironmentHandler",),
+}
+_ITEM_SECTION = re.compile(r"^(?:Add\w+\s+|LoadObjectLayer\s+\d+\s+)([0-9A-Fa-f]{8})\b")
+_PLUGIN_START = re.compile(r"^Plugin (\S+) (\d+)(?: (.*))?$")
+
+
+def _parse_scene_plugins(text):
+    """Every `Plugin ... EndPlugin` block of a scene file as a dict:
+    file_class, index, name, item_id (the id of the item section it sits in,
+    or None before the first item), body (the lines between), enabled
+    (PluginEnabled 0 after EndPlugin) and description (PluginUserDescLn)."""
+    lines = text.splitlines()
+    blocks = []
+    item_id = None
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        start = _PLUGIN_START.match(line)
+        if start:
+            body = []
+            i += 1
+            while i < len(lines) and lines[i].rstrip() != "EndPlugin":
+                body.append(lines[i])
+                i += 1
+            block = {"file_class": start.group(1), "index": int(start.group(2)),
+                     "name": start.group(3) or "", "item_id": item_id, "body": body,
+                     "enabled": True, "description": None}
+            for extra in lines[i + 1:i + 4]:
+                if extra.startswith("PluginEnabled "):
+                    block["enabled"] = extra.split()[1] != "0"
+                elif extra.startswith("PluginUserDescLn"):
+                    block["description"] = extra[len("PluginUserDescLn"):].strip()
+                else:
+                    break
+            blocks.append(block)
+        else:
+            section = _ITEM_SECTION.match(line)
+            if section:
+                item_id = section.group(1)
+        i += 1
+    return blocks
+
+
+def _scene_text():
+    """The text of a saved copy of the current scene, or (None, reason). The
+    copy goes in a temporary folder that is removed again."""
+    if not _host_is_local():
+        return None, ("this saves a scene copy and reads it back, which needs LightWave on "
+                      "the same machine as the server")
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    path = os.path.join(folder, "scene.lws")
+    try:
+        report = _write_file(path, False, lambda lw: lw.SaveSceneCopy(path))
+        if not report.get("written"):
+            return None, report.get("warning") or "the scene copy was not written"
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read(), None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _find_plugin_block(blocks, plugin_class, index, item_id):
+    wanted = _SETTINGS_FILE_CLASSES[plugin_class]
+    for block in blocks:
+        if block["file_class"] in wanted and block["index"] == index \
+                and (item_id is None or str(block["item_id"]).upper() == str(item_id).upper()):
+            return block
+    return None
+
+
+@mcp.tool()
+def lw_get_plugin_settings(plugin_class: str, index: int, item: str = "") -> str:
+    """Read a plug-in's saved settings: its raw block from a saved copy of
+    the scene (SaveSceneCopy to a temporary file that is deleted again).
+    `plugin_class` and `index` are as lw_get_item_plugins reports them
+    (DisplacementHandler, ItemMotionHandler, CustomObjHandler,
+    ObjReplacementHandler with an `item`; ImageFilterHandler,
+    PixelFilterHandler, VolumetricHandler, EnvironmentHandler with no
+    item). Returns the plug-in's name, `enabled`, the user `description`
+    and `lines`, the block's body exactly as saved.
+
+    The body's format belongs to each plug-in and carries no field names:
+    LW_Oscillator saves a `Channels` line and nine rows of five numbers,
+    LW_Jolt nine bare numbers. Compare a body before and after changing a
+    setting in Layout to learn what each line is. Needs LightWave on this
+    machine. Confirmed live on all eight classes (an Oscillator and a Jolt on a null, a
+    Bend on a loaded object, and a filter, tonemap, environment and fog on the
+    scene); a wrong item, a number that isn't there and a missing item are
+    refused."""
+    if plugin_class not in _SETTINGS_FILE_CLASSES:
+        return json.dumps({"error": "plugin_class must be one of: "
+                                    + ", ".join(sorted(_SETTINGS_FILE_CLASSES))})
+    if isinstance(index, bool) or not isinstance(index, int) or index < 1:
+        return json.dumps({"error": "index must be a whole number from 1 (as lw_get_item_plugins "
+                                    "reports it)"})
+    problem = _plugin_class_error(plugin_class, item)
+    if problem:
+        return json.dumps({"error": problem})
+    item_id = None
+    if item:
+        item_id, id_resp = _resolve_item_id(item)
+        if item_id is None:
+            return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"error": why})
+    block = _find_plugin_block(_parse_scene_plugins(text), plugin_class, index, item_id)
+    if block is None:
+        return json.dumps({"error": "no %s plug-in number %d found in the saved scene%s"
+                                    % (plugin_class, index, " for " + item if item else "")})
+    return json.dumps({"result": {
+        "item": item or None, "class": plugin_class, "index": index, "name": block["name"],
+        "enabled": block["enabled"], "description": block["description"],
+        "line_count": len(block["body"]), "lines": block["body"]}})
 
 
 _MAX_UNDO_STEPS = 50
