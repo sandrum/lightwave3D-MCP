@@ -2433,6 +2433,60 @@ def lw_flush_unused_plugins() -> str:
     return json.dumps({"result": "sent FlushUnusedPlugins"})
 
 
+_MAX_UNDO_STEPS = 50
+
+
+def _undo_redo(command, steps):
+    if isinstance(steps, bool) or not isinstance(steps, int) or not 1 <= steps <= _MAX_UNDO_STEPS:
+        return json.dumps({"error": "steps must be a whole number from 1 to %d"
+                                    % _MAX_UNDO_STEPS})
+    try:
+        lw = _layout()
+        for number in range(steps):
+            getattr(lw, command)()
+            if number < steps - 1:
+                time.sleep(0.3)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(1.0)
+    result = {"sent": "%s x%d" % (command, steps)}
+    if "result" in _query("ping", timeout=3.0):
+        result["ring_alive"] = True
+    else:
+        result["ring_alive"] = False
+        result["warning"] = ("the read path stopped answering after this. Layout's undo "
+                             "removed the connector's ring plug-in (it undoes the ring "
+                             "being added when there is nothing else to undo). Re-add "
+                             "'LW MCP Ring4' under Master Plugins and tick it On.")
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_undo(steps: int = 1) -> str:
+    """Undo the last `steps` (1-50) changes in Layout (Undo, sent once per
+    step). Layout's own undo stack, so it also undoes edits made by hand,
+    and its depth can't be read.
+
+    Confirmed live: undoing a move (lw_offset_item) put the position back,
+    and lw_redo brought it back. Item creation (lw_create_null) and
+    deletion (lw_delete_item) are NOT on the stack when sent through the
+    Command Port: Undo skips them and goes on to the next older step.
+    DANGER: with nothing undoable left it undoes the connector's own ring
+    being added as a Master Plugin, which switches the read path off
+    (seen twice). The result therefore includes `ring_alive` from a ping
+    after the undo, and a warning to re-add 'LW MCP Ring4' when it is
+    gone. Use one step at a time and read the scene after each."""
+    return _undo_redo("Undo", steps)
+
+
+@mcp.tool()
+def lw_redo(steps: int = 1) -> str:
+    """Redo the last `steps` (1-50) undone changes (Redo, sent once per
+    step). Confirmed live straight after an undo of a move. Any new change
+    clears the redo stack. Reports `ring_alive` like lw_undo."""
+    return _undo_redo("Redo", steps)
+
+
 _ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
 
 

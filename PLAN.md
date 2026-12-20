@@ -3764,6 +3764,36 @@ dialogs (setting Image Cache, the GPU noise filter...) were not relaxed:
 they would need re-testing with these settings on.
 
 
+## Undo and Redo (ROADMAP4.md category 14)
+
+`Undo` and `Redo` take no arguments and have no reader, so every result was
+checked with a scene read. Alert Level was Low. Live results:
+
+| Change sent through the Command Port | `Undo` | `Redo` |
+| --- | --- | --- |
+| `lw_offset_item` move (position 1 2 3, then 4 5 6) | position back to 0 0 0, ring still answering | position back, ring answering |
+| `lw_create_null` | the null stays; the undo goes on to the next older step (it reverted an earlier move) | - |
+| `lw_delete_item` | the item stays deleted; the ring stops answering | - |
+| nothing of mine left on the stack | the ring stops answering | - |
+
+So moves and keys are on Layout's undo stack and item adds and deletes are
+not. When the stack holds nothing else, `Undo` undoes the ring being added as
+a Master Plugin, which switches the read path off until the ring is added
+again by hand (seen four times, every one of them with the stack empty of
+anything of mine; it had to be re-added by hand each time). I did not find out whether
+other tool families (surface and node edits, property setters, parenting)
+are recorded; each probe costs a ring reload when the answer is no.
+
+Shipped as `lw_undo(steps)` and `lw_redo(steps)`. After sending, each pings
+the ring and returns `ring_alive`, plus a warning telling the user to re-add
+"LW MCP Ring4" when it is false. The warning was seen live. They are a safety
+net only for transform and key edits, and the docstring says so.
+
+Mistakes: the first version had no ring check, so two of the live probes ended
+with a silent read timeout that looked like a crash. The cause was only found
+by repeating the undo with a single known-recorded edit first.
+
+
 ## Item creation and naming (ROADMAP4.md category 2, first half)
 
 Done on the default scene (Light, Camera), checking each result with the

@@ -261,7 +261,10 @@ likely open dialogs.
 `ImageCacheMaximum`, `ImageCacheEnable`, `MTMeshEval`,
 `ProtectLegacyScenes`, `ExportSceneInfo`, `DefaultKeyframe`,
 `InitialKeyframePerScene`, `SaveConfig`, `LoadConfig`, `Undo`, `Redo`.
-`Undo`/`Redo` stand out: they'd give a safety net for the other tools.
+`Undo`/`Redo` are DONE (`lw_undo`, `lw_redo`) but are only a safety net for
+moves and keys: item adds/deletes are not recorded, and an undo with nothing
+left removes the connector's ring (the tools report `ring_alive`). See PLAN.md
+"Undo and Redo".
 
 ### Not worth wrapping
 Viewport and display, about 90 commands: views (`TopView`,

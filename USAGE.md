@@ -65,6 +65,8 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_save_motion(item, filename)` | Save an item's keys to a .mot file. |
 | `lw_load_motion(item, filename)` | Load a .mot file onto an item, replacing its keys. |
 | `lw_set_auto_key(enabled)` | Turn Auto Key on/off; while on, setting a transform makes a key. |
+| `lw_undo(steps=1)` | Undo in Layout (1-50 steps). Undoes moves/keys; NOT item adds or deletes. With nothing left it removes the connector's ring, which the result reports (`ring_alive`). |
+| `lw_redo(steps=1)` | Redo after an undo. Reports `ring_alive` too. |
 | `lw_select(mode, name=)` | Change the selection (by name, parent/child/siblings, first/last/next/previous, all objects/lights/cameras/bones) and report it. |
 | `lw_delete_item(item, auto_confirm=)` | DELETE an object, light, camera or bone; deleting an object also deletes its children. Reports everything removed. |
 | `lw_clear_items(kind, object=, auto_confirm=)` | DELETE all objects, lights, cameras, or one object's bones. Always keeps one light and one camera. |
@@ -421,6 +423,13 @@ this is distilled from.
   reports. Raw `AddLight` is not offered: it wants a light plug-in name, and
   anything else makes a broken light (type -1) plus a blocking "Plug-in
   Missing" dialog.
+- **Undo and Redo** - `lw_undo` / `lw_redo` send Layout's own `Undo` / `Redo`. Confirmed
+  live for moves and keys (`lw_offset_item`). Item creation and deletion sent over
+  the Command Port are not on the undo stack, so an undo after them skips them and
+  undoes whatever came before. With nothing left to undo, Layout undoes the ring
+  being added as a Master Plugin, which switches the read path off; the result
+  says so (`ring_alive: false`) and the ring must be re-added by hand. Use one step
+  at a time and read the scene after each. The stack depth can't be read.
 - **Dialog handling** - `lw_set_dialog_handling(alert_level=, auto_confirm=)`
   wraps `AlertLevel` (the Alert Level dropdown on Preferences > Display;
   0 = High, 1 = Medium, 2 = Low) and `AutoConfirm`. At Low an error such as
