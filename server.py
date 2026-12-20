@@ -2947,6 +2947,314 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
         shutil.rmtree(folder, ignore_errors=True)
 
 
+# --- Compositing (ROADMAP4.md category 10) -----------------------------------
+
+_COMP_SLOTS = {
+    "background": ("SetBackgroundImage", "bg"), "bg": ("SetBackgroundImage", "bg"),
+    "foreground": ("SetForegroundImage", "fg"), "fg": ("SetForegroundImage", "fg"),
+    "foreground_alpha": ("SetForegroundAlphaImage", "fgAlpha"),
+    "fg_alpha": ("SetForegroundAlphaImage", "fgAlpha"),
+    "alpha": ("SetForegroundAlphaImage", "fgAlpha"),
+}
+_COMP_SLOT_NAMES = {"bg": "background", "fg": "foreground", "fgAlpha": "foreground_alpha"}
+_COMP_LINES = (
+    ("ForegroundKey", "foreground_key", lambda parts: parts[0] != "0"),
+    ("FGFaderAlphaMode", "fader_alpha", lambda parts: parts[0] != "0"),
+    ("FGDissolve", "foreground_dissolve", lambda parts: float(parts[0])),
+    ("LowClipColor", "low_clip_color", lambda parts: [float(p) for p in parts[:3]]),
+    ("HighClipColor", "high_clip_color", lambda parts: [float(p) for p in parts[:3]]),
+    ("FirstBackgroundImageSyncFrame", "background_sync_frame", lambda parts: int(parts[0])),
+)
+
+
+def _compositing_settings(text):
+    """The Compositing panel's switches from a saved scene's text. Layout only
+    writes a line when it applies: the key lines with a foreground image, the
+    fader with an alpha image, the clip colors with the key on, and a dissolve
+    of 0 is left out - so a missing line reads as off / 0 / unset."""
+    found = {}
+    for line in text.splitlines():
+        parts = line.split()
+        for keyword, label, convert in _COMP_LINES:
+            if parts and parts[0] == keyword and len(parts) > 1:
+                try:
+                    found[label] = convert(parts[1:])
+                except ValueError:
+                    pass
+    return {"foreground_key": found.get("foreground_key", False),
+            "fader_alpha": found.get("fader_alpha", False),
+            "foreground_dissolve": found.get("foreground_dissolve", 0.0),
+            "low_clip_color": found.get("low_clip_color"),
+            "high_clip_color": found.get("high_clip_color"),
+            "background_sync_frame": found.get("background_sync_frame", 0)}
+
+
+def _read_compositing():
+    """(images, settings, reason): the three Compositing slots from the ring
+    and the switches from a saved scene copy (settings is None, with a
+    reason, when the copy could not be made)."""
+    resp = _query("get_compositing")
+    if "result" not in resp:
+        return None, None, resp.get("error", "no answer from the ring")
+    out = {name: resp["result"].get(key) for key, name in _COMP_SLOT_NAMES.items()}
+    text, why = _scene_text()
+    return out, (_compositing_settings(text) if text is not None else None), why
+
+
+@mcp.tool()
+def lw_get_images() -> str:
+    """List the images in the Image Editor: name, filename, size in pixels,
+    has_alpha, is_color and first/last frame (0/0 for a still). The `name`
+    is what lw_set_compositing_image takes."""
+    return json.dumps(_query("get_images"))
+
+
+@mcp.tool()
+def lw_get_compositing() -> str:
+    """Read the Compositing panel (Effects > Compositing): the background,
+    foreground and foreground alpha images (each an Image Editor entry, or
+    null), and the switches `foreground_key`, `fader_alpha`,
+    `foreground_dissolve` (a fraction, 0-1), `low_clip_color` and
+    `high_clip_color` (0-1 rgb, only present while the key is on) and
+    `background_sync_frame`. The images come from the SDK's LWCompInfo; the
+    switches are read from a saved copy of the scene (deleted again), because
+    the SDK has no reader for them. Needs LightWave on this machine for the
+    switches; without that only the images are returned."""
+    images, settings, why = _read_compositing()
+    if images is None:
+        return json.dumps({"error": why})
+    result = dict(images)
+    if settings is not None:
+        result["settings"] = settings
+    else:
+        result["settings_error"] = why
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_load_image(filename: str) -> str:
+    """Add an image to the Image Editor (LoadClip) and report its entry.
+    `filename` is an absolute path on the machine LightWave runs on; spaces
+    are fine. Loading a file that is already in the list adds nothing (the
+    existing entry is returned with `already_loaded`). A missing or unreadable
+    file is refused when LightWave is on this machine, and otherwise
+    reported when the list does not grow. Confirmed live with PNG files, no
+    dialog appeared."""
+    if not filename or not str(filename).strip():
+        return json.dumps({"error": "filename is empty"})
+    if not _is_abs_path(str(filename)):
+        return json.dumps({"error": "filename must be an absolute path"})
+    if _host_is_local() and not os.path.isfile(filename):
+        return json.dumps({"error": "file does not exist: %s" % filename})
+    before = _query("get_images")
+    if "result" not in before:
+        return json.dumps({"error": before.get("error", "could not read the image list")})
+
+    def find(listing):
+        for entry in listing["result"]["images"]:
+            if _same_path(entry.get("filename") or "", filename):
+                return entry
+        return None
+
+    existing = find(before)
+    if existing is not None:
+        return json.dumps({"result": {"image": existing, "already_loaded": True}})
+    try:
+        _layout().LoadClip(filename)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    for _ in range(10):
+        time.sleep(0.5)
+        after = _query("get_images")
+        if "result" in after and find(after) is not None:
+            return json.dumps({"result": {"image": find(after), "already_loaded": False}})
+    return json.dumps({"error": "the image did not appear in the Image Editor: the file may "
+                                "be unreadable or in a format LightWave does not load"})
+
+
+@mcp.tool()
+def lw_set_compositing_image(slot: str, image: str) -> str:
+    """Choose the background, foreground or foreground alpha image
+    (SetBackgroundImage / SetForegroundImage / SetForegroundAlphaImage).
+    `slot` is background, foreground or foreground_alpha (also bg, fg,
+    fg_alpha, alpha); `image` is the name of an Image Editor entry as
+    lw_get_images lists it (load one first with lw_load_image), or "none" to
+    clear the slot. A name LightWave does not know silently CLEARS the slot,
+    so the name is checked against the list first. The slot is read back."""
+    spec = _COMP_SLOTS.get(str(slot).strip().lower())
+    if spec is None:
+        return json.dumps({"error": "slot must be one of: background, foreground, "
+                                    "foreground_alpha"})
+    command, key = spec
+    listing = _query("get_images")
+    if "result" not in listing:
+        return json.dumps({"error": listing.get("error", "could not read the image list")})
+    names = [entry["name"] for entry in listing["result"]["images"]]
+    clearing = str(image).strip().lower() in ("none", "")
+    if not clearing and image not in names:
+        return json.dumps({"error": "no image named %r in the Image Editor (load it with "
+                                    "lw_load_image first)" % image, "images": names})
+    before = (_query("get_compositing").get("result") or {}).get(key)
+    try:
+        _layout()._send_command(command, ["(none)" if clearing else image])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.8)
+    now = (_query("get_compositing").get("result") or {}).get(key)
+    now_name = now["name"] if now else None
+    if now_name != (None if clearing else image):
+        return json.dumps({"error": "sent %s but the slot reads %r" % (command, now_name)})
+    return json.dumps({"result": {
+        "slot": _COMP_SLOT_NAMES[key], "image": now_name,
+        "previous": before["name"] if before else None}})
+
+
+def _unit_color(value):
+    return (isinstance(value, (list, tuple)) and len(value) == 3
+            and all(_is_number(v) and 0 <= v <= 1 for v in value))
+
+
+@mcp.tool()
+def lw_set_foreground_options(key: bool = None, fader_alpha: bool = None,
+                              dissolve: float = None, low_clip_color: list = None,
+                              high_clip_color: list = None) -> str:
+    """Set the foreground image's compositing switches; leave out whatever
+    should stay. `key` turns the clip key on or off (EnableForegroundKey),
+    `low_clip_color` / `high_clip_color` are [r, g, b] 0-1 (SetLowClipColor /
+    SetHighClipColor), `dissolve` is a fraction 0-1 (SetForegroundDissolve:
+    a value above 1 is capped at 1, below 0 is ignored), `fader_alpha` is
+    EnableForegroundFaderAlpha.
+
+    Live findings: the commands do nothing (and are not remembered) without
+    the images - the key, clip colors and dissolve need a foreground image
+    and the fader alpha needs a foreground alpha image - and the clip colors
+    only take while the key is on. Each of those is refused here before
+    anything is sent. Everything is read back from a saved scene copy and a
+    difference is returned as an error. Needs LightWave on this machine."""
+    changes = {"key": key, "fader_alpha": fader_alpha, "dissolve": dissolve,
+               "low_clip_color": low_clip_color, "high_clip_color": high_clip_color}
+    if all(v is None for v in changes.values()):
+        return json.dumps({"error": "give at least one of key, fader_alpha, dissolve, "
+                                    "low_clip_color, high_clip_color"})
+    for flag, label in ((key, "key"), (fader_alpha, "fader_alpha")):
+        if flag is not None and not isinstance(flag, bool):
+            return json.dumps({"error": "%s must be true or false" % label})
+    if dissolve is not None and not (_is_number(dissolve) and 0 <= dissolve <= 1):
+        return json.dumps({"error": "dissolve must be a fraction from 0 to 1"})
+    for color, label in ((low_clip_color, "low_clip_color"), (high_clip_color, "high_clip_color")):
+        if color is not None and not _unit_color(color):
+            return json.dumps({"error": "%s must be [r, g, b] with each from 0 to 1" % label})
+    images, settings, why = _read_compositing()
+    if images is None:
+        return json.dumps({"error": why})
+    if settings is None:
+        return json.dumps({"error": "this reads a saved scene copy back, which needs LightWave "
+                                    "on the same machine as the server: %s" % why})
+    if any(v is not None for v in (key, dissolve, low_clip_color, high_clip_color)) \
+            and images["foreground"] is None:
+        return json.dumps({"error": "there is no foreground image: the key, clip colors and "
+                                    "dissolve do nothing without one (lw_set_compositing_image)"})
+    if fader_alpha is not None and images["foreground_alpha"] is None:
+        return json.dumps({"error": "there is no foreground alpha image: the fader alpha does "
+                                    "nothing without one (lw_set_compositing_image)"})
+    key_on = settings["foreground_key"] if key is None else key
+    if (low_clip_color is not None or high_clip_color is not None) and not key_on:
+        return json.dumps({"error": "the clip colors only take while the key is on: pass "
+                                    "key=true as well"})
+    try:
+        lw = _layout()
+        if key is not None:
+            lw._send_command("EnableForegroundKey", [1 if key else 0])
+            time.sleep(0.5)
+        for command, color in (("SetLowClipColor", low_clip_color),
+                               ("SetHighClipColor", high_clip_color)):
+            if color is not None:
+                lw._send_command(command, [repr(float(c)) for c in color])
+                time.sleep(0.5)
+        if fader_alpha is not None:
+            lw._send_command("EnableForegroundFaderAlpha", [1 if fader_alpha else 0])
+            time.sleep(0.5)
+        if dissolve is not None:
+            lw._send_command("SetForegroundDissolve", [repr(float(dissolve))])
+            time.sleep(0.5)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    _images, after, why = _read_compositing()
+    if after is None:
+        return json.dumps({"error": "sent, but could not read it back: %s" % why})
+    wanted = {"foreground_key": key, "fader_alpha": fader_alpha,
+              "foreground_dissolve": dissolve,
+              "low_clip_color": None if low_clip_color is None else [float(c) for c in low_clip_color],
+              "high_clip_color": None if high_clip_color is None
+              else [float(c) for c in high_clip_color]}
+    wrong = {label: {"wanted": want, "read": after[label]}
+             for label, want in wanted.items()
+             if want is not None and not _comp_equal(after[label], want)}
+    if wrong:
+        return json.dumps({"error": "read back differently", "differences": wrong,
+                           "settings": after})
+    return json.dumps({"result": {"settings": after}})
+
+
+def _comp_equal(read, wanted):
+    if isinstance(wanted, list):
+        return (isinstance(read, list) and len(read) == len(wanted)
+                and all(abs(a - b) < 1e-6 for a, b in zip(read, wanted)))
+    if isinstance(wanted, float):
+        return isinstance(read, (int, float)) and abs(read - wanted) < 1e-6
+    return read == wanted
+
+
+@mcp.tool()
+def lw_sync_background_image(frame: int) -> str:
+    """Set the frame at which the background image sequence starts playing
+    (SyncImageToFrame; the scene's FirstBackgroundImageSyncFrame). Whole
+    frames, negative allowed (a fraction is cut to a whole number by
+    LightWave). Read back from a saved scene copy; needs LightWave on this
+    machine."""
+    if isinstance(frame, bool) or not isinstance(frame, int):
+        return json.dumps({"error": "frame must be a whole number"})
+    images, settings, why = _read_compositing()
+    if settings is None:
+        return json.dumps({"error": "this reads a saved scene copy back, which needs LightWave "
+                                    "on the same machine as the server: %s" % why})
+    try:
+        _layout()._send_command("SyncImageToFrame", [frame])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.8)
+    _images, after, why = _read_compositing()
+    if after is None or after["background_sync_frame"] != frame:
+        return json.dumps({"error": "sent, but it reads back as %r" % (
+            after["background_sync_frame"] if after else why)})
+    return json.dumps({"result": {"background_sync_frame": frame,
+                                  "previous": settings["background_sync_frame"]}})
+
+
+@mcp.tool()
+def lw_remove_image(name: str) -> str:
+    """Remove an image from the Image Editor's list (the SDK's
+    LWImageList.clear, done by the ring - there is no Command Port command
+    for it). `name` is as lw_get_images lists it. Every reference to the
+    image in the scene goes with it: a compositing slot or a texture that
+    used it is emptied. Not undoable. Returns the images left."""
+    listing = _query("get_images")
+    if "result" not in listing:
+        return json.dumps({"error": listing.get("error", "could not read the image list")})
+    names = [entry["name"] for entry in listing["result"]["images"]]
+    if name not in names:
+        return json.dumps({"error": "no image named %r in the Image Editor" % name,
+                           "images": names})
+    resp = _query("remove_image", name)
+    inner = resp.get("result")
+    if not isinstance(inner, dict) or "error" in inner:
+        return json.dumps({"error": (inner or resp).get("error", "the ring did not answer")})
+    left = [entry["name"] for entry in inner.get("images", [])]
+    if name in left:
+        return json.dumps({"error": "the image is still in the list", "images": left})
+    return json.dumps({"result": {"removed": name, "images": left}})
+
+
 _MAX_UNDO_STEPS = 50
 
 

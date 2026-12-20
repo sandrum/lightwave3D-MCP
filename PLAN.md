@@ -3764,6 +3764,41 @@ dialogs (setting Image Cache, the GPU noise filter...) were not relaxed:
 they would need re-testing with these settings on.
 
 
+## Compositing images (ROADMAP4.md category 10)
+
+The SDK's `LWCompInfo` only has `bg`, `fg`, `fgAlpha` (image ids), and `color` and
+`mode`, which read `[0,0,0]` and 0 and never changed with any command, so the ring
+reports only the three images (`get_compositing`) plus the whole image list through
+`LWImageList` (`get_images`: name, filename, size, alpha, frames). The switches have no
+reader; they come from a saved scene copy (`FGDissolve`, `ForegroundKey`,
+`LowClipColor`/`HighClipColor`, `FGFaderAlphaMode`, `FirstBackgroundImageSyncFrame`),
+parsed by `_compositing_settings`. Probed with the ring read and a scene diff after each
+command, on PNG files made for the purpose (Alert Level Low, no dialog appeared):
+
+| Command | Result |
+| --- | --- |
+| `LoadClip path` | Adds the image to the list; spaces in the path are fine; a file already loaded is not added twice; a missing file does nothing and shows nothing. |
+| `SetBackgroundImage name`, `SetForegroundImage`, `SetForegroundAlphaImage` | Take the Image Editor NAME (`red.png`). Any name that is not in the list - `(none)`, `red`, `nosuch.png` - CLEARS the slot; an empty argument does nothing. |
+| `EnableForegroundKey 1/0` | Explicit on/off (`ForegroundKey`). Turning it on adds `LowClipColor`/`HighClipColor 0 0 0`; off removes them. |
+| `SetLowClipColor r g b`, `SetHighClipColor` | Fractions, stored unclamped (25 50 75, 255 128 0, -1 all stored). Ignored while the key is off. |
+| `EnableForegroundFaderAlpha 1/0` | Explicit (`FGFaderAlphaMode`). |
+| `SetForegroundDissolve n` | A FRACTION despite the stub's "percentage": 0.4 stores 0.4, 40 is capped at 1, a negative is ignored, 0 removes the line. |
+| `SyncImageToFrame n` | `FirstBackgroundImageSyncFrame`; negative is kept, 2.5 is cut to 2. |
+| `ChangeClipType id type` | Needs an LWImageID; tried with the image name and with indexes 0-2 and types 0-3 and nothing changed in the scene or the read. Not wrapped. |
+
+The key, dissolve and clip commands change nothing when there is no foreground image, and
+the fader nothing without an alpha image; setting the foreground image afterwards writes
+`ForegroundKey 0` (the earlier state is not kept). `ClearScene` leaves the image list and
+the three slots untouched. There is no command to remove an image, so the ring does it
+with `LWImageList.clear` (`remove_image`): the image leaves the list and any slot that
+used it is emptied (live).
+
+Tools: `lw_get_images`, `lw_get_compositing`, `lw_load_image`,
+`lw_set_compositing_image`, `lw_set_foreground_options`, `lw_sync_background_image`,
+`lw_remove_image`. Each write reads first, refuses the cases above before sending, and
+reads back.
+
+
 ## Plug-in settings (ROADMAP4.md category 14)
 
 Settings of plug-ins have no reader in the SDK, and `SaveServerDataByItemID` /

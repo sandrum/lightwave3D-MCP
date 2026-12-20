@@ -42,6 +42,13 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_set_pivot(item, position=, rotation=)` | Set the pivot point ([x,y,z]) and pivot rotation ([h,p,b] degrees). |
 | `lw_get_plugin_settings(plugin_class, index, item=)` | Read a plug-in's saved settings: the raw block from a temporary scene copy (the format is each plug-in's own, with no field names). Needs LightWave on this machine. |
 | `lw_set_plugin_settings(plugin_class, index, lines, item=)` | Change a plug-in's saved settings: edits its block in a scene copy and reloads the scene. Side effects: the scene's filename becomes a temporary copy (save with `lw_save_scene_as`). Same line count as the read; read back and checked. |
+| `lw_get_images()` | List the Image Editor's images: name, filename, size, alpha, frames. |
+| `lw_get_compositing()` | Read the Compositing panel: background, foreground and alpha images, plus key, fader alpha, dissolve, clip colors and background sync frame (read from a temporary scene copy). |
+| `lw_load_image(filename)` | Add an image to the Image Editor (LoadClip); an image already in the list is not loaded twice. |
+| `lw_set_compositing_image(slot, image)` | Choose the background, foreground or foreground alpha image by Image Editor name, or `none` to clear the slot. |
+| `lw_set_foreground_options(key=, fader_alpha=, dissolve=, low_clip_color=, high_clip_color=)` | Foreground key, clip colors (0-1 rgb), dissolve (0-1) and fader alpha; read back. |
+| `lw_sync_background_image(frame)` | Frame at which the background sequence starts (SyncImageToFrame). |
+| `lw_remove_image(name)` | Remove an image from the Image Editor (done by the ring). |
 | `lw_get_item_plugins(item=)` | Read the plug-ins applied to an item (displacement, motion, custom object, object replacement) with their 1-based indexes and disabled flags; with no item, the scene-wide ones (image/pixel filters, volumetrics, environments, masters, generics). |
 | `lw_list_plugins(plugin_class)` | List every plug-in registered under a class, with its file path. |
 | `lw_apply_plugin(plugin_class, name, item=)` | Apply a plug-in with default settings; reports the new index. |
@@ -302,6 +309,16 @@ this is distilled from.
   Each write reads the item first, sends, reads it again and reports an error if the
   read-back differs. Not wrapped: `*Transform` and `*Follow` (no effect found),
   `Record*` (side effects), see PLAN.md "Per-channel motion options".
+- **Compositing images** (ROADMAP4 category 10) - `lw_load_image`, then
+  `lw_set_compositing_image(slot, image)` with an Image Editor name from `lw_get_images`.
+  A name LightWave does not know silently clears the slot, so the tool checks the name
+  first. The key, clip colors and dissolve only exist once a foreground image is set, the
+  fader alpha once a foreground alpha image is set, and the clip colors only take while the
+  key is on; `lw_set_foreground_options` refuses each of those cases before sending. The
+  dissolve and clip colors are fractions (0-1), not percent or 0-255. Setting the foreground
+  image again resets the key. `lw_clear_scene` does NOT empty the Image Editor or the
+  compositing slots: use `lw_remove_image` and `lw_set_compositing_image(..., "none")`.
+  `ChangeClipType` is not wrapped (see PLAN.md "Compositing images").
 - **Plug-in settings** (ROADMAP4 category 14) - `lw_get_plugin_settings` saves a copy of
   the scene to a temporary folder, finds the plug-in's `Plugin <class> <n> <name>` block
   (n is the same index `lw_get_item_plugins` reports) and returns its lines, then deletes

@@ -238,6 +238,11 @@ dialogs, so it needs careful staging.
 `ActivateMasterUnique`, `RemoveMaster`, `FlushUnusedPlugins`, `Generics`.
 
 ### 10. Compositing images - medium
+Done: `lw_get_images`, `lw_get_compositing`, `lw_load_image`, `lw_set_compositing_image`,
+`lw_set_foreground_options` (key, clip colors, dissolve, fader alpha), `lw_sync_background_image`,
+`lw_remove_image` (PLAN.md "Compositing images"). Not done: `ChangeClipType` (needs an
+LWImageID; nothing changed with names or indexes).
+Original list:
 `SetBackgroundImage`, `SetForegroundImage`, `SetForegroundAlphaImage`,
 `SyncImageToFrame`, `EnableForegroundFaderAlpha`,
 `SetForegroundDissolve`, `EnableForegroundKey`, `SetLowClipColor`,

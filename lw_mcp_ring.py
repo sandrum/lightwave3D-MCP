@@ -895,6 +895,63 @@ def _get_item_servers(name):
     return result
 
 
+def _image_entry(il, img):
+    """One image of the image list: its name, file, size and kind."""
+    entry = {"name": il.name(img)}
+    for key, call in (("filename", lambda: il.filename(img, 0)),
+                      ("size", lambda: list(il.size(img))),
+                      ("has_alpha", lambda: bool(il.hasAlpha(img))),
+                      ("is_color", lambda: bool(il.isColor(img))),
+                      ("first_frame", lambda: il.getFirstFrame(img)),
+                      ("last_frame", lambda: il.getLastFrame(img))):
+        try:
+            entry[key] = call()
+        except Exception as exc:  # noqa: BLE001
+            entry[key + "_error"] = str(exc)
+    return entry
+
+
+def _get_images():
+    """Every image in the Image Editor's list (LWImageList), in list order."""
+    il = lwsdk.LWImageList()
+    images = []
+    img = il.first()
+    while img is not None and len(images) < 1000:
+        images.append(_image_entry(il, img))
+        img = il.next(img)
+    return {"images": images}
+
+
+def _get_compositing():
+    """The Compositing panel as LWCompInfo exposes it: the background,
+    foreground and foreground alpha images (`color` and `mode` read 0 and
+    never changed with any compositing command, so they are left out)."""
+    ci = lwsdk.LWCompInfo()
+    il = lwsdk.LWImageList()
+    out = {}
+    for label in ("bg", "fg", "fgAlpha"):
+        try:
+            img = getattr(ci, label)
+            out[label] = None if img is None else _image_entry(il, img)
+        except Exception as exc:  # noqa: BLE001
+            out[label + "_error"] = str(exc)
+    return out
+
+
+def _remove_image(name):
+    """Remove the image called `name` from the Image Editor's list
+    (LWImageList.clear: every reference to it in the scene goes too).
+    Returns what is left."""
+    il = lwsdk.LWImageList()
+    img = il.first()
+    while img is not None:
+        if il.name(img) == name:
+            il.clear(img)
+            return {"removed": name, "images": _get_images()["images"]}
+        img = il.next(img)
+    return {"error": "no image named %s" % name}
+
+
 _MOTION_PARAMS = (("position", "LWIP_POSITION"), ("rotation", "LWIP_ROTATION"),
                   ("scale", "LWIP_SCALING"))
 _MOTION_CONTROLLERS = ("LWMOTCTL_KEYFRAMES", "LWMOTCTL_TARGETING", "LWMOTCTL_ALIGN_TO_VELOCITY",
@@ -2524,6 +2581,12 @@ def _handle_query(text):
             payload = {"result": _list_plugins(arg or "")}
         elif command == "get_motion_options":
             payload = {"result": _get_motion_options(arg)}
+        elif command == "get_images":
+            payload = {"result": _get_images()}
+        elif command == "get_compositing":
+            payload = {"result": _get_compositing()}
+        elif command == "remove_image":
+            payload = {"result": _remove_image(arg)}
         elif command == "get_camera_properties":
             payload = {"result": _get_camera_properties(arg or "Camera")}
         elif command == "get_light_properties":
