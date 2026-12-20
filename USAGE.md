@@ -41,6 +41,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_set_channel_stiffness(item, channel, stiffness)` | Joint stiffness of one channel; refused unless its controller is IK. Can't be read back. |
 | `lw_set_pivot(item, position=, rotation=)` | Set the pivot point ([x,y,z]) and pivot rotation ([h,p,b] degrees). |
 | `lw_get_plugin_settings(plugin_class, index, item=)` | Read a plug-in's saved settings: the raw block from a temporary scene copy (the format is each plug-in's own, with no field names). Needs LightWave on this machine. |
+| `lw_set_plugin_settings(plugin_class, index, lines, item=)` | Change a plug-in's saved settings: edits its block in a scene copy and reloads the scene. Side effects: the scene's filename becomes a temporary copy (save with `lw_save_scene_as`). Same line count as the read; read back and checked. |
 | `lw_get_item_plugins(item=)` | Read the plug-ins applied to an item (displacement, motion, custom object, object replacement) with their 1-based indexes and disabled flags; with no item, the scene-wide ones (image/pixel filters, volumetrics, environments, masters, generics). |
 | `lw_list_plugins(plugin_class)` | List every plug-in registered under a class, with its file path. |
 | `lw_apply_plugin(plugin_class, name, item=)` | Apply a plug-in with default settings; reports the new index. |
@@ -307,6 +308,14 @@ this is distilled from.
   the copy. The lines are private to each plug-in: Oscillator saves a `Channels` header
   and rows, Jolt bare numbers, Tonemap and GroundFog structured text or numbers.
   Compare before and after a change made in Layout to learn what a line is.
+  `lw_set_plugin_settings` writes it back: it replaces the block's lines (same count) in a
+  saved copy and loads that copy, since LightWave has no command that sets a plug-in's data.
+  It points the Content Directory at the copy's folder for the load and puts it back, and
+  answers the "save the modified scene?" prompt with AutoConfirm (that discards nothing: the
+  copy holds the unsaved changes). Afterwards the scene's filename is the temporary copy, so
+  use `lw_save_scene_as` before saving; Layout's undo history should be treated as lost.
+  A plug-in may refuse or normalise a value you write; the read-back then differs and the
+  tool returns an error with what the scene holds.
 - **Plug-ins and servers** (ROADMAP4 category 9) - `lw_get_item_plugins`,
   `lw_list_plugins`, `lw_apply_plugin`, `lw_remove_plugin`,
   `lw_set_plugin_enabled`, `lw_reorder_plugin`,

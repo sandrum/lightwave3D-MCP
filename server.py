@@ -2721,12 +2721,13 @@ def _parse_scene_plugins(text):
         if start:
             body = []
             i += 1
+            body_start = i
             while i < len(lines) and lines[i].rstrip() != "EndPlugin":
                 body.append(lines[i])
                 i += 1
             block = {"file_class": start.group(1), "index": int(start.group(2)),
                      "name": start.group(3) or "", "item_id": item_id, "body": body,
-                     "enabled": True, "description": None}
+                     "first_line": body_start, "enabled": True, "description": None}
             for extra in lines[i + 1:i + 4]:
                 if extra.startswith("PluginEnabled "):
                     block["enabled"] = extra.split()[1] != "0"
@@ -2789,20 +2790,9 @@ def lw_get_plugin_settings(plugin_class: str, index: int, item: str = "") -> str
     Bend on a loaded object, and a filter, tonemap, environment and fog on the
     scene); a wrong item, a number that isn't there and a missing item are
     refused."""
-    if plugin_class not in _SETTINGS_FILE_CLASSES:
-        return json.dumps({"error": "plugin_class must be one of: "
-                                    + ", ".join(sorted(_SETTINGS_FILE_CLASSES))})
-    if isinstance(index, bool) or not isinstance(index, int) or index < 1:
-        return json.dumps({"error": "index must be a whole number from 1 (as lw_get_item_plugins "
-                                    "reports it)"})
-    problem = _plugin_class_error(plugin_class, item)
+    item_id, problem = _settings_target(plugin_class, index, item)
     if problem:
         return json.dumps({"error": problem})
-    item_id = None
-    if item:
-        item_id, id_resp = _resolve_item_id(item)
-        if item_id is None:
-            return json.dumps({"error": "could not resolve item", "detail": id_resp})
     text, why = _scene_text()
     if text is None:
         return json.dumps({"error": why})
@@ -2814,6 +2804,147 @@ def lw_get_plugin_settings(plugin_class: str, index: int, item: str = "") -> str
         "item": item or None, "class": plugin_class, "index": index, "name": block["name"],
         "enabled": block["enabled"], "description": block["description"],
         "line_count": len(block["body"]), "lines": block["body"]}})
+
+
+def _settings_target(plugin_class, index, item):
+    """Validate plug-in settings arguments shared by the read and write
+    tools. Returns (item_id, error)."""
+    if plugin_class not in _SETTINGS_FILE_CLASSES:
+        return None, ("plugin_class must be one of: "
+                      + ", ".join(sorted(_SETTINGS_FILE_CLASSES)))
+    if isinstance(index, bool) or not isinstance(index, int) or index < 1:
+        return None, ("index must be a whole number from 1 (as lw_get_item_plugins "
+                      "reports it)")
+    problem = _plugin_class_error(plugin_class, item)
+    if problem:
+        return None, problem
+    if not item:
+        return None, None
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return None, "could not resolve item: %s" % (id_resp,)
+    return item_id, None
+
+
+def _same_path(a, b):
+    return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
+
+
+def _load_edited_scene(path):
+    """Load `path` over the current scene without dialogs and wait until the
+    scene reports that file. The Content Directory is pointed at the file's
+    folder for the load and put back afterwards (even on failure). Returns
+    an error string or None."""
+    content = ((_query("get_content_directories").get("result") or {})
+               .get("directories") or {}).get("Content")
+    if not content or not os.path.isabs(content):
+        return ("could not read LightWave's Content Directory, so it could not be put back "
+                "afterwards")
+    lw = _layout()
+    try:
+        lw.ContentDirectory(os.path.dirname(path))
+        time.sleep(0.8)
+        lw.AutoConfirm(1)
+        time.sleep(0.5)
+        lw.LoadScene(path)
+        loaded = False
+        for _ in range(20):
+            time.sleep(1.0)
+            info = _query("get_scene_info", timeout=3.0).get("result") or {}
+            if _same_path(info.get("filename") or "", path):
+                loaded = True
+                break
+    finally:
+        lw.AutoConfirm(0)
+        time.sleep(0.3)
+        lw.ContentDirectory(content)
+        time.sleep(0.8)
+    if not loaded:
+        return "LightWave did not load the edited scene within 20 seconds"
+    return None
+
+
+@mcp.tool()
+def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str = "") -> str:
+    """Change a plug-in's saved settings by rewriting its block in the scene
+    and loading the result. `plugin_class`, `index` and `item` are as for
+    lw_get_plugin_settings; `lines` replaces the block's body and must have
+    exactly as many lines as lw_get_plugin_settings returns (the format
+    belongs to the plug-in and has no field names, so read the current
+    lines, change the ones you mean to and send them all back).
+
+    HOW IT WORKS and what it costs: LightWave has no command that sets a
+    plug-in's data, so this saves a copy of the scene, edits the block in
+    the copy and loads the copy with LoadScene, which replaces the whole
+    scene with an identical one carrying your edit. The Content Directory is
+    pointed at the copy's folder for the load (otherwise "Change Content
+    Directory?" pops) and put back afterwards. Side effects:
+      - the scene's filename becomes the temporary copy, which is deleted
+        afterwards: use lw_save_scene_as before saving, or the next Save
+        goes to a folder that no longer exists;
+      - Layout's undo history is untested after a reload: treat it as lost;
+      - unsaved changes are not lost: the copy holds them.
+    The block is read back after the load and compared with `lines`; a
+    difference is returned as an error. Needs LightWave on this machine."""
+    item_id, problem = _settings_target(plugin_class, index, item)
+    if problem:
+        return json.dumps({"error": problem})
+    if (not isinstance(lines, list) or not lines
+            or not all(isinstance(line, str) and "\n" not in line and "\r" not in line
+                       for line in lines)):
+        return json.dumps({"error": "lines must be a non-empty list of strings, one per line "
+                                    "of the block, none containing a line break"})
+    if not _host_is_local():
+        return json.dumps({"error": "this edits a scene copy and loads it, which needs "
+                                    "LightWave on the same machine as the server"})
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    try:
+        source = os.path.join(folder, "source.lws")
+        report = _write_file(source, False, lambda lw: lw.SaveSceneCopy(source))
+        if not report.get("written"):
+            return json.dumps({"error": report.get("warning") or "the scene copy was not written"})
+        with open(source, encoding="utf-8", errors="replace", newline="") as handle:
+            text = handle.read()
+        block = _find_plugin_block(_parse_scene_plugins(text), plugin_class, index, item_id)
+        if block is None:
+            return json.dumps({"error": "no %s plug-in number %d found in the saved scene%s"
+                                        % (plugin_class, index, " for " + item if item else "")})
+        if len(lines) != len(block["body"]):
+            return json.dumps({"error": "lines must have %d entries (the block's current "
+                                        "length), got %d" % (len(block["body"]), len(lines)),
+                               "current": block["body"]})
+        if list(lines) == block["body"]:
+            return json.dumps({"result": {"changed": False, "note": "lines already match; "
+                                                                    "nothing was loaded"}})
+        old_lines = text.splitlines(keepends=True)
+        start = block["first_line"]
+        for offset, line in enumerate(lines):
+            ending = old_lines[start + offset][len(old_lines[start + offset].rstrip("\r\n")):]
+            old_lines[start + offset] = line + ending
+        edited = os.path.join(folder, "scene.lws")
+        with open(edited, "w", encoding="utf-8", newline="") as handle:
+            handle.write("".join(old_lines))
+        try:
+            failure = _load_edited_scene(edited)
+        except Exception as exc:  # noqa: BLE001
+            return json.dumps({"error": str(exc)})
+        if failure:
+            return json.dumps({"error": failure})
+        verify, why = _scene_text()
+        if verify is None:
+            return json.dumps({"error": "loaded, but could not read it back: %s" % why})
+        after = _find_plugin_block(_parse_scene_plugins(verify), plugin_class, index, item_id)
+        if after is None or after["body"] != list(lines):
+            return json.dumps({"error": "loaded, but the block read back differently",
+                               "read_back": after["body"] if after else None})
+        return json.dumps({"result": {
+            "changed": True, "item": item or None, "class": plugin_class, "index": index,
+            "name": block["name"], "lines": after["body"],
+            "warning": ("the scene was reloaded from a temporary copy: its filename is now "
+                        "that copy, which is deleted - use lw_save_scene_as to save it, "
+                        "and treat Layout's undo history as lost (untested)")}})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 _MAX_UNDO_STEPS = 50

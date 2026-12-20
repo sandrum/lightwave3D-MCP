@@ -3795,10 +3795,29 @@ copy to a temporary folder (not the Content Directory), parses it with
 `description`, and removes the folder. Live on all eight classes; refusals
 confirmed for the wrong item, a number that does not exist and a missing item.
 
-Writing a setting back is not done. The only route found is to edit the block in
-the copy and load that scene (a `LoadScene` replaces the whole scene), and
-loading from outside the Content Directory pops "Change Content Directory?".
+Writing a setting back works through the same file: `lw_set_plugin_settings(plugin_class,
+index, lines, item=)` saves a copy, replaces the block's body in it (same number of
+lines, and line endings are kept), loads the copy and reads the block back.
 
+Findings from trying it on a null with LW_Oscillator and LW_Jolt:
+
+- `LoadScene` did nothing at all with a modified scene unless `AutoConfirm 1` was on: at
+  Alert Level Low, with the Content Directory already pointing at the file's folder, three
+  attempts changed nothing and no error showed. With AutoConfirm 1 the load happened
+  and the scene reported the new file. So the tool sends ContentDirectory, AutoConfirm 1,
+  LoadScene, then polls `get_scene_info` until the filename is the copy (up to 20 s),
+  and puts AutoConfirm 0 and the old Content Directory back in a `finally`.
+- The load changes the scene's filename to the copy. The copy's folder is deleted
+  afterwards, so the tool warns to use `lw_save_scene_as`. Not done: giving the scene its
+  old filename back, which would mean overwriting the user's file.
+- The ring survived the reload (it answered a ping straight after every reload); item ids are preserved (they come from the file); the playhead (frame 12)
+  and the per-type content directories came back unchanged. The undo history was not
+  tested.
+- A plug-in may normalise what it is given: writing 7.5 into Jolt's first line, an
+  enumeration, read back as the old value, and the tool reports that as an error with the
+  `read_back` lines. A valid change (Jolt's seventh line, 40 to 55) read back as sent.
+- Not done: changing the number of lines, which would also be able to corrupt a scene;
+  the format of each plug-in is not documented.
 
 ## Per-channel motion options (ROADMAP4.md category 3)
 

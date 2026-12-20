@@ -224,6 +224,8 @@ Done: `lw_get_item_plugins`, `lw_list_plugins`, `lw_apply_plugin`,
 `lw_add_plugins`, `lw_flush_unused_plugins` (PLAN.md "Plug-ins and
 servers"). Not done: `EditServer` (opens a panel), `Generics` (not tried),
 `SaveServerDataByItemID`/`LoadServerDataByItemID` (no file written).
+Plug-in settings: `lw_get_plugin_settings` reads a block from a scene copy and
+`lw_set_plugin_settings` writes it by reloading the edited copy (PLAN.md "Plug-in settings").
 Original list:
 This is the way into displacement/motion modifiers, image filters,
 pixel filters and probably the dynamics plug-ins. Plug-in UIs can pop
