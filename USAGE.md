@@ -166,6 +166,12 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_set_bone(item, strength=, rest_length=, rest_position=, rest_rotation=, weight_map_name=, falloff_type=, min_range=, max_range=, bone_type=)` | Set a bone's rigging properties; `bone_type` is "z_axis" or "joint". |
 | `lw_toggle_bone_flag(item, flag)` | Flip a bone's toggle flag (`active`, `limited_range`, `weight_map_only`, `strength_multiply`, `joint_comp`, `joint_comp_parent`, `muscle_flex`, `muscle_flex_parent`, `bulge`, `bulge_parent`, `twist`). |
 | `lw_set_bone_deform(item, joint_comp=, joint_comp_parent=, muscle_flex=, muscle_flex_parent=, bulge=, bulge_parent=, twist=)` | Set the muscle/joint-compensation family's amount fields. |
+| `lw_get_bones(item, include_scene_settings=)` | Read every bone of an object from LWBoneInfo: type, strength, rest values, limits, falloff, amounts, weight map and the nine readable switches; optionally the bone source and each bone's joint-style drawing. |
+| `lw_add_bone(item, name, parent_bone=, joint=)` | Add a bone (AddBone/AddChildBone) or joint-type bone (AddJoint/AddChildJoint) to an object; returns the new bone with its id. |
+| `lw_set_bone_flag(item, flag, enabled)` | Turn a bone switch on or off by reading first and checking after (the readable switches of `lw_toggle_bone_flag`). |
+| `lw_set_limited_bones(item, number)` | Set the object's Limited Bones number (NumLimitedBones). |
+| `lw_set_bone_source(item, source)` | Make an object use another object's bones (BoneSource), or `none`. |
+| `lw_set_bone_draw_as_joint(item, enabled)` | Draw a bone in the joint style (BoneMayaStyleDraw), by bone id. |
 | `lw_set_morph(item, target=, amount=)` | Set an object-to-object Morph target/amount. |
 | `lw_save_endomorph(item, name)` | Bake an object's current deformed positions into a new Endomorph vmap. |
 | `lw_toggle_use_morphed_positions()` | Flip "Use Morphed Positions". |
@@ -841,6 +847,15 @@ this is distilled from.
   followed a hand change to Linear), so the former `lw_set_fog` was
   withdrawn rather than left reporting "sent" for changes that never
   happen. See `PLAN.md` "Fog commands have no effect".
+- **Bones extras** (ROADMAP4 category 11) - `lw_get_bones(object)` reads what the bone
+  tools set (before this, none of it could be read back); the ids it returns are what
+  `lw_set_bone`, `lw_toggle_bone_flag` and `lw_set_bone_deform` take. `lw_add_bone` creates
+  bones and joints, `lw_set_bone_flag` replaces blind toggling for the nine readable
+  switches, `lw_set_limited_bones`, `lw_set_bone_source` and `lw_set_bone_draw_as_joint`
+  cover NumLimitedBones, BoneSource and BoneMayaStyleDraw. The falloff type is one setting
+  for the whole object. Not wrapped: `SkelegonsToBones` (needs skelegons from Modeler to
+  test), `AddBoneRestLength` and `BoneNormalization` (no effect seen), `FasterBones` (flips
+  between Full and Faster; `lw_set_bone_mode` covers it) - see PLAN.md "Bones extras".
 - **Deeper bone rigging** (ROADMAP3.md item 6) - `lw_set_bone(item,
   strength=, rest_length=, rest_position=, rest_rotation=,
   weight_map_name=, falloff_type=, min_range=, max_range=)` and

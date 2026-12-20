@@ -952,6 +952,65 @@ def _remove_image(name):
     return {"error": "no image named %s" % name}
 
 
+_BONE_FLAGS = (("active", "LWBONEF_ACTIVE"), ("limited_range", "LWBONEF_LIMITED_RANGE"),
+               ("strength_multiply", "LWBONEF_SCALE_STRENGTH"),
+               ("weight_map_only", "LWBONEF_WEIGHT_MAP_ONLY"),
+               ("weight_normalization", "LWBONEF_WEIGHT_NORM"),
+               ("joint_comp", "LWBONEF_JOINT_COMP"), ("joint_comp_parent", "LWBONEF_JOINT_COMP_PAR"),
+               ("muscle_flex", "LWBONEF_MUSCLE_FLEX"),
+               ("muscle_flex_parent", "LWBONEF_MUSCLE_FLEX_PAR"))
+
+
+def _bone_entry(ii, bi, bone_id):
+    """Everything LWBoneInfo reports about one bone. Each part is read on its
+    own so one failure doesn't hide the rest."""
+    entry = {"name": ii.name(bone_id), "id": lwsdk.itemid_to_str(bone_id),
+             "parent": _resolve_name(ii, ii.parent(bone_id))}
+    try:
+        flags = int(bi.flags(bone_id))
+        entry["flags_raw"] = flags
+        entry["flags"] = {label: bool(flags & getattr(lwsdk, const))
+                          for label, const in _BONE_FLAGS if hasattr(lwsdk, const)}
+    except Exception as exc:  # noqa: BLE001
+        entry["flags_error"] = str(exc)
+    for key, call in (
+            ("type", lambda: {getattr(lwsdk, "LWBONETYPE_ZAXIS", 0): "z_axis",
+                              getattr(lwsdk, "LWBONETYPE_JOINT", 1): "joint"}.get(
+                int(bi.type(bone_id)), int(bi.type(bone_id)))),
+            ("strength", lambda: float(bi.strength(bone_id))),
+            ("rest_length", lambda: float(bi.restLength(bone_id))),
+            ("rest_position", lambda: _vec_to_list(bi.restParam(bone_id, lwsdk.LWIP_POSITION))),
+            ("rest_rotation", lambda: _vec_to_list(bi.restParam(bone_id, lwsdk.LWIP_ROTATION))),
+            ("falloff", lambda: int(bi.falloff(bone_id))),
+            ("limits", lambda: [float(v) for v in bi.limits(bone_id)]),
+            ("joint_comp_amounts", lambda: [float(v) for v in bi.jointComp(bone_id)]),
+            ("muscle_flex_amounts", lambda: [float(v) for v in bi.muscleFlex(bone_id)]),
+            ("muscle_bulge_amounts", lambda: [float(v) for v in bi.muscleBulge(bone_id)]),
+            ("twist", lambda: float(bi.twist(bone_id))),
+            ("weight_map", lambda: bi.weightMap(bone_id))):
+        try:
+            entry[key] = call()
+        except Exception as exc:  # noqa: BLE001
+            entry[key + "_error"] = str(exc)
+    return entry
+
+
+def _get_bones_info(name):
+    """The bones of the object `name` with their LWBoneInfo settings, in
+    chain order. Rotations are radians."""
+    obj = _find_item(name)
+    if obj is None:
+        return {"error": "object not found: %s" % name}
+    ii = lwsdk.LWItemInfo()
+    bi = lwsdk.LWBoneInfo()
+    bones = []
+    bone = ii.first(lwsdk.LWI_BONE, obj)
+    while bone != lwsdk.LWITEM_NULL and len(bones) < _MAX_BONES_PER_OBJECT:
+        bones.append(_bone_entry(ii, bi, bone))
+        bone = ii.next(bone)
+    return {"object": name, "bones": bones}
+
+
 _MOTION_PARAMS = (("position", "LWIP_POSITION"), ("rotation", "LWIP_ROTATION"),
                   ("scale", "LWIP_SCALING"))
 _MOTION_CONTROLLERS = ("LWMOTCTL_KEYFRAMES", "LWMOTCTL_TARGETING", "LWMOTCTL_ALIGN_TO_VELOCITY",
@@ -2581,6 +2640,8 @@ def _handle_query(text):
             payload = {"result": _list_plugins(arg or "")}
         elif command == "get_motion_options":
             payload = {"result": _get_motion_options(arg)}
+        elif command == "get_bones_info":
+            payload = {"result": _get_bones_info(arg)}
         elif command == "get_images":
             payload = {"result": _get_images()}
         elif command == "get_compositing":

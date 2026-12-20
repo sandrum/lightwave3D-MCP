@@ -249,6 +249,11 @@ Original list:
 `SetHighClipColor`, `ChangeClipType`, `LoadClip`.
 
 ### 11. Bones extras - medium-low
+Done: `lw_get_bones` (LWBoneInfo read), `lw_add_bone` (AddBone/AddChildBone/AddJoint/AddChildJoint),
+`lw_set_bone_flag`, `lw_set_limited_bones`, `lw_set_bone_source`, `lw_set_bone_draw_as_joint`
+(PLAN.md "Bones extras"). Not wrapped: `SkelegonsToBones` (needs skelegons), `AddBoneRestLength`
+and `BoneNormalization` (no effect seen), `FasterBones` (covered by `lw_set_bone_mode`).
+Original list:
 `SkelegonsToBones`, `BoneSource`, `AddJoint`, `AddChildJoint`,
 `FasterBones`, `NumLimitedBones`, `BoneNormalization`,
 `AddBoneRestLength`, `BoneMayaStyleDraw`.

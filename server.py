@@ -3255,6 +3255,304 @@ def lw_remove_image(name: str) -> str:
     return json.dumps({"result": {"removed": name, "images": left}})
 
 
+# --- Bones extras (ROADMAP4.md category 11) ----------------------------------
+
+_BONE_FLAG_COMMANDS = {
+    "active": "BoneActive", "limited_range": "BoneLimitedRange",
+    "strength_multiply": "BoneStrengthMultiply", "weight_map_only": "BoneWeightMapOnly",
+    "joint_comp": "BoneJointComp", "joint_comp_parent": "BoneJointCompParent",
+    "muscle_flex": "BoneMuscleFlex", "muscle_flex_parent": "BoneMuscleFlexParent",
+}
+
+
+def _section_lines(text, item_id):
+    """The lines of a scene file's section for the item with this id (from its
+    `Add... <id>` line to the next one), or None. A bone is a section of its
+    own; the object-level bone lines (UseBonesFrom, BoneMode...) sit in the
+    object's section before its first bone."""
+    out = None
+    for line in text.splitlines():
+        match = _ITEM_SECTION.match(line)
+        if match:
+            if out is not None:
+                break
+            if match.group(1).upper() == str(item_id).upper():
+                out = []
+        elif out is not None:
+            out.append(line)
+    return out
+
+
+def _bone_object(bone_id):
+    """(object name, error) of the object that owns the bone with this id."""
+    resp = _query("get_hierarchy")
+    for entry in (resp.get("result") or {}).get("items", []):
+        for bone in entry.get("bones", []):
+            if bone.get("id") == str(bone_id):
+                return entry["name"], None
+    if "result" not in resp:
+        return None, resp.get("error", "could not read the hierarchy")
+    return None, ("no bone with id %s (ids come from lw_get_bones or lw_get_hierarchy)" % bone_id)
+
+
+def _read_bones(obj):
+    resp = _query("get_bones_info", obj)
+    inner = resp.get("result")
+    if not isinstance(inner, dict) or "bones" not in inner:
+        return None, (inner or resp).get("error", "no answer from the ring")
+    return inner["bones"], None
+
+
+@mcp.tool()
+def lw_get_bones(item: str, include_scene_settings: bool = False) -> str:
+    """Read every bone of an object (`item` is the object's name) from the
+    SDK's LWBoneInfo: name, id (what the bone tools take), parent, `type`
+    (z_axis or joint), `strength`, `rest_length`, `rest_position`,
+    `rest_rotation` (radians), `falloff` (an index; the falloff is one
+    setting for the whole object), `limits` [inner, outer], the amounts
+    `joint_comp_amounts`, `muscle_flex_amounts`, `muscle_bulge_amounts` (each
+    [self, parent]), `twist`, `weight_map`, and `flags`: active,
+    limited_range, strength_multiply, weight_map_only, weight_normalization,
+    joint_comp, joint_comp_parent, muscle_flex, muscle_flex_parent.
+
+    With `include_scene_settings` the object's `bone_source_id` (the object
+    whose bones it uses, null when it uses its own) and each bone's
+    `draw_as_joint` are added; the SDK has no reader for those, so they are
+    read from a temporary scene copy (slower, needs LightWave on this
+    machine)."""
+    bones, why = _read_bones(item)
+    if bones is None:
+        return json.dumps({"error": why})
+    result = {"object": item, "bones": bones}
+    if include_scene_settings:
+        text, why = _scene_text()
+        if text is None:
+            result["scene_settings_error"] = why
+        else:
+            item_id, _ = _resolve_item_id(item)
+            section = _section_lines(text, item_id) or []
+            result["bone_source_id"] = next(
+                (line.split()[1] for line in section if line.startswith("UseBonesFrom ")), None)
+            for bone in bones:
+                lines = _section_lines(text, bone["id"]) or []
+                bone["draw_as_joint"] = "BoneForceDrawAsJoint" in lines
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_add_bone(item: str, name: str, parent_bone: str = "", joint: bool = False) -> str:
+    """Add a bone to an object (`item` is the object's name; a null is fine,
+    no mesh is needed). With `parent_bone` (a bone id or name from
+    lw_get_bones) the new bone is a child of that bone and starts at its tip;
+    without it the bone attaches to the object. `joint` makes a joint-type
+    bone (AddJoint / AddChildJoint) instead of a Z-axis one (AddBone /
+    AddChildBone). Returns the new bone's entry, id included: the bones are
+    read before and after and exactly one must be new.
+
+    Names are passed to LightWave as typed, so keep them free of line breaks;
+    a name with spaces is checked live."""
+    if not isinstance(name, str) or not name.strip() or "\n" in name or "\r" in name:
+        return json.dumps({"error": "name must be a non-empty single line"})
+    if not isinstance(joint, bool):
+        return json.dumps({"error": "joint must be true or false"})
+    before, why = _read_bones(item)
+    if before is None:
+        return json.dumps({"error": why})
+    lw = _layout()
+    if parent_bone:
+        parent = next((b for b in before if parent_bone in (b["id"], b["name"])), None)
+        if parent is None:
+            return json.dumps({"error": "no bone %r on %s" % (parent_bone, item),
+                               "bones": [b["name"] for b in before]})
+        select, command = parent["id"], "AddChildJoint" if joint else "AddChildBone"
+    else:
+        select, _resp = _resolve_item_id(item)
+        if not select:
+            return json.dumps({"error": "could not resolve object: %s" % item})
+        command = "AddJoint" if joint else "AddBone"
+    try:
+        lw.SelectItem(select)
+        time.sleep(0.4)
+        lw._send_command(command, [name])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.8)
+    after, why = _read_bones(item)
+    if after is None:
+        return json.dumps({"error": "sent, but could not read the bones back: %s" % why})
+    known = {b["id"] for b in before}
+    added = [b for b in after if b["id"] not in known]
+    if len(added) != 1:
+        return json.dumps({"error": "expected one new bone, found %d" % len(added),
+                           "bones": [b["name"] for b in after]})
+    return json.dumps({"result": {"sent": "%s %s" % (command, name), "bone": added[0]}})
+
+
+@mcp.tool()
+def lw_set_bone_flag(item: str, flag: str, enabled: bool) -> str:
+    """Turn one of a bone's switches on or off. `item` is a bone id (from
+    lw_get_bones); `flag` is active, limited_range, strength_multiply,
+    weight_map_only, joint_comp, joint_comp_parent, muscle_flex or
+    muscle_flex_parent. Unlike lw_toggle_bone_flag (which flips blindly) this
+    reads the bone first, sends the toggle only when the state differs and
+    reads it back, returning an error if it didn't take. weight_map_only is
+    refused while the bone has no weight map (LightWave pops a dialog).
+    The bulge and twist toggles can't be read back and stay with
+    lw_toggle_bone_flag."""
+    command = _BONE_FLAG_COMMANDS.get(flag)
+    if command is None:
+        return json.dumps({"error": "flag must be one of: " + ", ".join(sorted(_BONE_FLAG_COMMANDS))})
+    if not isinstance(enabled, bool):
+        return json.dumps({"error": "enabled must be true or false"})
+    if not str(item).isdigit():
+        return json.dumps({"error": "item must be a bone id (a number from lw_get_bones)"})
+    obj, why = _bone_object(item)
+    if obj is None:
+        return json.dumps({"error": why})
+    bones, why = _read_bones(obj)
+    if bones is None:
+        return json.dumps({"error": why})
+    bone = next((b for b in bones if b["id"] == str(item)), None)
+    if bone is None or "flags" not in bone:
+        return json.dumps({"error": "could not read the bone's flags"})
+    if bone["flags"].get(flag) is enabled:
+        return json.dumps({"result": {"bone": bone["name"], "flag": flag, "enabled": enabled,
+                                      "changed": False}})
+    if flag == "weight_map_only" and enabled and not bone.get("weight_map"):
+        return json.dumps({"error": "this bone has no weight map; weight_map_only only applies "
+                                    "with one (lw_set_bone weight_map_name=)"})
+    try:
+        lw = _layout()
+        lw.SelectItem(str(item))
+        time.sleep(0.4)
+        lw._send_command(command, [])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.7)
+    after, why = _read_bones(obj)
+    now = next((b for b in after or [] if b["id"] == str(item)), None)
+    if now is None or now.get("flags", {}).get(flag) is not enabled:
+        return json.dumps({"error": "sent %s but the flag did not change" % command,
+                           "flags": (now or {}).get("flags")})
+    return json.dumps({"result": {"bone": bone["name"], "flag": flag, "enabled": enabled,
+                                  "changed": True}})
+
+
+@mcp.tool()
+def lw_set_limited_bones(item: str, number: int) -> str:
+    """Set an object's Limited Bones number (NumLimitedBones): how many bones
+    may influence a point in the Limited Bones mode. The setting is kept in
+    every bone mode; it only matters in `limited` (lw_set_bone_mode).
+    `item` is the object's name, `number` a whole number from 0. Read back
+    through lw_get_bone_mode's `limited_bones`. (LightWave ignores a negative
+    number, so it is refused here.)"""
+    if isinstance(number, bool) or not isinstance(number, int) or number < 0 or number > 1000:
+        return json.dumps({"error": "number must be a whole number from 0 to 1000"})
+    item_id, id_resp = _resolve_item_id(item)
+    if not item_id:
+        return json.dumps({"error": "could not resolve object: %s" % item, "detail": id_resp})
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.4)
+        lw._send_command("NumLimitedBones", [number])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.5)
+    state = (_query("get_bone_mode", item).get("result") or {})
+    if state.get("limited_bones") != number:
+        return json.dumps({"error": "sent NumLimitedBones %d but it reads %r"
+                                    % (number, state.get("limited_bones"))})
+    return json.dumps({"result": {"item": item, "limited_bones": number,
+                                  "bone_mode": state.get("bone_mode")}})
+
+
+@mcp.tool()
+def lw_set_bone_source(item: str, source: str) -> str:
+    """Make an object use another object's bones (BoneSource; the scene file's
+    UseBonesFrom). `item` and `source` are object names, or `source` is "none"
+    to go back to its own bones (BoneSource 0). The source's bones must exist
+    for the deformation to show. An object id LightWave does not know is
+    silently ignored, so the source is resolved by name first. Read back from
+    a temporary scene copy; needs LightWave on this machine. Note that
+    naming the object itself writes an explicit UseBonesFrom of its own id
+    and "none" removes the line."""
+    item_id, id_resp = _resolve_item_id(item)
+    if not item_id:
+        return json.dumps({"error": "could not resolve object: %s" % item, "detail": id_resp})
+    if str(source).strip().lower() == "none":
+        wanted = None
+        argument = "0"
+    else:
+        wanted, id_resp = _resolve_item_id(source)
+        if not wanted:
+            return json.dumps({"error": "could not resolve source object: %s" % source,
+                               "detail": id_resp})
+        argument = wanted
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.4)
+        lw._send_command("BoneSource", [argument])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.8)
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"error": "sent, but could not read it back: %s" % why})
+    section = _section_lines(text, item_id) or []
+    read = next((line.split()[1] for line in section if line.startswith("UseBonesFrom ")), None)
+    if (read or "").upper() != (wanted or "").upper():
+        return json.dumps({"error": "sent BoneSource %s but the scene has UseBonesFrom %r"
+                                    % (argument, read)})
+    return json.dumps({"result": {"item": item, "bone_source": source if wanted else None,
+                                  "bone_source_id": read}})
+
+
+@mcp.tool()
+def lw_set_bone_draw_as_joint(item: str, enabled: bool) -> str:
+    """Draw a bone like a joint (the Maya-style bone display; BoneMayaStyleDraw,
+    a toggle stored per bone as BoneForceDrawAsJoint). `item` is a bone id.
+    Reads the bone's current state from a temporary scene copy, toggles only
+    when it differs and reads it back. Needs LightWave on this machine."""
+    if not isinstance(enabled, bool):
+        return json.dumps({"error": "enabled must be true or false"})
+    if not str(item).isdigit():
+        return json.dumps({"error": "item must be a bone id (a number from lw_get_bones)"})
+    obj, why = _bone_object(item)
+    if obj is None:
+        return json.dumps({"error": why})
+
+    def state():
+        text, reason = _scene_text()
+        if text is None:
+            return None, reason
+        section = _section_lines(text, item)
+        if section is None:
+            return None, "the bone is not in the saved scene"
+        return "BoneForceDrawAsJoint" in section, None
+
+    current, why = state()
+    if current is None:
+        return json.dumps({"error": why})
+    if current is enabled:
+        return json.dumps({"result": {"bone": str(item), "draw_as_joint": enabled,
+                                      "changed": False}})
+    try:
+        lw = _layout()
+        lw.SelectItem(str(item))
+        time.sleep(0.4)
+        lw._send_command("BoneMayaStyleDraw", [])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.7)
+    now, why = state()
+    if now is not enabled:
+        return json.dumps({"error": "toggled, but the bone reads draw_as_joint=%r (%s)"
+                                    % (now, why or "")})
+    return json.dumps({"result": {"bone": str(item), "draw_as_joint": enabled, "changed": True}})
+
+
 _MAX_UNDO_STEPS = 50
 
 

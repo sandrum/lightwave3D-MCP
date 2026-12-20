@@ -3799,6 +3799,39 @@ Tools: `lw_get_images`, `lw_get_compositing`, `lw_load_image`,
 reads back.
 
 
+## Bones extras (ROADMAP4.md category 11)
+
+`LWBoneInfo` was never read by the ring, so every bone setting was a blind write. The
+ring now reports it per object (`get_bones_info`, the tool `lw_get_bones`): flags (active,
+limited range, strength multiply, weight map only, weight normalization, joint comp and
+its parent form, muscle flex and its parent form), type, strength, rest length, rest
+position and rotation (radians), falloff, limits, joint comp / muscle flex / muscle bulge
+amounts, twist and weight map. Probed on a null with bones, diffing that read after each
+command (Alert Level Low, no dialog appeared), and the saved scene where there is no read:
+
+| Command | Result |
+| --- | --- |
+| `AddBone name`, `AddJoint name` | Add a bone / a joint-type bone to the selected object; a name with spaces works. Bone ids run 40000000, 40010000, 40020000... |
+| `AddChildBone name`, `AddChildJoint name` | Add a child of the selected BONE, starting at its tip (rest position 0 0 1 on a length-1 parent). |
+| `BoneActive`, `BoneLimitedRange`, `BoneStrengthMultiply`, `BoneJointComp`, `BoneJointCompParent` | Toggles; each flips its flag in the read. New bones start with strength multiply and weight normalization ON and active OFF. |
+| `BoneStrength`, `BoneRestLength`, `BoneRestPosition`, `BoneRestRotation` (degrees), `BoneType 0/1`, `BoneMinRange`, `BoneMaxRange`, `BoneJointCompAmounts self parent` | All read back. |
+| `BoneFalloffType n` | Changes the falloff of EVERY bone of the object. |
+| `NumLimitedBones n` | Kept in every bone mode; 0 is allowed, a negative number is ignored. Read through `lw_get_bone_mode`. |
+| `FasterBones` | Flips the object between Full (0) and Faster (2) bone mode; `lw_set_bone_mode` covers it. |
+| `BoneMayaStyleDraw` | Toggles `BoneForceDrawAsJoint` in the CURRENT bone's section of the scene file; no SDK reader. |
+| `BoneSource id` | Writes `UseBonesFrom <id>` in the selected object's section. `0` removes it, a name or an unknown id is ignored, the object's own id writes its own id. |
+| `BoneNormalization` | No change in the flag or the scene on a bone without a weight map, twice. Not wrapped; a weight-mapped mesh was not tried. |
+| `AddBoneRestLength n` | No change to any bone's rest length or rest position with 0.5 or -1. Not wrapped. |
+| `SkelegonsToBones` | Sent on an object with no skelegons: no change and no dialog. Not wrapped, because the effect needs an object with skelegons made in Modeler. |
+
+Tools: `lw_get_bones`, `lw_add_bone`, `lw_set_bone_flag` (reads, toggles only when the state
+differs, reads back; refuses `weight_map_only` without a weight map), `lw_set_limited_bones`,
+`lw_set_bone_source` (resolves the name first because an unknown id is silently ignored),
+`lw_set_bone_draw_as_joint`. The object-level and per-bone scene settings are read from a
+saved copy (`_section_lines` cuts a bone's or object's section out of it); the object's own
+bone lines sit in its section BEFORE its first bone.
+
+
 ## Plug-in settings (ROADMAP4.md category 14)
 
 Settings of plug-ins have no reader in the SDK, and `SaveServerDataByItemID` /
