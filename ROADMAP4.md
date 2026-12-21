@@ -274,11 +274,13 @@ Preview, `PlayPreview` opens a Yes/No dialog when nothing is in memory,
 `FreePreview`, `PreviewFrameRateScale` and `PreviewScaleLevel` showed no
 effect. See PLAN.md "Previews".
 
-### 14. Preferences - low
-`AutoSaveObj`, `AutoSaveScene`, `UseCustomPaths`,
-`ImageCacheMaximum`, `ImageCacheEnable`, `MTMeshEval`,
-`ProtectLegacyScenes`, `ExportSceneInfo`, `DefaultKeyframe`,
-`InitialKeyframePerScene`, `SaveConfig`, `LoadConfig`, `Undo`, `Redo`.
+### 14. Preferences - DONE (six settings)
+DONE: `AutoSaveObj`, `AutoSaveScene`, `ImageCacheMaximum`, `ImageCacheEnable`,
+`MTMeshEval`, `ProtectLegacyScenes` (`lw_get_preferences`, `lw_set_preference`) and
+`SaveConfig` (`lw_save_config`, and the reader behind the other two). Showed no
+effect: `DefaultKeyframe`, `UseCustomPaths`, `InitialKeyframePerScene`. Not
+tried: `LoadConfig` (replaces the live preferences), `ExportSceneInfo` (writes a
+file). See PLAN.md "Preferences".
 `Undo`/`Redo` are DONE (`lw_undo`, `lw_redo`) but are only a safety net for
 moves and keys: 20+ other edit types were tried live and none is recorded, item
 adds/deletes are not either, and an undo with nothing left removes the

@@ -3639,6 +3639,158 @@ def lw_set_preview_range(first_frame: int = None, last_frame: int = None,
     return json.dumps({"result": {"set": given, "range": now, "verified": True}})
 
 
+
+# name -> (config key, kind). Every one was changed live and read back from a
+# saved config (SaveConfig 0 "<file>"), then put back.
+_PREFERENCES = {
+    "protect_legacy_scenes": ("ProtectLegacyScenes", "bool"),
+    "multithreaded_mesh_eval": ("MTMeshEval", "bool"),
+    "image_cache_enabled": ("ImageCacheEnable", "bool"),
+    "image_cache_max": ("ImageCacheMaximum", "positive"),
+    "autosave_objects": ("AutoSaveObj", "count"),
+    "autosave_scene": ("AutoSaveScene", "count"),
+}
+
+
+def _config_text():
+    """The text of Layout's live configuration, written with SaveConfig to a
+    temporary folder that is removed again: (text, None) or (None, reason).
+    SaveConfig also writes the keys and menus configs beside it."""
+    if not _host_is_local():
+        return None, ("this saves the configuration and reads it back, which needs LightWave "
+                      "on the same machine as the server")
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    path = os.path.join(folder, "config.cfg")
+    try:
+        report = _write_file(path, False,
+                             lambda lw: lw._send_command("SaveConfig", ["0", '"%s"' % path]))
+        if not report.get("written"):
+            return None, report.get("warning") or "the configuration was not written"
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read(), None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _read_preferences(text):
+    """name -> int for every preference the config has a line for."""
+    lines = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] not in lines:
+            lines[parts[0]] = parts[1]
+    found = {}
+    for name, (key, _kind) in _PREFERENCES.items():
+        try:
+            found[name] = int(lines[key])
+        except (KeyError, ValueError):
+            found[name] = None
+    return found
+
+
+@mcp.tool()
+def lw_get_preferences() -> str:
+    """Read the preferences this connector can set, from Layout's live
+    configuration (SaveConfig to a temporary folder that is deleted again):
+    protect_legacy_scenes, multithreaded_mesh_eval, image_cache_enabled and
+    image_cache_max, autosave_objects and autosave_scene (0 is Never;
+    other numbers are the Auto Save requester's interval choice). Needs
+    LightWave on this machine. Your own config files are not touched."""
+    text, why = _config_text()
+    if text is None:
+        return json.dumps({"error": why})
+    return json.dumps({"result": _read_preferences(text)})
+
+
+@mcp.tool()
+def lw_set_preference(name: str, value: int) -> str:
+    """Set one preference and confirm it from the live configuration.
+    `name` and what `value` means:
+    - protect_legacy_scenes, multithreaded_mesh_eval, image_cache_enabled:
+      true/false (1/0). ProtectLegacyScenes, MTMeshEval, ImageCacheEnable.
+    - image_cache_max: a positive number (ImageCacheMaximum). Layout only
+      applies it while image_cache_enabled is on, so this refuses otherwise.
+    - autosave_objects, autosave_scene: a whole number, 0 = Never
+      (AutoSaveObj, AutoSaveScene). 1, 2 and 5 were stored as given.
+
+    Preferences stay changed for the Layout session (and are saved when
+    Layout writes its config), so put a value back after a test. Confirmed
+    live on all six: each changed its config line and went back. The no-
+    argument forms of AutoSaveObj and AutoSaveScene open an On/Off requester
+    that blocks Layout, so this always sends a value.
+
+    NOT wrapped: DefaultKeyframe (values 1, 2, 3 and 5 changed nothing),
+    UseCustomPaths (0 changed nothing), InitialKeyframePerScene (no
+    visible effect, and it is not in the config), LoadConfig (replaces the
+    live preferences from a file) and ExportSceneInfo (writes a file; not
+    tried)."""
+    if name not in _PREFERENCES:
+        return json.dumps({"error": "name must be one of: " + ", ".join(_PREFERENCES)})
+    key, kind = _PREFERENCES[name]
+    if isinstance(value, bool):
+        value = int(value)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if not isinstance(value, int):
+        return json.dumps({"error": "value must be a whole number (true/false for %s)" % name
+                           if kind == "bool" else "value must be a whole number"})
+    if kind == "bool" and value not in (0, 1):
+        return json.dumps({"error": "%s takes true/false (1 or 0)" % name})
+    if kind == "positive" and value < 1:
+        return json.dumps({"error": "%s must be at least 1" % name})
+    if kind == "count" and value < 0:
+        return json.dumps({"error": "%s must be 0 (Never) or more" % name})
+    if name == "image_cache_max":
+        text, why = _config_text()
+        if text is None:
+            return json.dumps({"error": why})
+        if not _read_preferences(text)["image_cache_enabled"]:
+            return json.dumps({"error": "Layout only applies image_cache_max while the image "
+                                        "cache is on: set image_cache_enabled to true first"})
+    try:
+        _layout()._send_command(key, [str(value)])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.8)
+    text, why = _config_text()
+    if text is None:
+        return json.dumps({"result": {"sent": "%s %d" % (key, value), "verified": False,
+                                      "note": why}})
+    now = _read_preferences(text)[name]
+    if now != value:
+        return json.dumps({"error": "sent %s %d, but the configuration reads %r"
+                                    % (key, value, now)})
+    return json.dumps({"result": {"set": name, "value": now, "verified": True}})
+
+
+@mcp.tool()
+def lw_save_config(filename: str) -> str:
+    """Save a copy of Layout's configuration (SaveConfig 0): the main file
+    at `filename` plus its keys and menus configs beside it, named by
+    replacing the `.cfg` ending with `.keys.cfg` and `.menus.cfg`
+    (t0.cfg -> t0.keys.cfg, t0.menus.cfg). Absolute path, never over an
+    existing file, and none of the three may exist. The main file is text
+    (about 21 KB here): the same lines as Layout's own config, including
+    the preferences lw_get_preferences reads. Confirmed live with type 0;
+    other types were not tried. Your own config files are not touched."""
+    error = _file_target_error(filename, True)
+    if error:
+        return json.dumps({"error": error})
+    if _host_is_local() and os.path.exists(filename):
+        return json.dumps({"error": "file already exists: %s" % filename})
+    stem = filename[:-4] if filename.lower().endswith(".cfg") else filename
+    if _host_is_local():
+        for sibling in (stem + ".keys.cfg", stem + ".menus.cfg"):
+            if os.path.exists(sibling):
+                return json.dumps({"error": "file already exists: %s" % sibling})
+    try:
+        report = _write_file(filename, False,
+                             lambda lw: lw._send_command("SaveConfig", ["0", '"%s"' % filename]))
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"result": {"sent": "SaveConfig 0", "file": report}})
+
+
 _MAX_UNDO_STEPS = 50
 
 

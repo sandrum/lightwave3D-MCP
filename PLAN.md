@@ -3920,6 +3920,41 @@ locks (no command found), `*Controller` with a target actually assigned. The
 test null was deleted afterwards and Alert Level put back to Medium.
 
 
+## Preferences (ROADMAP4.md category 14, rest)
+
+The preference commands have no reader, but `SaveConfig 0 "<file>"` writes
+Layout's live configuration as text (21 KB here, with `<name>.keys.cfg` and
+`<name>.menus.cfg` beside it; type 0 was the first try and worked, no dialog). It
+holds a plain line for each setting (`ImageCacheMaximum 4096`, `AutoSaveObj 0`,
+`ProtectLegacyScenes 1`, and so on), so every command was checked by saving
+before, sending, saving after, restoring and saving again. The files went to the
+scratchpad only; the user's own `LW2019.1.5-64.CFG` was not touched. Alert Level
+was Low. Live results:
+
+| Command | Result |
+| --- | --- |
+| `ProtectLegacyScenes 0` / `1` | changed the config line, restored |
+| `MTMeshEval 0` / `1` | changed the line, restored |
+| `ImageCacheEnable 1` / `0` | changed the line; no dialog; the cache folder already existed |
+| `ImageCacheMaximum n` | no change while the cache was off (1024, 2048, 8192, 1000), and the status bar said "This option only applies when the image caching system is enabled". With the cache on, 2048 and 512 were stored |
+| `AutoSaveObj n`, `AutoSaveScene n` | with a value: stored as given (1, 2, 5, 7; 0 is Never). **Without an argument each opens an "Auto Save Objects On/Off" requester (a dropdown, OK, Cancel) that blocks Layout** |
+| `DefaultKeyframe n` | no change at 1, 2, 3 or 5; no message seen |
+| `UseCustomPaths 0` | no change in the config |
+| `InitialKeyframePerScene 1` / `0` | no dialog; the setting is not in the config, so nothing to compare |
+| `LoadConfig`, `ExportSceneInfo` | not sent (the first replaces the live preferences, the second writes a file) |
+
+Shipped: `lw_get_preferences` and `lw_set_preference` (six settings, each confirmed
+from a fresh config read; `image_cache_max` refuses while the cache is off) and
+`lw_save_config`. The units of the autosave numbers are not known: the requester's
+dropdown choices were not read. Everything was put back (autosave 0, cache off at
+4096, legacy-scene protection 1, mesh evaluation 1) and the ring answered
+throughout.
+
+Mistake: I sent the bare `AutoSaveObj` first, expecting a toggle, and it opened a
+requester; the script then failed because the config file never appeared. It
+should have been asked about first. The tools since never send a bare form.
+
+
 ## Previews (ROADMAP4.md category 13)
 
 Each command was sent on its own with the Cmd History panel and screenshots of

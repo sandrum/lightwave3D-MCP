@@ -88,6 +88,9 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_clone_item(item, count=)` | Clone an object; reports the new names. |
 | `lw_rename_item(item, new_name)` | Rename an object, light, camera or bone (bones by numeric ID). |
 | `lw_set_light_type(light, light_type)` | Change a light between distant, point, spot, linear and area. |
+| `lw_get_preferences()` | Read six Layout preferences (legacy-scene protection, multithreaded mesh evaluation, image cache on/size, autosave objects/scene) from a saved config. |
+| `lw_set_preference(name, value)` | Set one of those and confirm it from the config. `image_cache_max` needs the cache on. Preferences stay changed for the session: put a value back after a test. |
+| `lw_save_config(filename)` | Save a copy of Layout's configuration (the main file plus `.keys.cfg` and `.menus.cfg` beside it). Never over an existing file. |
 | `lw_get_preview_range()` | Read the Make Preview frame range (first, last, step) from a saved scene copy. |
 | `lw_set_preview_range(first_frame=, last_frame=, frame_step=)` | Set the Make Preview range and confirm it from a saved scene copy. Preview itself (MakePreview, PlayPreview...) is not wrapped: it needs human clicks. |
 | `lw_set_dialog_handling(alert_level=, auto_confirm=)` | Stop some dialogs blocking Layout: `alert_level` high/medium/low, `auto_confirm` answers confirmation questions for you (Yes). |
@@ -489,6 +492,14 @@ this is distilled from.
   crashed Layout** (reproduced on a fresh scene) and one after `lw_add_node` did too;
   both are SDK writes made by the ring. The tools refuse after a surface or
   node-graph edit unless `force=true`; save the scene before forcing it.
+- **Preferences** - `SaveConfig 0 "<file>"` writes the live preferences to a text
+  file (plus keys and menus configs beside it); the tools read and confirm settings
+  from it without touching your own config files. The no-argument `AutoSaveObj` and
+  `AutoSaveScene` open an On/Off requester that blocks Layout, so the tools always
+  send a value. `ImageCacheMaximum` does nothing until `ImageCacheEnable` is on
+  (the status bar says so). Not wrapped: `DefaultKeyframe`, `UseCustomPaths` and
+  `InitialKeyframePerScene` showed no effect; `LoadConfig` and `ExportSceneInfo`
+  were not tried.
 - **Previews** - only the frame range is wrapped (`lw_get_preview_range`,
   `lw_set_preview_range`); Layout saves it in the scene, which is also how it is
   read back. `MakePreview` opens a Make Preview requester (OK needed) and then a
