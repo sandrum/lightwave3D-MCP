@@ -3973,6 +3973,18 @@ something that builds up over a long run (many undo/redo cycles, or the trial ri
 before it, a surface edit with an Undo and Redo), and the exact trigger is not found.
 Save the scene before undoing anything but a move.
 
+A third crash (same address, same stack) came while repeating the pair that
+preceded the second one on a scene that had already been through them once: the
+surface trial (`lw_set_surface` colour, one `Undo`, which this time read back as
+MIXED, then the revert `lw_set_surface`) ran and the ring answered afterwards;
+Layout was dead by the first read of the next script, about a second after its move.
+So the fault falls after a surface edit and its Undo (the second and third crashes
+both did; the first batch had no surface edit, as far as its lost output shows),
+but it is not tied to one command: the node add, the revert, or the move that
+followed could each be the one that tripped it. The next step would be to repeat
+just `lw_set_surface`, `Undo`, `lw_set_surface` with a pause and a ping between
+each, and see which call is the last to return.
+
 
 ## Item creation and naming (ROADMAP4.md category 2, first half)
 
