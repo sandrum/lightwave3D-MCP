@@ -278,9 +278,10 @@ likely open dialogs.
 `ProtectLegacyScenes`, `ExportSceneInfo`, `DefaultKeyframe`,
 `InitialKeyframePerScene`, `SaveConfig`, `LoadConfig`, `Undo`, `Redo`.
 `Undo`/`Redo` are DONE (`lw_undo`, `lw_redo`) but are only a safety net for
-moves and keys: item adds/deletes are not recorded, and an undo with nothing
-left removes the connector's ring (the tools report `ring_alive`). See PLAN.md
-"Undo and Redo".
+moves and keys: 20+ other edit types were tried live and none is recorded, item
+adds/deletes are not either, and an undo with nothing left removes the
+connector's ring (the tools report `ring_alive`). Layout crashed twice during long
+runs of undo trials (cause unknown). See PLAN.md "Undo and Redo".
 
 ### Not worth wrapping
 Viewport and display, about 90 commands: views (`TopView`,

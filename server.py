@@ -3595,7 +3595,19 @@ def lw_undo(steps: int = 1) -> str:
     being added as a Master Plugin, which switches the read path off
     (seen twice). The result therefore includes `ring_alive` from a ping
     after the undo, and a warning to re-add 'LW MCP Ring4' when it is
-    gone. Use one step at a time and read the scene after each."""
+    gone. Use one step at a time and read the scene after each.
+
+    WHAT IS ON THE STACK (live trials, an unrelated move under each, one
+    Undo, then read back): only moves and keyframes (lw_offset_item,
+    lw_set_keyframe) are undone. NOT undone - Undo skips them and takes the
+    older step instead: light, camera and object properties and flags,
+    scene timing, render options and globals, parenting, rename, clone,
+    channel limits, pivot, plug-in apply, bone add/strength/flag/mode,
+    compositing image slots, surface colour and node adds. Not judged (no
+    visible change to compare): backdrop colour, selection, camera diaphragm.
+    CRASH: Layout crashed twice (access violation in python27.dll, in the
+    ring's Python callback) during long runs of undo trials; the cause is
+    not known. Save the scene before undoing anything but a move."""
     return _undo_redo("Undo", steps)
 
 

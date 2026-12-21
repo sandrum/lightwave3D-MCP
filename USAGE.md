@@ -79,7 +79,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_save_motion(item, filename)` | Save an item's keys to a .mot file. |
 | `lw_load_motion(item, filename)` | Load a .mot file onto an item, replacing its keys. |
 | `lw_set_auto_key(enabled)` | Turn Auto Key on/off; while on, setting a transform makes a key. |
-| `lw_undo(steps=1)` | Undo in Layout (1-50 steps). Undoes moves/keys; NOT item adds or deletes. With nothing left it removes the connector's ring, which the result reports (`ring_alive`). |
+| `lw_undo(steps=1)` | Undo in Layout (1-50 steps). Undoes moves and keyframes only; property, parent, rename, bone, surface, node and compositing edits and item adds/deletes are skipped. With nothing left it removes the connector's ring, which the result reports (`ring_alive`). |
 | `lw_redo(steps=1)` | Redo after an undo. Reports `ring_alive` too. |
 | `lw_select(mode, name=)` | Change the selection (by name, parent/child/siblings, first/last/next/previous, all objects/lights/cameras/bones) and report it. |
 | `lw_delete_item(item, auto_confirm=)` | DELETE an object, light, camera or bone; deleting an object also deletes its children. Reports everything removed. |
@@ -480,6 +480,12 @@ this is distilled from.
   being added as a Master Plugin, which switches the read path off; the result
   says so (`ring_alive: false`) and the ring must be re-added by hand. Use one step
   at a time and read the scene after each. The stack depth can't be read.
+  Live trials of 20+ edit types: only moves and keyframes are on the stack. Light,
+  camera and object properties, timing, render settings, parent, rename, clone,
+  channel limits, pivot, plug-in apply, bones and compositing slots are not, so an
+  undo after them reverts an older step instead (so does a node add). Layout crashed
+  twice during long runs of undo trials and the cause is not known, so save the
+  scene before undoing anything but a move.
 - **Dialog handling** - `lw_set_dialog_handling(alert_level=, auto_confirm=)`
   wraps `AlertLevel` (the Alert Level dropdown on Preferences > Display;
   0 = High, 1 = Medium, 2 = Low) and `AutoConfirm`. At Low an error such as

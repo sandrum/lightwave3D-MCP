@@ -3936,18 +3936,42 @@ So moves and keys are on Layout's undo stack and item adds and deletes are
 not. When the stack holds nothing else, `Undo` undoes the ring being added as
 a Master Plugin, which switches the read path off until the ring is added
 again by hand (seen four times, every one of them with the stack empty of
-anything of mine; it had to be re-added by hand each time). I did not find out whether
-other tool families (surface and node edits, property setters, parenting)
-are recorded; each probe costs a ring reload when the answer is no.
+anything of mine; it had to be re-added by hand each time). 
 
-Shipped as `lw_undo(steps)` and `lw_redo(steps)`. After sending, each pings
-the ring and returns `ring_alive`, plus a warning telling the user to re-add
-"LW MCP Ring4" when it is false. The warning was seen live. They are a safety
-net only for transform and key edits, and the docstring says so.
+### Which edits are recorded (second round, one trial at a time)
 
-Mistakes: the first version had no ring check, so two of the live probes ended
-with a silent read timeout that looked like a crash. The cause was only found
-by repeating the undo with a single known-recorded edit first.
+Each trial: a sacrificial move of a null (known recorded), read the state, make
+the edit, read again, one `Undo`, read again. If the edit was undone and the
+move kept, the edit is on the stack; if the move was undone instead, it is not.
+Each result was written to a file before the next trial. Alert Level was Low.
+
+| Edit | On the undo stack? |
+| --- | --- |
+| move (`lw_offset_item`), keyframe (`lw_set_keyframe`) | yes |
+| light intensity, camera zoom, scene last frame, object dissolve, object flag (`cast_shadow`), light shadow colour | no |
+| render options, global render settings | no |
+| parent, rename, clone | no |
+| channel limits, pivot, plug-in apply | no |
+| bone add, bone strength, bone flag, bone mode | no |
+| compositing image slot, surface colour (`lw_set_surface`) | no |
+| backdrop colour, selection, camera diaphragm sides, one light property | not judged: the edit left no change I could compare |
+| node add (`lw_add_node`) | no (the first run crashed Layout, the rerun on a fresh scene did not; see below) |
+
+Not on the stack means `Undo` skips the edit and takes the next older step, so it
+reverts something else (here the earlier move). Redo brought it back each time,
+and the ring stayed alive after every one of those undos.
+
+**The crashes.** Layout died twice, both times inside a batch of undo trials: an
+access violation, write to address 0x18 at `python27.dll+0xae5da`, with the stack
+running through `_pcore.pyd` and `pcore_adapter.dll` into `Layout.exe` (the path of a
+Python plug-in callback, i.e. the ring). The first was in a batch whose output was
+lost, so its edit is unknown. The second came on the node-add trial, about 30 trials
+into one scene. I first took that for a node-edit crash and added a guard to
+`lw_undo`; rerunning the same node-add trial on a fresh scene did not crash, so
+that was wrong and the guard was removed. What is left is: the crash needs
+something that builds up over a long run (many undo/redo cycles, or the trial right
+before it, a surface edit with an Undo and Redo), and the exact trigger is not found.
+Save the scene before undoing anything but a move.
 
 
 ## Item creation and naming (ROADMAP4.md category 2, first half)
