@@ -88,6 +88,8 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_clone_item(item, count=)` | Clone an object; reports the new names. |
 | `lw_rename_item(item, new_name)` | Rename an object, light, camera or bone (bones by numeric ID). |
 | `lw_set_light_type(light, light_type)` | Change a light between distant, point, spot, linear and area. |
+| `lw_get_preview_range()` | Read the Make Preview frame range (first, last, step) from a saved scene copy. |
+| `lw_set_preview_range(first_frame=, last_frame=, frame_step=)` | Set the Make Preview range and confirm it from a saved scene copy. Preview itself (MakePreview, PlayPreview...) is not wrapped: it needs human clicks. |
 | `lw_set_dialog_handling(alert_level=, auto_confirm=)` | Stop some dialogs blocking Layout: `alert_level` high/medium/low, `auto_confirm` answers confirmation questions for you (Yes). |
 | `lw_get_content_directories()` | Read every Preferences > Paths folder (and Content, Temp, Plugins...), by LightWave's internal names. |
 | `lw_set_content_type_directory(content_type, dirname)` | Set one Paths folder ("Objects", "Scenes", "Vertex Cache", ...); reads it back. Refuses the four LightWave ignores. |
@@ -487,6 +489,12 @@ this is distilled from.
   crashed Layout** (reproduced on a fresh scene) and one after `lw_add_node` did too;
   both are SDK writes made by the ring. The tools refuse after a surface or
   node-graph edit unless `force=true`; save the scene before forcing it.
+- **Previews** - only the frame range is wrapped (`lw_get_preview_range`,
+  `lw_set_preview_range`); Layout saves it in the scene, which is also how it is
+  read back. `MakePreview` opens a Make Preview requester (OK needed) and then a
+  Preview Playback Controls panel (End Preview needed), so it can't run unattended.
+  `PlayPreview` with no preview in memory opens a Yes/No dialog even at Alert Level
+  Low. `PreviewFrameRateScale` and `PreviewScaleLevel` change nothing visible.
 - **Dialog handling** - `lw_set_dialog_handling(alert_level=, auto_confirm=)`
   wraps `AlertLevel` (the Alert Level dropdown on Preferences > Display;
   0 = High, 1 = Medium, 2 = Low) and `AutoConfirm`. At Low an error such as

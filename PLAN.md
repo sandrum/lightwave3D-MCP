@@ -3920,6 +3920,34 @@ locks (no command found), `*Controller` with a target actually assigned. The
 test null was deleted afterwards and Alert Level put back to Medium.
 
 
+## Previews (ROADMAP4.md category 13)
+
+Each command was sent on its own with the Cmd History panel and screenshots of
+Layout (through computer use) as the reference, and the scene checked with
+`SaveSceneCopy` diffs. Alert Level was Low. Live results:
+
+| Command | Result |
+| --- | --- |
+| `PreviewFirstFrame n`, `PreviewLastFrame n`, `PreviewFrameStep n` | each wrote its own `Preview...` line near the top of the saved scene; the Make Preview requester showed the same values. Setting first frame 3 also moved `CurrentFrame` from 0 to 3. |
+| `PreviewFrameRateScale n` | accepted and logged as typed; no scene change and no change in the playback panel (Rate stayed 30.0, "x 1") with 0.5, 1, 2 and 4 |
+| `PreviewScaleLevel n` | accepted; no scene change. Not in the ROADMAP4 list for this category |
+| `MakePreview` | opens a "Make Preview" requester (First Frame, Last Frame, Frame Step, Viewport, OK / Cancel). Nothing renders until a human clicks OK, then a non-modal "Preview Playback Controls" panel opens with an End Preview button |
+| `PlayPreview` | with the playback panel open, no visible change. With nothing in memory (after End Preview) it opens a blocking Yes/No dialog, "There is no layout preview currently in memory. Do you want to make one now?", which Alert Level Low does not suppress |
+| `FreePreview` | no visible effect with the panel open, and none with nothing in memory. End Preview does free the preview |
+| `PreviewOptions` | opens a non-modal "Preview Options" panel (Rendering, Encoding, Interlacing, Make Preview Buffer, Display Format, Virtual Memory, Save File As, Screen Size, Choose Codec, image and animation file paths, OK / Cancel); it has no frame range or rate scale |
+| `LoadPreview`, `SavePreview` | not sent. Both depend on the file paths in the Preview Options panel or a file requester, and no command sets those paths |
+
+So only the range is wrapped (`lw_get_preview_range`, `lw_set_preview_range`).
+It reads back through a saved scene copy and confirms each value. Nothing here ran
+a whole preview unattended: MakePreview needs two human clicks. The ring kept
+answering throughout, and no Layout crash was seen. The scene was left with the
+range at 0, 120 and 1 and the current frame at 0.
+
+Mistake: the first MakePreview looked like it opened the playback panel on its
+own. The user had clicked OK on the requester without saying so; the second
+MakePreview, with a screenshot taken straight away, showed the requester.
+
+
 ## Undo and Redo (ROADMAP4.md category 14)
 
 `Undo` and `Redo` take no arguments and have no reader, so every result was

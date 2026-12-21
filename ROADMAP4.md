@@ -265,12 +265,14 @@ and `AutoConfirm` (answers confirmation questions, Yes). Both confirmed
 live; see PLAN.md "Dialog handling". Open: re-test the refusals that
 exist to avoid dialogs (Image Cache, GPU noise filter) with these on.
 
-### 13. Previews - low
-`MakePreview`, `PlayPreview`, `FreePreview`, `LoadPreview`,
-`SavePreview`, `PreviewOptions`, `PreviewFirstFrame`,
-`PreviewLastFrame`, `PreviewFrameStep`, `PreviewFrameRateScale`.
-`MakePreview` producing a saved preview file could be handy, but these
-likely open dialogs.
+### 13. Previews - DONE (range only)
+`PreviewFirstFrame`, `PreviewLastFrame`, `PreviewFrameStep` are wrapped
+(`lw_get_preview_range`, `lw_set_preview_range`). The rest cannot run
+unattended or has no effect: `MakePreview` needs a click on OK and later on End
+Preview, `PlayPreview` opens a Yes/No dialog when nothing is in memory,
+`LoadPreview`, `SavePreview` and `PreviewOptions` depend on a panel,
+`FreePreview`, `PreviewFrameRateScale` and `PreviewScaleLevel` showed no
+effect. See PLAN.md "Previews".
 
 ### 14. Preferences - low
 `AutoSaveObj`, `AutoSaveScene`, `UseCustomPaths`,

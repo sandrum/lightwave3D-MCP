@@ -3553,6 +3553,92 @@ def lw_set_bone_draw_as_joint(item: str, enabled: bool) -> str:
     return json.dumps({"result": {"bone": str(item), "draw_as_joint": enabled, "changed": True}})
 
 
+
+_PREVIEW_KEYS = {"first_frame": "PreviewFirstFrame", "last_frame": "PreviewLastFrame",
+                 "frame_step": "PreviewFrameStep"}
+
+
+def _preview_range(text):
+    """first_frame / last_frame / frame_step from a saved scene's text (the
+    three Preview lines at the top of the file); a key that is missing is None."""
+    found = dict.fromkeys(_PREVIEW_KEYS)
+    for line in text.splitlines():
+        parts = line.split()
+        for name, key in _PREVIEW_KEYS.items():
+            if len(parts) == 2 and parts[0] == key:
+                try:
+                    found[name] = int(parts[1])
+                except ValueError:
+                    pass
+    return found
+
+
+@mcp.tool()
+def lw_get_preview_range() -> str:
+    """Read the frame range Layout's Make Preview uses: first_frame,
+    last_frame and frame_step, from a saved copy of the scene
+    (PreviewFirstFrame / PreviewLastFrame / PreviewFrameStep lines). Needs
+    LightWave on this machine. Layout writes the range into the scene file,
+    so it is also saved with the scene."""
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"error": why})
+    return json.dumps({"result": _preview_range(text)})
+
+
+@mcp.tool()
+def lw_set_preview_range(first_frame: int = None, last_frame: int = None,
+                         frame_step: int = None) -> str:
+    """Set the frame range for Make Preview (PreviewFirstFrame,
+    PreviewLastFrame, PreviewFrameStep); give any of the three. Whole
+    frames; frame_step is at least 1. The result is read back from a saved
+    copy of the scene, which is the only place the values can be read.
+
+    Confirmed live: each command changed its line in the saved scene, and
+    the Make Preview requester that MakePreview opens showed the values.
+    Setting first_frame can also move the current frame (first_frame 3
+    took it from 0 to 3). The defaults are 0, the scene's last frame and 1.
+
+    NOT wrapped, on purpose: MakePreview opens a requester that needs a
+    human click on OK, then a Preview Playback Controls panel that needs a
+    click on End Preview, so it cannot run unattended. PlayPreview with no
+    preview in memory opens a blocking Yes/No dialog ("Do you want to make
+    one now?"), even at Alert Level Low. FreePreview showed no effect.
+    LoadPreview and SavePreview use the file paths in the Preview Options
+    panel, which has no command. PreviewFrameRateScale and
+    PreviewScaleLevel are accepted but changed nothing in the scene or the
+    playback panel (tried 0.5, 1, 2 and 4)."""
+    values = {"first_frame": first_frame, "last_frame": last_frame, "frame_step": frame_step}
+    given = {name: value for name, value in values.items() if value is not None}
+    if not given:
+        return json.dumps({"error": "give first_frame, last_frame and/or frame_step"})
+    for name, value in given.items():
+        if isinstance(value, bool) or not isinstance(value, int):
+            return json.dumps({"error": "%s must be a whole number of frames" % name})
+    if "frame_step" in given and given["frame_step"] < 1:
+        return json.dumps({"error": "frame_step must be at least 1"})
+    if "first_frame" in given and "last_frame" in given and given["last_frame"] < given["first_frame"]:
+        return json.dumps({"error": "last_frame is before first_frame"})
+    try:
+        lw = _layout()
+        for name in ("first_frame", "last_frame", "frame_step"):
+            if name in given:
+                lw._send_command(_PREVIEW_KEYS[name], [str(given[name])])
+                time.sleep(0.4)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(0.5)
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"result": {"sent": given, "verified": False, "note": why}})
+    now = _preview_range(text)
+    wrong = {name: now[name] for name, value in given.items() if now[name] != value}
+    if wrong:
+        return json.dumps({"error": "sent, but the saved scene reads %s" % wrong,
+                           "range": now})
+    return json.dumps({"result": {"set": given, "range": now, "verified": True}})
+
+
 _MAX_UNDO_STEPS = 50
 
 
