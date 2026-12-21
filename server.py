@@ -3556,10 +3556,27 @@ def lw_set_bone_draw_as_joint(item: str, enabled: bool) -> str:
 _MAX_UNDO_STEPS = 50
 
 
-def _undo_redo(command, steps):
+# Writes the ring makes through the LightWave SDK (not the Command Port):
+# lw_set_surface and the node-graph tools. An Undo after lw_set_surface crashed
+# Layout on a fresh scene (access violation in python27.dll, the ring's Python
+# callback), and one after lw_add_node crashed it once, so lw_undo / lw_redo
+# refuse once one of these has gone through, unless `force` is given.
+_RING_WRITE_COMMANDS = frozenset({"set_surface", "add_node", "connect_nodes",
+                                  "disconnect_nodes", "remove_node", "move_node",
+                                  "set_node_input"})
+_undo_hazard = {"ring_write": False}
+
+
+def _undo_redo(command, steps, force=False):
     if isinstance(steps, bool) or not isinstance(steps, int) or not 1 <= steps <= _MAX_UNDO_STEPS:
         return json.dumps({"error": "steps must be a whole number from 1 to %d"
                                     % _MAX_UNDO_STEPS})
+    if _undo_hazard["ring_write"] and not force:
+        return json.dumps({"error": "refused: lw_set_surface or a node-graph tool was used in "
+                                    "this session, and an Undo after one has crashed Layout "
+                                    "(lw_set_surface: reproduced on a fresh scene; "
+                                    "lw_add_node: once), losing the unsaved scene. Save the "
+                                    "scene first, then pass force=true to try anyway."})
     try:
         lw = _layout()
         for number in range(steps):
@@ -3582,7 +3599,7 @@ def _undo_redo(command, steps):
 
 
 @mcp.tool()
-def lw_undo(steps: int = 1) -> str:
+def lw_undo(steps: int = 1, force: bool = False) -> str:
     """Undo the last `steps` (1-50) changes in Layout (Undo, sent once per
     step). Layout's own undo stack, so it also undoes edits made by hand,
     and its depth can't be read.
@@ -3605,18 +3622,22 @@ def lw_undo(steps: int = 1) -> str:
     channel limits, pivot, plug-in apply, bone add/strength/flag/mode,
     compositing image slots, surface colour and node adds. Not judged (no
     visible change to compare): backdrop colour, selection, camera diaphragm.
-    CRASH: Layout crashed twice (access violation in python27.dll, in the
-    ring's Python callback) during long runs of undo trials; the cause is
-    not known. Save the scene before undoing anything but a move."""
-    return _undo_redo("Undo", steps)
+    CRASH: Layout crashed four times (access violation in python27.dll,
+    in the ring's Python callback). Reproduced on a fresh scene: lw_set_surface
+    then one Undo. Also seen after lw_add_node. These are the edits the ring
+    makes through the LightWave SDK, so lw_undo / lw_redo refuse once
+    lw_set_surface or a node-graph tool has been used in the session, unless
+    `force` is true. Save the scene first."""
+    return _undo_redo("Undo", steps, force)
 
 
 @mcp.tool()
-def lw_redo(steps: int = 1) -> str:
+def lw_redo(steps: int = 1, force: bool = False) -> str:
     """Redo the last `steps` (1-50) undone changes (Redo, sent once per
     step). Confirmed live straight after an undo of a move. Any new change
-    clears the redo stack. Reports `ring_alive` like lw_undo."""
-    return _undo_redo("Redo", steps)
+    clears the redo stack. Reports `ring_alive` like lw_undo, and refuses
+    after lw_set_surface or a node-graph edit unless `force` is true."""
+    return _undo_redo("Redo", steps, force)
 
 
 _ALERT_LEVELS = {"high": 0, "medium": 1, "low": 2}
@@ -4040,6 +4061,8 @@ def _query(command, arg="", timeout=5.0):
     see lw_mcp_ring.py's docstring for the two-step setup. Sends
     "{MCP} <command> <arg>" via the (bug-fixed) Ring() method, then polls
     _mcp_response.json for the plug-in's answer."""
+    if command in _RING_WRITE_COMMANDS:
+        _undo_hazard["ring_write"] = True
     before_mtime = _mtime(RESPONSE_PATH)
 
     cmd_string = ("%s %s" % (command, arg)).strip()

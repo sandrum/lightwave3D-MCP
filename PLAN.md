@@ -3953,7 +3953,8 @@ Each result was written to a file before the next trial. Alert Level was Low.
 | parent, rename, clone | no |
 | channel limits, pivot, plug-in apply | no |
 | bone add, bone strength, bone flag, bone mode | no |
-| compositing image slot, surface colour (`lw_set_surface`) | no |
+| compositing image slot | no |
+| surface colour (`lw_set_surface`) | not recorded once; **crashed Layout** on the Undo when repeated |
 | backdrop colour, selection, camera diaphragm sides, one light property | not judged: the edit left no change I could compare |
 | node add (`lw_add_node`) | no (the first run crashed Layout, the rerun on a fresh scene did not; see below) |
 
@@ -3973,17 +3974,27 @@ something that builds up over a long run (many undo/redo cycles, or the trial ri
 before it, a surface edit with an Undo and Redo), and the exact trigger is not found.
 Save the scene before undoing anything but a move.
 
-A third crash (same address, same stack) came while repeating the pair that
-preceded the second one on a scene that had already been through them once: the
-surface trial (`lw_set_surface` colour, one `Undo`, which this time read back as
-MIXED, then the revert `lw_set_surface`) ran and the ring answered afterwards;
-Layout was dead by the first read of the next script, about a second after its move.
-So the fault falls after a surface edit and its Undo (the second and third crashes
-both did; the first batch had no surface edit, as far as its lost output shows),
-but it is not tied to one command: the node add, the revert, or the move that
-followed could each be the one that tripped it. The next step would be to repeat
-just `lw_set_surface`, `Undo`, `lw_set_surface` with a pause and a ping between
-each, and see which call is the last to return.
+A third crash (same address, same stack) came on a scene that had already been
+through the surface trial once, and a fourth reproduced it on a fresh scene with
+every step logged, a ping between each and nothing else in the way: `lw_create_null`,
+a move, `lw_load_object`, `lw_set_surface` (colour red, ping fine), then one `Undo`.
+Layout died on the `Undo`. So an Undo straight after `lw_set_surface` crashes
+Layout (it did not every time: the first surface trial on the earlier scene came
+back "not recorded" with the ring alive).
+
+`lw_set_surface` is one of the edits the ring makes through the LightWave SDK
+(`LWSurfaceFuncs.setFlt`) rather than the Command Port, and so are the node-graph
+tools (`LWNodeEditorFuncs`), the other place a crash was seen. The Command Port
+edits (properties, parenting, bones, and so on) were all undone or skipped without a
+crash. The crash is inside the ring's Python callback, so my reading is that Undo
+touches state the ring's call left behind, but that is a guess.
+
+`lw_undo` and `lw_redo` now refuse (`refused: ...`) once `set_surface`,
+`add_node`, `connect_nodes`, `disconnect_nodes`, `remove_node`, `move_node` or
+`set_node_input` has gone through the read path in this server session. `force=true`
+overrides it. Only `lw_set_surface` is a confirmed repeat; the node tools are
+included because `lw_add_node` crashed once and they share the load route. Not tried:
+the other SDK writes the ring makes. Save the scene first; a crash loses it.
 
 
 ## Item creation and naming (ROADMAP4.md category 2, first half)

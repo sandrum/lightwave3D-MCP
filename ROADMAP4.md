@@ -280,8 +280,9 @@ likely open dialogs.
 `Undo`/`Redo` are DONE (`lw_undo`, `lw_redo`) but are only a safety net for
 moves and keys: 20+ other edit types were tried live and none is recorded, item
 adds/deletes are not either, and an undo with nothing left removes the
-connector's ring (the tools report `ring_alive`). Layout crashed twice during long
-runs of undo trials (cause unknown). See PLAN.md "Undo and Redo".
+connector's ring (the tools report `ring_alive`). An Undo after `lw_set_surface`
+crashed Layout (reproduced) and one after `lw_add_node` did once, so the tools refuse
+after those unless `force=true`. See PLAN.md "Undo and Redo".
 
 ### Not worth wrapping
 Viewport and display, about 90 commands: views (`TopView`,

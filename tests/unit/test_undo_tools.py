@@ -61,3 +61,43 @@ def test_a_send_failure_is_reported(server, monkeypatch):
         raise OSError("no route")
     monkeypatch.setattr(server, "_layout", broken)
     assert "no route" in reply(server.lw_undo())["error"]
+
+
+# Undo after lw_set_surface crashed Layout (live, fresh scene), and once after
+# lw_add_node, so both are refused unless forced.
+
+@pytest.fixture
+def clean_hazard(server, monkeypatch):
+    monkeypatch.setitem(server._undo_hazard, "ring_write", False)
+
+
+@pytest.mark.parametrize("command", sorted(["set_surface", "add_node", "connect_nodes",
+                                            "disconnect_nodes", "remove_node", "move_node",
+                                            "set_node_input"]))
+def test_a_ring_write_marks_undo_as_hazardous(server, fake_layout, clean_hazard, command):
+    server._query(command, "x", timeout=0)
+    assert server._undo_hazard["ring_write"] is True
+
+
+@pytest.mark.parametrize("command", ["ping", "get_scene_info", "get_surface_nodes",
+                                     "set_node_key"])
+def test_other_queries_leave_undo_alone(server, fake_layout, clean_hazard, command):
+    server._query(command, "x", timeout=0)
+    assert server._undo_hazard["ring_write"] is False
+
+
+@pytest.mark.parametrize("tool", ["lw_undo", "lw_redo"])
+def test_undo_and_redo_refuse_after_a_ring_write(server, fake_layout, alive, clean_hazard, tool):
+    server._undo_hazard["ring_write"] = True
+    out = reply(getattr(server, tool)())
+    assert "refused" in out["error"] and "force" in out["error"]
+    assert fake_layout.calls == []
+
+
+@pytest.mark.parametrize("tool,command", [("lw_undo", "Undo"), ("lw_redo", "Redo")])
+def test_force_goes_ahead_after_a_ring_write(server, fake_layout, alive, clean_hazard,
+                                             tool, command):
+    server._undo_hazard["ring_write"] = True
+    out = reply(getattr(server, tool)(1, True))["result"]
+    assert fake_layout.calls == [command]
+    assert out["ring_alive"] is True

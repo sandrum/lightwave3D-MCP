@@ -79,8 +79,8 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_save_motion(item, filename)` | Save an item's keys to a .mot file. |
 | `lw_load_motion(item, filename)` | Load a .mot file onto an item, replacing its keys. |
 | `lw_set_auto_key(enabled)` | Turn Auto Key on/off; while on, setting a transform makes a key. |
-| `lw_undo(steps=1)` | Undo in Layout (1-50 steps). Undoes moves and keyframes only; property, parent, rename, bone, surface, node and compositing edits and item adds/deletes are skipped. With nothing left it removes the connector's ring, which the result reports (`ring_alive`). |
-| `lw_redo(steps=1)` | Redo after an undo. Reports `ring_alive` too. |
+| `lw_undo(steps=1, force=False)` | Undo in Layout (1-50 steps). Undoes moves and keyframes only; property, parent, rename, bone and compositing edits and item adds/deletes are skipped. With nothing left it removes the connector's ring, which the result reports (`ring_alive`). Refused after `lw_set_surface` or a node-graph tool (an Undo then crashed Layout) unless `force=true`. |
+| `lw_redo(steps=1, force=False)` | Redo after an undo. Reports `ring_alive` too; same refusal. |
 | `lw_select(mode, name=)` | Change the selection (by name, parent/child/siblings, first/last/next/previous, all objects/lights/cameras/bones) and report it. |
 | `lw_delete_item(item, auto_confirm=)` | DELETE an object, light, camera or bone; deleting an object also deletes its children. Reports everything removed. |
 | `lw_clear_items(kind, object=, auto_confirm=)` | DELETE all objects, lights, cameras, or one object's bones. Always keeps one light and one camera. |
@@ -483,9 +483,10 @@ this is distilled from.
   Live trials of 20+ edit types: only moves and keyframes are on the stack. Light,
   camera and object properties, timing, render settings, parent, rename, clone,
   channel limits, pivot, plug-in apply, bones and compositing slots are not, so an
-  undo after them reverts an older step instead (so does a node add). Layout crashed
-  twice during long runs of undo trials and the cause is not known, so save the
-  scene before undoing anything but a move.
+  undo after them reverts an older step instead. **An Undo after `lw_set_surface`
+  crashed Layout** (reproduced on a fresh scene) and one after `lw_add_node` did too;
+  both are SDK writes made by the ring. The tools refuse after a surface or
+  node-graph edit unless `force=true`; save the scene before forcing it.
 - **Dialog handling** - `lw_set_dialog_handling(alert_level=, auto_confirm=)`
   wraps `AlertLevel` (the Alert Level dropdown on Preferences > Display;
   0 = High, 1 = Medium, 2 = Low) and `AutoConfirm`. At Low an error such as
