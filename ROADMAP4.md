@@ -3,16 +3,49 @@
 ROADMAP.md, ROADMAP2.md and ROADMAP3.md are all done, apart from the open
 items listed below. This roadmap is the full picture of everything left.
 It's built from a pass over every command in
-`lwcommandport/layout/__init__.py` (823 Layout commands) and
+`lwcommandport/layout/__init__.py` (822 Layout commands: 823 method
+definitions, with `OBJParts` defined twice) and
 `lwcommandport/modeler/__init__.py` (62 Modeler commands).
 
-Each Layout command was checked against `server.py` and the docs:
+Coverage, recounted 2026-12-21:
 
 | | Layout commands |
 |---|---|
-| Wrapped by a tool | 162 |
-| Investigated (in PLAN/ROADMAP docs) but not wrapped | 45 |
-| Not looked at yet | 616 |
+| Sent by a tool | 397 |
+| Named in the docs, but no tool sends it | 144 |
+| Neither | 281 |
+
+How it was counted: a command counts as sent only if `server.py` or the
+ring actually sends it (a literal name, `lw.Name`, or one of the names the
+motion-option tools build from a channel letter, such as `XController`).
+Docstring mentions don't count. "Named in the docs" is a backticked name in
+PLAN.md, ROADMAP.md to ROADMAP3.md or USAGE.md, or a mention in `server.py`.
+The first version of this table (162 / 45 / 616) counted any mention in
+`server.py` as wrapped, so it overstated that row by about 20.
+
+Of the 281, 202 are views and viewport display, mouse tools, panels and
+session commands (see "Not worth wrapping"). The other 79 are:
+
+- **Render saving:** `LoadRenderSettings`, `SaveRenderSettings`,
+  `SaveRenderPreset`, `SaveAlphaPrefix`, `SaveAlphaServer`,
+  `SaveAnimationName`, `SaveAnimationServer`, `SaveRGBServer`,
+  `SaveOptionsEnabled`, `SaveBufferSet`, `SaveBufferSetPreset`,
+  `LoadBufferSet`, `SyncBufferSet`, `AddCustomBuffer`,
+  `RemoveCustomBuffer`, the four `Multilayer*`, `UnPreMultiplyAlpha`,
+  `RenderSelected`.
+- **Motion, paths and coordinates:** `*Follow` and `*Transform` for Y, Z,
+  H, P, B, SX, SY, SZ; `*ItemBlend` and `*ItemBlendMethod`;
+  `RotationItemWorld`, `ScaleItemWorld`; the `Record*` limits;
+  `PathAlign*`; `SplineFit`, `ClosedSpline`, `FlipSideSpline`, `LockAxis`,
+  `AutoKeyFixedFrame`, `CopyToPerspective`, and
+  `Local`/`Parent`/`WorldCoordinateSystem`.
+- **Lights:** `LightLoadNodes`, `LightSaveNodes`, `LightBufferGroup`,
+  `SelectLightBufferGroupMembers`, `CustomLight`.
+- **Other:** `OBJImportScale`, `ObjectMeshGroup`, `PlayAudio`,
+  `PlayForward`, `PlayBackward`, `NavigationActivateMKB`,
+  `NavigationDeactivateMKB`, `RecentScenes`, `SaveCommandList`,
+  `SaveCommandMessages`, `SaveLWSC3`, `SaveLWSC4` (aliases of commands
+  already wrapped).
 
 Every command can already be sent through `lw_run_command`. What a
 dedicated tool adds is a confirmed argument format, a read-back where
