@@ -4644,3 +4644,39 @@ Layout until it restarts.
 Tools: see USAGE.md. Writes refuse bad class/item combinations, unregistered
 or space-containing names, the built-in `_` deformers, and anything starting
 `LW_MCP` in `lw_remove_master`.
+
+## Render saving (ROADMAP4.md category 1, second pass)
+
+Each command was sent with arguments and read back from a saved scene copy,
+a saved config and the buffer list, diffing before and after.
+
+| Command | Result |
+| --- | --- |
+| `MultilayerEnabled`, `MultilayerUseOutputPath` | change `MultiLayerEnabled`, `MultiLayerUseOutputPath` in the scene |
+| `MultilayerPath`, `MultilayerFilename` | change the matching scene lines; spaces are fine |
+| `UnPreMultiplyAlpha 1` / `0` | adds / removes an `AlphaMode 1` scene line |
+| `AddCustomBuffer`, `RemoveCustomBuffer` | the buffer appears / disappears in the list and the scene |
+| `SaveAnimationName`, `SaveAnimationServer` | written to the scene (`SaveAnimationName`, an `AnimationSaver` block) |
+| `SaveAnimation`, `SaveRGB`, `SaveAlpha` | no change |
+| `SaveRGBPrefix`, `SaveAlphaPrefix`, `SaveRGBServer`, `SaveAlphaServer` | no change |
+| `SaveRenderSettings` | no file, no dialog, no Cmd History entry, in four argument forms |
+
+- A two-frame render with Multi-Layer on wrote `mcpmulti_###_000.exr` and
+  `_001.exr` to the chosen folder. So the filename is a prefix: the frame
+  number is added, and `###` stays as text.
+- That render produced no animation file, although an animation name and
+  saver were set. `SaveAnimation 1` changes nothing, so animation output is
+  not wrapped.
+- Adding an existing name, adding a built-in name, and removing a built-in
+  (`Alpha`, `Depth`) or missing buffer all do nothing.
+- A render with Auto Frame Advance on stopped at "Auto Frame Advance is on.
+  Turn off render display?" (Yes/No) before rendering, at Alert Level Low.
+  The render status tool could not say so, because the render monitor was
+  not the active render display.
+- Not tried: `SaveRenderPreset`, `LoadRenderSettings`, `SaveBufferSet`,
+  `SaveBufferSetPreset`, `LoadBufferSet`, `SyncBufferSet`, `RenderSelected`.
+  Not checked: the effect of `UnPreMultiplyAlpha` or `UseOutputPath` on
+  rendered files, and whether a custom buffer receives image data.
+
+Tools: `lw_get_scene_output`, `lw_set_scene_output`, `lw_add_custom_buffer`,
+`lw_remove_custom_buffer`.

@@ -30,9 +30,7 @@ session commands (see "Not worth wrapping"). The other 79 are:
   `SaveRenderPreset`, `SaveAlphaPrefix`, `SaveAlphaServer`,
   `SaveAnimationName`, `SaveAnimationServer`, `SaveRGBServer`,
   `SaveOptionsEnabled`, `SaveBufferSet`, `SaveBufferSetPreset`,
-  `LoadBufferSet`, `SyncBufferSet`, `AddCustomBuffer`,
-  `RemoveCustomBuffer`, the four `Multilayer*`, `UnPreMultiplyAlpha`,
-  `RenderSelected`.
+  `LoadBufferSet`, `SyncBufferSet`, `RenderSelected`.
 - **Motion, paths and coordinates:** `*Follow` and `*Transform` for Y, Z,
   H, P, B, SX, SY, SZ; `*ItemBlend` and `*ItemBlendMethod`;
   `RotationItemWorld`, `ScaleItemWorld`; the `Record*` limits;
@@ -98,8 +96,10 @@ buffer's render is saved (path, filename, format, save flag), and
 `lw_render_scene(auto_frame_advance=)` makes the files land. The old
 `SaveRGB`/`SaveAlpha`/`SaveAnimation` commands below did nothing in
 2019 and were replaced by the SDK's buffer set; see PLAN.md "Render
-output". Still open: Multi-Layer, Animation and extra buffers,
-`AddCustomBuffer`, render settings/preset files.
+output". Multi-Layer output, unpremultiply alpha and custom buffers have
+their own tools (PLAN.md "Render saving"). Not working: the old
+`SaveRGB`/`SaveAlpha` commands, animation output and `SaveRenderSettings`.
+Still untried: presets, buffer sets and `RenderSelected`.
 Lets a render actually land in a file of your choosing, which the
 render tools don't control yet.
 `SaveRGB`, `SaveRGBPrefix`, `SaveRGBServer`, `SaveAlpha`,

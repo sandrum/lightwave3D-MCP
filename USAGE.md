@@ -200,6 +200,10 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_render_scene(auto_frame_advance=)` | Render the full configured frame range. Pass `auto_frame_advance=True` first: with it off, the render stops after frame 0 waiting for a click. |
 | `lw_get_render_outputs()` | Read Render Properties > Output: every buffer's save flag, output path, filename, file format and colour space. |
 | `lw_set_render_output(buffer=, output_path=, filename=, file_format=, save=, use_preferences_output=)` | Set where a buffer's render is saved. `lw_render_scene` then writes the files; `lw_render_frame` never saves. |
+| `lw_get_scene_output()` | Read the scene's Multi-Layer output settings and the unpremultiply-alpha flag. |
+| `lw_set_scene_output(multilayer_enabled=, use_output_path=, multilayer_path=, multilayer_filename=, unpremultiply_alpha=)` | Set them and confirm from a saved copy of the scene. With Multi-Layer on, `lw_render_scene` writes one `.exr` per frame. |
+| `lw_add_custom_buffer(name)` | Add a custom render buffer. |
+| `lw_remove_custom_buffer(name)` | Remove a custom render buffer (built-in ones stay). |
 | `lw_abort_render()` | Abort an in-progress render. |
 | `lw_get_render_status()` | Get real render completion state and progress, not a time-based guess. |
 | `lw_set_render_globals(threads=, tile_size=)` | Set render thread count / tile size. |
@@ -749,6 +753,12 @@ this is distilled from.
   window after frame 0 and waits for a click. Empty strings put a path or
   format back to its default. Close Render Properties before writing: the
   open panel's behaviour wasn't tested.
+- **Multi-Layer output and custom buffers** - `lw_set_scene_output(...)`
+  sets the scene's Multi-Layer EXR output (confirmed by a two-frame render)
+  and `lw_add_custom_buffer(name)` adds a buffer to the list. With Auto Frame
+  Advance on and a render display set, a render can first ask "Turn off
+  render display?" (Yes/No, shown even at Alert Level Low); nothing renders
+  until someone answers.
 - **Colour space** - `lw_get_color_space()` /
   `lw_set_color_space(...)`, the Edit > General Options > CS tab.
   Commands from Cmd History; several don't match their labels (Picked

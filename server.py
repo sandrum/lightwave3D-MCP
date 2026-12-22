@@ -4168,6 +4168,155 @@ def lw_set_global_lens_flares(enabled: bool = None, intensity: float = None,
     return json.dumps({"result": {"sent": sent, "verified": True, "now": now}})
 
 
+
+# Output settings that live in the scene file (the old Output tab). Confirmed
+# live: MultiLayer* wrote two EXR files from a render.
+_SCENE_OUTPUT_LINES = {
+    "multilayer_enabled": ("MultilayerEnabled", "MultiLayerEnabled", "bool"),
+    "use_output_path": ("MultilayerUseOutputPath", "MultiLayerUseOutputPath", "bool"),
+    "multilayer_path": ("MultilayerPath", "MultiLayerPath", "text"),
+    "multilayer_filename": ("MultilayerFilename", "MultiLayerFilename", "text"),
+    "unpremultiply_alpha": ("UnPreMultiplyAlpha", "AlphaMode", "bool"),
+}
+
+
+def _parse_scene_output(text):
+    """The settings above from a saved scene's text. A line that is missing
+    means off / empty (AlphaMode is written only when unpremultiply is on)."""
+    lines = {}
+    for line in text.splitlines():
+        key, _sep, value = line.partition(" ")
+        lines.setdefault(key, value)
+    result = {}
+    for name, (_command, key, kind) in _SCENE_OUTPUT_LINES.items():
+        value = lines.get(key, "")
+        result[name] = value == "1" if kind == "bool" else value
+    return result
+
+
+@mcp.tool()
+def lw_get_scene_output() -> str:
+    """Read the scene's Multi-Layer output settings and unpremultiply-alpha
+    flag from a saved copy of the scene (needs LightWave on this machine):
+    multilayer_enabled, use_output_path, multilayer_path,
+    multilayer_filename, unpremultiply_alpha. Per-buffer output settings are
+    lw_get_render_outputs, a separate thing."""
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"error": why})
+    return json.dumps({"result": _parse_scene_output(text)})
+
+
+@mcp.tool()
+def lw_set_scene_output(multilayer_enabled: bool = None, use_output_path: bool = None,
+                        multilayer_path: str = None, multilayer_filename: str = None,
+                        unpremultiply_alpha: bool = None) -> str:
+    """Set the scene's Multi-Layer (EXR) output and the unpremultiply-alpha
+    flag, then confirm from a saved copy of the scene. With
+    multilayer_enabled on, a scene render (lw_render_scene) writes one .exr
+    per frame into `multilayer_path` (confirmed live: two frames, two files).
+    `multilayer_filename` is a prefix: Layout adds the frame number
+    (`x_000.exr`); a `###` in it is kept as text. Spaces are fine in both.
+    `use_output_path` is MultilayerUseOutputPath; which folder it selects
+    when on was not checked with a render (the live render had it off).
+    unpremultiply_alpha (UnPreMultiplyAlpha) is stored in the scene; its
+    effect on rendered files was not checked.
+
+    An empty string can't be sent (the command would be bare), so a path or
+    filename can be changed but not cleared here.
+
+    NOT wrapped, because nothing happened: SaveRGB / SaveAlpha and their
+    prefixes and servers (no change to the scene), SaveRenderSettings
+    (ignored, no file). SaveAnimationName / SaveAnimationServer are written to
+    the scene but a render produced no animation file. Per-buffer outputs are
+    lw_set_render_output."""
+    given = {name: value for name, value in (
+        ("multilayer_enabled", multilayer_enabled), ("use_output_path", use_output_path),
+        ("multilayer_path", multilayer_path), ("multilayer_filename", multilayer_filename),
+        ("unpremultiply_alpha", unpremultiply_alpha)) if value is not None}
+    if not given:
+        return json.dumps({"error": "nothing to set"})
+    for name, value in given.items():
+        if _SCENE_OUTPUT_LINES[name][2] == "bool":
+            if not isinstance(value, bool):
+                return json.dumps({"error": "%s takes true or false" % name})
+        elif not isinstance(value, str) or not value.strip() or "\n" in value:
+            return json.dumps({"error": "%s must be a non-empty single line" % name})
+    if "multilayer_path" in given and not _is_abs_path(given["multilayer_path"]):
+        return json.dumps({"error": "multilayer_path must be an absolute folder path"})
+    sent = []
+    try:
+        lw = _layout()
+        for name, value in given.items():
+            command = _SCENE_OUTPUT_LINES[name][0]
+            argument = str(int(value)) if isinstance(value, bool) else value
+            lw._send_command(command, [argument])
+            sent.append("%s %s" % (command, argument))
+            time.sleep(0.5)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc), "sent": sent})
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"result": {"sent": sent, "verified": False, "note": why}})
+    now = _parse_scene_output(text)
+    wrong = {name: now[name] for name, value in given.items() if now[name] != value}
+    if wrong:
+        return json.dumps({"error": "sent, but the saved scene reads %s" % wrong,
+                           "sent": sent})
+    return json.dumps({"result": {"sent": sent, "verified": True, "now": now}})
+
+
+def _buffer_names():
+    """The render buffer names, or None if the read path did not answer."""
+    reply = _query("get_render_outputs", timeout=8.0).get("result")
+    if not isinstance(reply, dict) or "buffers" not in reply:
+        return None
+    return [b.get("name") for b in reply["buffers"]]
+
+
+def _custom_buffer(name, command, want_present):
+    if not isinstance(name, str) or not name.strip() or "\n" in name:
+        return json.dumps({"error": "name must be a non-empty single line"})
+    before = _buffer_names()
+    if before is None:
+        return json.dumps({"error": "could not read the buffer list"})
+    if want_present and name in before:
+        return json.dumps({"error": "there is already a buffer named %r" % name})
+    if not want_present and name not in before:
+        return json.dumps({"error": "there is no buffer named %r" % name})
+    try:
+        _layout()._send_command(command, [name])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    time.sleep(1.0)
+    after = _buffer_names()
+    if after is None:
+        return json.dumps({"result": {"sent": command, "verified": False}})
+    if (name in after) != want_present:
+        return json.dumps({"error": "sent %s, but the buffer list did not change%s" % (
+            command, "" if want_present else " (built-in buffers cannot be removed)")})
+    return json.dumps({"result": {"sent": command, "verified": True, "buffers": len(after)}})
+
+
+@mcp.tool()
+def lw_add_custom_buffer(name: str) -> str:
+    """Add a custom render buffer (AddCustomBuffer) and confirm it appears in
+    the buffer list lw_get_render_outputs reads. A name already in use is
+    refused. Spaces are fine. Confirmed live: it is listed (not rendered, not
+    saved by default; set its output with lw_set_render_output) and saved in
+    the scene. Whether a custom buffer receives any image data was not
+    tested."""
+    return _custom_buffer(name, "AddCustomBuffer", True)
+
+
+@mcp.tool()
+def lw_remove_custom_buffer(name: str) -> str:
+    """Remove a custom render buffer (RemoveCustomBuffer), confirmed in the
+    buffer list. Layout ignores the command for built-in buffers (tried with
+    Alpha and Depth), and the tool then reports that nothing changed."""
+    return _custom_buffer(name, "RemoveCustomBuffer", False)
+
+
 _MAX_UNDO_STEPS = 50
 
 
@@ -6229,7 +6378,12 @@ def lw_render_scene(auto_frame_advance: bool = None) -> str:
     `auto_frame_advance=True` to turn it on first (AutoFrameAdvance 1, a
     setting that stays on); False turns it off. Left as None, the
     setting isn't touched. Where the frames are saved is set with
-    lw_set_render_output."""
+    lw_set_render_output.
+
+    With Auto Frame Advance on and Layout's render display set, a
+    "Turn off render display?" Yes/No dialog can appear before the render
+    starts (seen live, at Alert Level Low too); nothing renders until it is
+    answered."""
     try:
         lw = _layout()
         if auto_frame_advance is not None:
