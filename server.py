@@ -3791,6 +3791,383 @@ def lw_save_config(filename: str) -> str:
     return json.dumps({"result": {"sent": "SaveConfig 0", "file": report}})
 
 
+
+# Lens flares. Layout saves a light's flare settings as plain lines in its block
+# of the scene file, which is the only way to read them. LensFlareOptions and
+# LensFlareFade are bit masks; every bit and command below was confirmed live.
+_FLARE_SWITCHES = {   # name -> (command, scene line, bit)
+    "central_glow": ("FlareCentralGlow", "LensFlareOptions", 1),
+    "central_ring": ("FlareCentralRing", "LensFlareOptions", 2),
+    "random_streaks": ("FlareStreaksRandom", "LensFlareOptions", 8),
+    "reflections": ("FlareLensReflections", "LensFlareOptions", 16),
+    "red_outer_glow": ("FlareRedOuterGlow", "LensFlareOptions", 32),
+    "anamorphic_distortion": ("FlareAnamorphicDistortion", "LensFlareOptions", 64),
+    "streaks_anamorphic": ("FlareStreaksAnamorphic", "LensFlareOptions", 128),
+    "streaks_off_screen": ("FlareStreaksOffScreen", "LensFlareOptions", 256),
+    "glow_behind_object": ("FlareGlowBehindObject", "LensFlareOptions", 512),
+    "fade_with_distance": ("FlareFadeWithDistance", "LensFlareFade", 2),
+    "fade_off_screen": ("FlareFadeOffScreen", "LensFlareFade", 4),
+    "fade_behind_objects": ("FlareFadeBehindObjects", "LensFlareFade", 8),
+    "fade_in_fog": ("FlareFadeInFog", "LensFlareFade", 16),
+}
+_FLARE_STAR_BIT = 4   # LensFlareOptions bit set while a star filter is chosen
+# name -> (command, scene line, low, high, switch it needs or None)
+_FLARE_VALUES = {
+    "intensity": ("SetFlareIntensity", "FlareIntensity", 0, None, None),
+    "dissolve": ("FlareDissolve", "FlareDissolve", 0, 1, None),
+    "nominal_distance": ("FlareFadeNominalDistance", "FlareNominalDistance", 0, None,
+                         "fade_with_distance"),
+    "distortion_amount": ("FlareAnamorphicDistortionAmount", "FlareDistortFactor", 0, None,
+                          "anamorphic_distortion"),
+    "ring_size": ("FlareRingSize", "FlareRingSize", 0, None, "central_ring"),
+    "streak_rotation": ("FlareStreaksRotation", "FlareRotationAngle", None, None, None),
+    "streak_intensity": ("FlareStreaksIntensity", "FlareRandStreakInt", 0, None, "random_streaks"),
+    "streak_density": ("FlareStreaksDensity", "FlareRandStreakDens", 0, None, "random_streaks"),
+    "streak_sharpness": ("FlareStreaksSharpness", "FlareRandStreakSharp", 0, None,
+                         "random_streaks"),
+}
+_FLARE_ELEMENT_COUNT = 16
+
+
+def _flare_block(text, light):
+    """The lines of one light's block (LightName to the next item), or None."""
+    lines = text.splitlines()
+    for start, line in enumerate(lines):
+        if line == "LightName %s" % light:
+            end = start + 1
+            while end < len(lines) and not lines[end].startswith(
+                    ("LightName ", "AddLight ", "AddCamera", "CameraName ")):
+                end += 1
+            return lines[start:end]
+    return None
+
+
+def _parse_flare_scene(text):
+    """The scene-wide flare settings: the 16 reflection elements and the
+    polygon element shape. Layout writes them once, after the last light."""
+    elements, shape = [], 0
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 7 and parts[0] == "ElementDefinition":
+            elements.append({"element": len(elements), "type": int(float(parts[1])),
+                             "position": float(parts[2]), "size": float(parts[3]),
+                             "color": [float(v) for v in parts[4:7]]})
+        elif len(parts) == 2 and parts[0] == "PolygonalElementShape":
+            shape = int(float(parts[1]))
+    return {"elements": elements or None, "element_shape": shape}
+
+
+def _parse_flare(block):
+    """A light block's own flare settings. A value the file leaves out (its
+    switch is off, or it is at the default) reads as None, 0 or a default."""
+    fields = {}
+    for line in block:
+        parts = line.split()
+        if parts:
+            fields[parts[0]] = parts[1:]
+
+    def number(key, default=None):
+        try:
+            return float(fields[key][0])
+        except (KeyError, IndexError, ValueError):
+            return default
+
+    options = int(number("LensFlareOptions", 0))
+    fade = int(number("LensFlareFade", 0))
+    mask = {"LensFlareOptions": options, "LensFlareFade": fade}
+    result = {
+        "enabled": bool(number("LensFlare", 0)),
+        "switches": {name: bool(mask[key] & bit)
+                     for name, (_c, key, bit) in _FLARE_SWITCHES.items()},
+        "star_filter": int(number("FlareStarFilter", 0)),
+        "ring_color": ([float(v) for v in fields["FlareRingColor"]]
+                       if "FlareRingColor" in fields else None),
+    }
+    for name, (_c, key, _lo, _hi, _switch) in _FLARE_VALUES.items():
+        result[name] = number(key, 0.0 if name == "streak_rotation" else None)
+    return result
+
+
+def _read_flare(light):
+    """(settings, None) or (None, reason)."""
+    if str(light).isdigit():
+        return None, "give the light's name, not an ID"
+    text, why = _scene_text()
+    if text is None:
+        return None, why
+    block = _flare_block(text, light)
+    if block is None:
+        return None, "there is no light named %r" % light
+    return _parse_flare(block), None
+
+
+def _read_flare_scene():
+    text, why = _scene_text()
+    if text is None:
+        return None, why
+    return _parse_flare_scene(text), None
+
+
+def _close(a, b):
+    """Equal as LightWave writes numbers (colours to 4 places)."""
+    return a is not None and abs(a - b) <= max(1e-3, abs(b) * 1e-4)
+
+
+def _select_light_for_flare(light):
+    item_id, id_resp = _resolve_item_id(light)
+    if item_id is None:
+        return None, json.dumps({"error": "could not resolve light", "detail": id_resp})
+    lw = _layout()
+    lw.SelectItem(item_id)
+    time.sleep(0.5)
+    return lw, None
+
+
+@mcp.tool()
+def lw_get_lens_flare(light: str) -> str:
+    """Read one light's lens flare settings from a saved copy of the scene
+    (needs LightWave on this machine). `light` is the light's NAME. Returns
+    `enabled` (the light's LensFlare switch, set with lw_set_light_flag),
+    `switches`, intensity, dissolve (0-1), ring_color, star_filter (0 = off)
+    and the other values, plus `scene`: the scene-wide `element_shape`
+    (0 = the default, 5-8 = polygon) and `elements` (the 16 reflection
+    elements, shared by every light). A value is None when the file leaves it
+    out: ring, random-streak, nominal-distance and distortion values are
+    written only while their switch is on; `elements` is None until one
+    element has been edited."""
+    if str(light).isdigit():
+        return json.dumps({"error": "give the light's name, not an ID"})
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"error": why})
+    block = _flare_block(text, light)
+    if block is None:
+        return json.dumps({"error": "there is no light named %r" % light})
+    return json.dumps({"result": dict(_parse_flare(block), scene=_parse_flare_scene(text))})
+
+
+@mcp.tool()
+def lw_set_lens_flare(light: str, switches: dict = None, intensity: float = None,
+                      dissolve: float = None, nominal_distance: float = None,
+                      distortion_amount: float = None, ring_size: float = None,
+                      ring_color: list = None, star_filter: int = None,
+                      streak_rotation: float = None, streak_intensity: float = None,
+                      streak_density: float = None, streak_sharpness: float = None) -> str:
+    """Set one light's lens flare options, then confirm them from a saved copy
+    of the scene. `light` is the light's NAME. Turn the flare itself on with
+    lw_set_light_flag(light, "lens_flare", True); values set while it is off
+    are still kept.
+
+    `switches` is {name: true/false} from: central_glow, central_ring,
+    random_streaks, reflections, red_outer_glow, anamorphic_distortion,
+    streaks_anamorphic, streaks_off_screen, glow_behind_object,
+    fade_with_distance, fade_off_screen, fade_behind_objects, fade_in_fog.
+    These commands are toggles, so each is sent only when the light differs.
+
+    intensity (SetFlareIntensity, 1.0 = 100%) and dissolve (0-1),
+    ring_color [r, g, b] 0-1, star_filter (FlareStreaksStarFilter, 0 = off,
+    1, 2, 5, 9 and 13 seen) and streak_rotation (degrees). The element
+    shape is scene-wide: lw_set_global_lens_flares. nominal_distance needs fade_with_distance, distortion_amount
+    needs anamorphic_distortion, ring_size and ring_color need central_ring,
+    and streak_intensity / density / sharpness need random_streaks: Layout
+    ignores them or leaves them out while the switch is off. A switch given in
+    the same call counts.
+
+    Confirmed live: every command changed its own line (or bit) in the saved
+    scene. FlareOptions (opens the panel) is not wrapped."""
+    wanted = dict(switches or {})
+    for name, state in wanted.items():
+        if name not in _FLARE_SWITCHES:
+            return json.dumps({"error": "switches must be from: " + ", ".join(_FLARE_SWITCHES)})
+        if not isinstance(state, bool):
+            return json.dumps({"error": "switch %s takes true or false" % name})
+    values = {"intensity": intensity, "dissolve": dissolve, "nominal_distance": nominal_distance,
+              "distortion_amount": distortion_amount, "ring_size": ring_size,
+              "streak_rotation": streak_rotation, "streak_intensity": streak_intensity,
+              "streak_density": streak_density, "streak_sharpness": streak_sharpness}
+    values = {name: v for name, v in values.items() if v is not None}
+    for name, v in values.items():
+        _c, _k, low, high, _s = _FLARE_VALUES[name]
+        if not _number(v, low, high):
+            limits = "0 to 1" if high == 1 else "0 or more" if low == 0 else "a number"
+            return json.dumps({"error": "%s must be %s" % (name, limits)})
+    if ring_color is not None and (not isinstance(ring_color, (list, tuple)) or len(ring_color) != 3
+                                   or not all(_number(v, 0, 1) for v in ring_color)):
+        return json.dumps({"error": "ring_color must be three numbers from 0 to 1"})
+    if star_filter is not None and (isinstance(star_filter, bool) or not isinstance(star_filter, int)
+                                    or star_filter < 0):
+        return json.dumps({"error": "star_filter must be a whole number, 0 (off) or more"})
+    if not (wanted or values or ring_color is not None or star_filter is not None):
+        return json.dumps({"error": "nothing to set"})
+
+    before, why = _read_flare(light)
+    if before is None:
+        return json.dumps({"error": why})
+    final = dict(before["switches"], **wanted)
+    needs = {name: _FLARE_VALUES[name][4] for name in values}
+    if ring_color is not None:
+        needs["ring_color"] = "central_ring"
+    for name, switch in needs.items():
+        if switch and not final[switch]:
+            return json.dumps({"error": "%s only applies while %s is on; pass "
+                                        "switches={\"%s\": true} too" % (name, switch, switch)})
+
+    sent = []
+    try:
+        lw, problem = _select_light_for_flare(light)
+        if problem:
+            return problem
+
+        def send(command, *args):
+            lw._send_command(command, [str(a) for a in args])
+            sent.append(" ".join([command] + [str(a) for a in args]))
+            time.sleep(0.4)
+
+        for name, state in wanted.items():   # switches first: values depend on them
+            if before["switches"][name] != state:
+                send(_FLARE_SWITCHES[name][0])
+        for name, v in values.items():
+            send(_FLARE_VALUES[name][0], v)
+        if ring_color is not None:
+            send("FlareRingColor", *ring_color)
+        if star_filter is not None:
+            send("FlareStreaksStarFilter", star_filter)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc), "sent": sent})
+
+    now, why = _read_flare(light)
+    if now is None:
+        return json.dumps({"result": {"sent": sent, "verified": False, "note": why}})
+    wrong = {name: now["switches"][name] for name, state in wanted.items()
+             if now["switches"][name] != state}
+    wrong.update({name: now[name] for name, v in values.items() if not _close(now[name], v)})
+    if ring_color is not None and not (now["ring_color"] and all(
+            _close(a, b) for a, b in zip(now["ring_color"], ring_color))):
+        wrong["ring_color"] = now["ring_color"]
+    if star_filter is not None and now["star_filter"] != star_filter:
+        wrong["star_filter"] = now["star_filter"]
+    if wrong:
+        return json.dumps({"error": "sent, but the saved scene reads %s" % wrong,
+                           "sent": sent, "flare": now})
+    return json.dumps({"result": {"sent": sent, "verified": True, "flare": now}})
+
+
+@mcp.tool()
+def lw_set_lens_flare_element(element: int, element_type: int = None, position: float = None,
+                              size: float = None, color: list = None) -> str:
+    """Set one of the 16 lens reflection elements (`element` 0-15, the order
+    lw_get_lens_flare lists them under `scene`), then confirm from a saved
+    copy of the scene. The elements are SCENE-WIDE: every light with its
+    reflections switch on uses the same ones (confirmed live: edits applied
+    with either light selected, one with reflections off). element_type 0-8
+    (FlareLensElementType; higher values are clamped to 8; the names behind the
+    numbers are not known), position, size (both numbers) and color [r, g, b]
+    0-1."""
+    if isinstance(element, bool) or not isinstance(element, int) \
+            or not 0 <= element < _FLARE_ELEMENT_COUNT:
+        return json.dumps({"error": "element must be a whole number from 0 to 15"})
+    if element_type is not None and (isinstance(element_type, bool)
+                                     or not isinstance(element_type, int)
+                                     or not 0 <= element_type <= 8):
+        return json.dumps({"error": "element_type must be a whole number from 0 to 8"})
+    for name, v in (("position", position), ("size", size)):
+        if v is not None and not _number(v, 0 if name == "size" else None):
+            return json.dumps({"error": "%s must be a number%s"
+                                        % (name, ", 0 or more" if name == "size" else "")})
+    if color is not None and (not isinstance(color, (list, tuple)) or len(color) != 3
+                              or not all(_number(v, 0, 1) for v in color)):
+        return json.dumps({"error": "color must be three numbers from 0 to 1"})
+    if element_type is None and position is None and size is None and color is None:
+        return json.dumps({"error": "nothing to set"})
+    sent = []
+    try:
+        lw = _layout()
+
+        def send(command, *args):
+            lw._send_command(command, [str(a) for a in args])
+            sent.append(" ".join([command] + [str(a) for a in args]))
+            time.sleep(0.4)
+
+        if element_type is not None:
+            send("FlareLensElementType", element, element_type)
+        if position is not None:
+            send("FlareLensElementPosition", element, position)
+        if size is not None:
+            send("FlareLensElementSize", element, size)
+        if color is not None:
+            send("FlareLensElementColor", element, *color)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc), "sent": sent})
+    now, why = _read_flare_scene()
+    if now is None or not now["elements"] or element >= len(now["elements"]):
+        return json.dumps({"result": {"sent": sent, "verified": False,
+                                      "note": why or "the element is not in the saved scene"}})
+    got = now["elements"][element]
+    wrong = {}
+    if element_type is not None and got["type"] != element_type:
+        wrong["type"] = got["type"]
+    for name, v in (("position", position), ("size", size)):
+        if v is not None and not _close(got[name], v):
+            wrong[name] = got[name]
+    if color is not None and not all(_close(a, b) for a, b in zip(got["color"], color)):
+        wrong["color"] = got["color"]
+    if wrong:
+        return json.dumps({"error": "sent, but the saved scene reads %s" % wrong,
+                           "sent": sent, "element": got})
+    return json.dumps({"result": {"sent": sent, "verified": True, "element": got}})
+
+
+@mcp.tool()
+def lw_set_global_lens_flares(enabled: bool = None, intensity: float = None,
+                              element_shape: int = None) -> str:
+    """The scene-wide lens flare settings: `enabled` (EnableLensFlares),
+    `intensity` (GlobalLensFlareIntensity, 1.0 = 100%) and `element_shape`
+    (FlareLensElementShape: 0 = default, 5-8 = polygon; 1-4 and 12 read back
+    as the default, so they are refused), confirmed from a saved copy of the
+    scene. The file writes only non-default values, so a missing line means
+    enabled, 1.0 and the default shape. lw_get_render_globals also reports the
+    first two."""
+    if enabled is None and intensity is None and element_shape is None:
+        return json.dumps({"error": "give enabled, intensity and/or element_shape"})
+    if element_shape is not None and (isinstance(element_shape, bool)
+                                      or element_shape not in (0, 5, 6, 7, 8)):
+        return json.dumps({"error": "element_shape must be 0 (default), 5, 6, 7 or 8"})
+    if enabled is not None and not isinstance(enabled, bool):
+        return json.dumps({"error": "enabled takes true or false"})
+    if intensity is not None and not _number(intensity, 0):
+        return json.dumps({"error": "intensity must be 0 or more"})
+    sent = []
+    try:
+        lw = _layout()
+        if enabled is not None:
+            lw._send_command("EnableLensFlares", [str(int(enabled))])
+            sent.append("EnableLensFlares %d" % enabled)
+            time.sleep(0.4)
+        if intensity is not None:
+            lw._send_command("GlobalLensFlareIntensity", [str(intensity)])
+            sent.append("GlobalLensFlareIntensity %s" % intensity)
+            time.sleep(0.4)
+        if element_shape is not None:
+            lw._send_command("FlareLensElementShape", [str(element_shape)])
+            sent.append("FlareLensElementShape %d" % element_shape)
+            time.sleep(0.4)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc), "sent": sent})
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"result": {"sent": sent, "verified": False, "note": why}})
+    lines = dict(line.split(None, 1) for line in text.splitlines()
+                 if line.startswith(("EnableLensFlares ", "GlobalFlareIntensity ")))
+    now = {"enabled": lines.get("EnableLensFlares", "1") != "0",
+           "intensity": float(lines.get("GlobalFlareIntensity", 1.0)),
+           "element_shape": _parse_flare_scene(text)["element_shape"]}
+    if (enabled is not None and now["enabled"] != enabled) or \
+            (intensity is not None and not _close(now["intensity"], intensity)) or \
+            (element_shape is not None and now["element_shape"] != element_shape):
+        return json.dumps({"error": "sent, but the saved scene reads %s" % now, "sent": sent})
+    return json.dumps({"result": {"sent": sent, "verified": True, "now": now}})
+
+
 _MAX_UNDO_STEPS = 50
 
 

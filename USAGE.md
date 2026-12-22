@@ -88,6 +88,10 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_clone_item(item, count=)` | Clone an object; reports the new names. |
 | `lw_rename_item(item, new_name)` | Rename an object, light, camera or bone (bones by numeric ID). |
 | `lw_set_light_type(light, light_type)` | Change a light between distant, point, spot, linear and area. |
+| `lw_get_lens_flare(light)` | Read a light's lens flare settings (switches, intensity, ring, streaks...) and the scene-wide elements and element shape, from a saved scene copy. |
+| `lw_set_lens_flare(light, switches=, intensity=, ...)` | Set a light's flare options and confirm them. Ring, random-streak, nominal-distance and distortion values need their switch on. |
+| `lw_set_lens_flare_element(element, element_type=, position=, size=, color=)` | Set one of the 16 reflection elements. Scene-wide: all lights share them. |
+| `lw_set_global_lens_flares(enabled=, intensity=, element_shape=)` | Scene-wide flare on/off, intensity and polygon element shape. |
 | `lw_get_preferences()` | Read six Layout preferences (legacy-scene protection, multithreaded mesh evaluation, image cache on/size, autosave objects/scene) from a saved config. |
 | `lw_set_preference(name, value)` | Set one of those and confirm it from the config. `image_cache_max` needs the cache on. Preferences stay changed for the session: put a value back after a test. |
 | `lw_save_config(filename)` | Save a copy of Layout's configuration (the main file plus `.keys.cfg` and `.menus.cfg` beside it). Never over an existing file. |
@@ -492,6 +496,11 @@ this is distilled from.
   crashed Layout** (reproduced on a fresh scene) and one after `lw_add_node` did too;
   both are SDK writes made by the ring. The tools refuse after a surface or
   node-graph edit unless `force=true`; save the scene before forcing it.
+- **Lens flares** - turn a light's flare on with `lw_set_light_flag(light,
+  "lens_flare", True)`, then use `lw_set_lens_flare`. Layout saves the settings as
+  lines in the scene file, which is how they are read and confirmed. The 16
+  reflection elements and the element shape are shared by every light in the scene.
+  `FlareOptions` (opens the panel) is not wrapped.
 - **Preferences** - `SaveConfig 0 "<file>"` writes the live preferences to a text
   file (plus keys and menus configs beside it); the tools read and confirm settings
   from it without touching your own config files. The no-argument `AutoSaveObj` and

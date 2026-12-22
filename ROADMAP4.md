@@ -155,7 +155,7 @@ bump/displacement/subdivision order commands, `PolygonSize` and
 Done: `lw_get_light_properties`, `lw_set_light_properties`,
 `lw_set_light_flag` (PLAN.md "Light properties"). Not done: light
 nodes load/save, `ProjectionImage`, the buffer-group commands,
-`SaveLight`, the rest of the `Flare*` family; the shadow map and
+`SaveLight`; the shadow map and
 `LightSamples` commands have no readable effect, and
 `DoubleSidedAreaLights`/`AffectCaustics` don't exist in 2019.1.5.
 Original list:
@@ -168,9 +168,10 @@ Original list:
   `SelectLightBufferGroupMembers`, `SaveLight`.
 - Light nodes: `LightUseNodes`, `LightLoadNodes`, `LightSaveNodes`.
   The node tools work on surfaces only, so this could extend them to lights.
-- Lens flares: `EnableLensFlares`, `LensFlare`, `FlareOptions`,
-  `SetFlareIntensity` and about 30 more `Flare*` commands. They're a
-  self-contained block, and lower priority.
+- Lens flares: DONE (`lw_get_lens_flare`, `lw_set_lens_flare`,
+  `lw_set_lens_flare_element`, `lw_set_global_lens_flares`; `LensFlare` is
+  `lw_set_light_flag`). Not wrapped: `FlareOptions` (opens the panel). See
+  PLAN.md "Lens flares".
 
 ### 6. Camera properties - medium (mostly done)
 Done: `lw_get_camera_properties`, `lw_set_camera_properties`,

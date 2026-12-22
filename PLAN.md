@@ -3920,6 +3920,60 @@ locks (no command found), `*Controller` with a target actually assigned. The
 test null was deleted afterwards and Alert Level put back to Medium.
 
 
+## Lens flares (ROADMAP4.md category 5, rest)
+
+Flare settings have no reader, but `SaveSceneCopy` writes them as plain lines, so
+each command was sent on its own and the scene copy diffed (Alert Level Low, the
+default light, then a second point light). No command opened a dialog, including
+the argument-less toggles.
+
+Per light, in the light's block:
+
+| Command | Line | Notes |
+| --- | --- | --- |
+| `LensFlare` | `LensFlare 0/1` | toggle (already `lw_set_light_flag`) |
+| `SetFlareIntensity` / `FlareDissolve` | `FlareIntensity` / `FlareDissolve` | dissolve clamps to 1; kept when sent with the flare off |
+| `FlareStreaksStarFilter n` | `FlareStarFilter n` + bit 4 of `LensFlareOptions` | 0 removes both; 1, 2, 5, 9, 13 stored |
+| `FlareRingSize` / `FlareRingColor` | `FlareRingSize` / `FlareRingColor` | written only while the central ring is on; size clamps at 0 |
+| `FlareStreaksRotation` | `FlareRotationAngle` | |
+| `FlareStreaksIntensity` / `Density` / `Sharpness` | `FlareRandStreakInt` / `Dens` / `Sharp` | written only while random streaks is on |
+| `FlareFadeNominalDistance` | `FlareNominalDistance` | ignored while fade-with-distance is off |
+| `FlareAnamorphicDistortionAmount` | `FlareDistortFactor` | ignored while anamorphic distortion is off (1.77 appears when switched on) |
+
+Bits (toggles), all confirmed by switching on and off again:
+
+- `LensFlareOptions` (11 by default): 1 `FlareCentralGlow`, 2 `FlareCentralRing`,
+  4 star filter chosen, 8 `FlareStreaksRandom`, 16 `FlareLensReflections`,
+  32 `FlareRedOuterGlow`, 64 `FlareAnamorphicDistortion`,
+  128 `FlareStreaksAnamorphic`, 256 `FlareStreaksOffScreen`,
+  512 `FlareGlowBehindObject`.
+- `LensFlareFade` (4 by default): 2 `FlareFadeWithDistance`,
+  4 `FlareFadeOffScreen`, 8 `FlareFadeBehindObjects`, 16 `FlareFadeInFog`.
+
+**Scene-wide**, written once after the last light (blank-line separated):
+
+- `ReflectionElements 16` and 16 `ElementDefinition type position size r g b`
+  lines, set by `FlareLensElementType/Position/Size/Color element ...` (element
+  0-15; 16 ignored; type clamps to 8). They appear after the first element is
+  edited.
+- `PolygonalElementShape n`, set by `FlareLensElementShape`: 5, 6, 7, 8 are
+  written; 0-4 and 12 leave no line (the default).
+- `EnableLensFlares 0` and `GlobalFlareIntensity x`, written only when not the
+  default (`EnableLensFlares`, `GlobalLensFlareIntensity`).
+
+Mistake: with only one light in the scene, the element lines looked like part of
+that light's block, and the first version of the tools took a light for the element
+and shape commands. A second light showed one shared section; editing with either
+light selected (one with reflections off) changed it. The tools now treat them as
+scene settings.
+
+Shipped: `lw_get_lens_flare`, `lw_set_lens_flare`, `lw_set_lens_flare_element`,
+`lw_set_global_lens_flares`, each confirmed from a fresh scene copy, with two
+lights checked for independence. Not wrapped: `FlareOptions` (opens the panel).
+Not verified visually: the settings are confirmed in the scene file, not by a
+render.
+
+
 ## Preferences (ROADMAP4.md category 14, rest)
 
 The preference commands have no reader, but `SaveConfig 0 "<file>"` writes
