@@ -63,9 +63,6 @@ Cmd History check.
 
 ## Open items carried over
 
-- **Envelope on an unanimated node input** (ROADMAP3 #11 follow-up).
-  `AddEnvelope`/`RemoveEnvelope` work for item settings (PLAN.md
-  "Envelopes on settings"); node inputs have not been tried.
 - **Dynamics survey** (ROADMAP3 "Not investigated this pass"). The full
   command list has no HardFX/SoftFX/ParticleFX commands. Those are
   plug-ins, so the route to them would be the server commands under
@@ -141,7 +138,9 @@ motion file (`lw_get_curves`, `lw_set_curve`, PLAN.md "Animation curves"), so
 `SetTCB` isn't needed. Envelopes on light, camera and object settings are
 done (`lw_add_envelope`, `lw_remove_envelope`, `lw_set_envelope_key`,
 `lw_delete_envelope_key`, PLAN.md "Envelopes on settings" and "Envelope
-channel names"; scene-wide envelopes can't be keyed yet). Path alignment and
+channel names"; scene-wide envelopes can't be keyed yet). Surface node inputs
+can be animated too (`lw_set_node_envelope`, `lw_remove_node_envelope`, PLAN.md
+"Surface node envelopes"). Path alignment and
 splines are done (`lw_set_path_alignment`, `lw_set_spline`,
 `lw_set_spline_shape`, PLAN.md "Motion path settings"). "Same As Item" is
 done (`lw_set_same_as_item`, PLAN.md "Same As Item"). Still open below: the
@@ -369,10 +368,9 @@ Without Modeler reads, a result can only be checked by saving the
    directed to a file yet.
 2. `AutoConfirm`/`AlertLevel` (category 12). It's quick, and a win
    would reduce dialog trouble everywhere.
-3. `AddEnvelope` for the open node-input item (category 3).
-4. Item management and selection (category 2).
-5. Animation and motion (the rest of category 3).
-6. Object, light and camera properties (categories 4-6), done the same
+3. Item management and selection (category 2).
+4. Animation and motion (the rest of category 3).
+5. Object, light and camera properties (categories 4-6), done the same
    way as `lw_set_camera`/`lw_set_light`.
-7. Plug-ins and servers (category 9), which also answers the dynamics
+6. Plug-ins and servers (category 9), which also answers the dynamics
    question.

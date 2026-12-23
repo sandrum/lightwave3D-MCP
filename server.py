@@ -6068,6 +6068,9 @@ def lw_save_object(name: str, filename: str) -> str:
     "current object" the same way several other single-argument
     commands in this connector do (see lw_set_keyframe).
 
+    SaveObject also renames the object in the scene after the file (seen
+    live); to write a copy and leave the object alone, use lw_export_object.
+
     KNOWN LIMITATION, confirmed live, not yet solved: for a real
     multi-layer object loaded via lw_load_object, SelectItem(name)
     does NOT reliably switch the current object - unlike every other
@@ -6527,8 +6530,8 @@ def lw_get_node_channel(surface: str = "CONNECTOR", node: str = "Principled BSDF
     surface's own top-level channel group; one nextGroup() hop reaches a
     "Nodes" container; a second nextGroup() hop within "Nodes", matched
     by name, reaches the specific node's own group; nextChannel() within
-    THAT group finds the parameter - but ONLY once a human (or a future
-    write tool) has explicitly added an envelope to it. An un-enveloped
+    THAT group finds the parameter - but only once the input has an envelope
+    (lw_set_node_envelope, or its "E" button). An un-enveloped
     parameter's group has zero channels (confirmed live: not a crash,
     legitimately empty), and the exact same parameter appears the
     instant an envelope is added. Once found, channelEnvelope()/

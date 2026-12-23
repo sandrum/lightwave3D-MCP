@@ -4779,7 +4779,7 @@ item, with the channel name the Scene Editor shows. All below checked live.
   held the previous value until its own frame.
 - `RemoveEnvelope` asked for no confirmation at Alert Level Low or Medium, and
   the setting kept the value of the current frame.
-- Not tried: `AddEnvelope` for surface or node inputs; Undo after these key
+- Surface node inputs are covered in "Surface node envelopes". Not tried: Undo after these key
   writes (an Undo after another SDK write crashed Layout); `lw_set_curve`
   settings such as tangents on these channels, which are not in motion files.
 
@@ -4888,3 +4888,38 @@ world sent with no source are not saved, but apply once a source is set.
 `lw_set_same_as_item` refuses a source that already copies the item, directly or
 through others. What Layout does with such a loop was not tried.
 \n
+
+
+## Surface node envelopes (ROADMAP4.md category 3)
+
+`AddEnvelope` acts on the selected item, so it can't reach a surface, and the
+SDK hands a node input's envelope functions only to the node's own plug-in.
+The envelopes are in the node graph the ring already saves and loads: not in
+the input's `{ Attr }` value (see "Animated node inputs"), but in an
+`{ Envelopes }` block beside it, one `{ EnvelopeData { Envelope ... } }` per
+part (three for a colour), with the same `Key` and `Behaviors` lines as a
+motion file. The same data is in saved object files (`ENVS`), which is where it
+was first seen, after an `E` button was clicked by hand.
+
+Confirmed live on a Principled BSDF, loading the edited text into an existing
+surface:
+
+- Adding, replacing and removing envelopes works, for a single value and a
+  colour. Leaving the block out removes the envelope.
+- Setting another input, and adding or removing a node, kept the envelopes.
+- A colour keyed red at frame 0 and blue at frame 30 rendered red and blue. (The
+  first render stopped at a Warning window about the render display; it rendered
+  after OK.)
+- `lw_set_node_key` and `lw_delete_node_key` work on envelopes made this way.
+- A saved copy of the object kept the envelopes and reloaded with the same
+  keys. Surfaces are stored in the object file, so a scene save alone does not
+  keep them.
+- It all worked with the Surface Editor open.
+
+Tools: `lw_set_node_envelope`, `lw_remove_node_envelope`. The ring commands
+`export_node_graph` / `import_node_graph` read and write only bare file names
+in the exchange folder. Loading a graph counts as a ring write for `lw_undo`.
+Not tried: node types other than Principled BSDF, three-part inputs that are not
+colours, hermite or Bezier shapes, and the old non-node surface channels
+(`LWSurfaceFuncs.setEnv`). As with the other node tools, two surfaces with the
+same name are not told apart.
