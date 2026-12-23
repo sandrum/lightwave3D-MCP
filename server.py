@@ -5360,7 +5360,7 @@ _MAX_UNDO_STEPS = 50
 # refuse once one of these has gone through, unless `force` is given.
 _RING_WRITE_COMMANDS = frozenset({"set_surface", "add_node", "connect_nodes",
                                   "disconnect_nodes", "remove_node", "move_node",
-                                  "set_node_input"})
+                                  "set_node_input", "import_node_graph"})
 _undo_hazard = {"ring_write": False}
 
 
@@ -5677,8 +5677,8 @@ def lw_set_node_key(node: str, channel: str, frame: float, value: float,
     fraction: 70% = 0.7). `node` is a node_name, `channel` an input
     name. Reports every key afterwards.
 
-    Only works on inputs that are already animated: an envelope must be
-    added first (the input's "E" button / Graph Editor). For a plain,
+    Only works on inputs that are already animated: add an envelope with
+    lw_set_node_envelope (or the input's "E" button). For a plain,
     unanimated value use lw_set_node_input. Works through the SDK's
     envelope calls (createKey/keySet), not the node-graph save/load the
     other node tools use - animation isn't stored in the node graph."""
@@ -5694,6 +5694,324 @@ def lw_delete_node_key(node: str, channel: str, frame: float,
     last key. Reports every key afterwards."""
     return json.dumps(_query("delete_node_key", "%s|%s|%s|%s"
                              % (surface, node, channel, frame)))
+
+
+# Node input envelopes (PLAN.md "Surface node envelopes"). The ring saves a
+# surface's node graph as text and loads it back; the envelopes are edited here.
+_GRAPH_FILE = "_mcp_node_envelope.txt"
+_NODE_KEY_SHAPES = {"tcb": 0, "linear": 3, "stepped": 4}
+
+
+def _block_end(lines, start):
+    """The line that closes the "{ ..." block opening at `start`."""
+    depth = 0
+    for i in range(start, len(lines)):
+        text = lines[i].strip()
+        if text.startswith("{"):
+            depth += 1
+        elif text == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    raise ValueError("unterminated block at line %d of the node graph" % (start + 1))
+
+
+def _child_blocks(lines, start, end):
+    """(first line, last line, header) of each block directly inside a block."""
+    i = start + 1
+    while i < end:
+        if lines[i].strip().startswith("{"):
+            stop = _block_end(lines, i)
+            yield i, stop, lines[i].strip()
+            i = stop
+        i += 1
+
+
+def _own_lines(lines, start, end):
+    """Indexes of a block's lines that aren't inside a child block."""
+    inside = set()
+    for first, last, _ in _child_blocks(lines, start, end):
+        inside.update(range(first, last + 1))
+    return [i for i in range(start + 1, end) if i not in inside]
+
+
+def _attr_blocks(lines, start, end):
+    for first, last, header in _child_blocks(lines, start, end):
+        if header == "{ Attr":
+            yield first, last
+        elif header != "{ Nodes":          # a compound node's own nodes
+            yield from _attr_blocks(lines, first, last)
+
+
+def _find_node_input(lines, node, input_name):
+    """Where one input's value and envelopes are in a saved node graph:
+    {"kind", "block" (the outer Value block), "numbers" (line indexes of the
+    stored value), "stored", "span" (the Envelopes block or None), "curves"}.
+    Raises ValueError with a message for the caller."""
+    nodes = next((i for i, line in enumerate(lines) if line == "{ Nodes"), None)
+    if nodes is None:
+        raise ValueError("the node graph has no Nodes block")
+
+    def named(first, last, name):
+        return any(lines[i].strip() == 'Name "%s"' % name for i in _own_lines(lines, first, last))
+
+    tag = next(((a, b) for a, b, header in _child_blocks(lines, nodes, _block_end(lines, nodes))
+                if header == "{ Tag" and named(a, b, node)), None)
+    if tag is None:
+        raise ValueError("node not found: %s" % node)
+    attr = next(((a, b) for a, b in _attr_blocks(lines, *tag) if named(a, b, input_name)), None)
+    if attr is None:
+        raise ValueError("no stored value for input %s on %s" % (input_name, node))
+    block = next(((a, b) for a, b, header in _child_blocks(lines, *attr) if header == "{ Value"), None)
+    kind = None
+    if block is not None:
+        kind = next((lines[i].strip().strip('"') for i in _own_lines(lines, *block)), None)
+    if kind not in ("vparam", "vparam3"):
+        raise ValueError("%s on %s is not a value that can have an envelope" % (input_name, node))
+    found = {"kind": kind, "block": block, "span": None, "curves": []}
+    for first, last, header in _child_blocks(lines, *block):
+        if header == "{ Value":
+            found["numbers"] = list(range(first + 2, last))
+            found["stored"] = [float(w) for i in found["numbers"] for w in lines[i].split()]
+        elif header == "{ Envelopes":
+            found["span"] = (first, last)
+            for data_first, data_last, _ in _child_blocks(lines, first, last):
+                for env_first, env_last, _ in _child_blocks(lines, data_first, data_last):
+                    rows = [lines[i].split() for i in range(env_first + 1, env_last)]
+                    keys = [{"value": float(r[1]), "time": float(r[2]), "shape": int(r[3])}
+                            for r in rows if r and r[0] == "Key"]
+                    behaviors = next(r for r in rows if r and r[0] == "Behaviors")
+                    found["curves"].append({"keys": keys,
+                                            "behaviors": (int(behaviors[1]), int(behaviors[2]))})
+    if "numbers" not in found:
+        raise ValueError("no stored value for input %s on %s" % (input_name, node))
+    return found
+
+
+def _with_envelopes(lines, found, curves, stored=None):
+    """The graph's lines with one input's envelopes replaced by `curves`
+    (none removes them) and, optionally, its stored value rewritten."""
+    lines = list(lines)
+    if stored is not None:
+        first = found["numbers"][0]
+        indent = lines[first][:len(lines[first]) - len(lines[first].lstrip())]
+        lines[first] = indent + " ".join("%.17g" % v for v in stored)
+    end = found["block"][1]
+    if found["span"]:
+        first, last = found["span"]
+        del lines[first:last + 1]
+        end -= last - first + 1
+    if curves:
+        pad = lines[end][:len(lines[end]) - len(lines[end].lstrip())] + "  "
+        out = [pad + "{ Envelopes"]
+        for curve in curves:
+            out += [pad + "  { EnvelopeData", pad + "    { Envelope",
+                    pad + "      %d" % len(curve["keys"])]
+            out += [pad + "      Key %r %r %d 0 0 0 0 0 0" % (k["value"], k["time"], k["shape"])
+                    for k in curve["keys"]]
+            out += [pad + "      Behaviors %d %d" % tuple(curve["behaviors"]), pad + "    }",
+                    pad + "  }"]
+        lines[end:end] = out + [pad + "}"]
+    return lines
+
+
+def _node_graph(surface, direction, text=None):
+    """Export a surface's node graph as text, or import `text` into it.
+    Returns (text, None) or (None, error)."""
+    path = lw_mcp_config.exchange_path(_GRAPH_FILE)
+    try:
+        if text is not None:
+            with open(path, "w") as handle:
+                handle.write(text)
+        reply = _query("%s_node_graph" % direction, "%s|%s|ascii" % (surface, _GRAPH_FILE),
+                       timeout=10.0)
+        result = reply.get("result")
+        if not isinstance(result, dict) or "error" in result:
+            return None, (result or reply).get("error", "no reply")
+        if direction == "export":
+            with open(path) as handle:
+                return handle.read(), None
+        return text, None
+    except OSError as exc:
+        return None, str(exc)
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _node_envelope_context(surface, node, input_name):
+    """(lines, found, fps, None) or (None, None, None, error reply)."""
+    def fail(message):
+        return None, None, None, json.dumps({"error": message})
+    if not _host_is_local():
+        return fail("this exchanges the node graph as a file, which needs LightWave on the "
+                    "same machine as the server")
+    timing = _timing()
+    if timing is None or not timing.get("fps"):
+        return fail("could not read the frame rate")
+    text, why = _node_graph(surface, "export")
+    if text is None:
+        return fail(why)
+    lines = text.split("\n")
+    try:
+        found = _find_node_input(lines, node, input_name)
+    except (ValueError, StopIteration, IndexError) as exc:
+        return fail(str(exc) or "could not parse the node graph")
+    return lines, found, timing["fps"], None
+
+
+def _apply_node_graph(surface, node, input_name, before, after):
+    """Load the edited lines, export again and check nothing else moved.
+    Returns (the input as LightWave now holds it, None) or (None, error)."""
+    _, why = _node_graph(surface, "import", "\n".join(after))
+    if why:
+        return None, why
+    text, why = _node_graph(surface, "export")
+    if text is None:
+        return None, "loaded, but could not read the graph back: %s" % why
+    lines = text.split("\n")
+
+    def outline(graph):
+        wires = graph[graph.index("{ Connections"):] if "{ Connections" in graph else []
+        return sum(line.strip() == "{ Envelope" for line in graph), [w.strip() for w in wires if w.strip()]
+
+    if outline(lines) != outline(after):
+        return None, ("loaded, but the graph's envelope count or wiring is not what was sent; "
+                      "check the surface")
+    try:
+        return _find_node_input(lines, node, input_name), None
+    except (ValueError, StopIteration, IndexError) as exc:
+        return None, "loaded, but could not find the input again: %s" % exc
+
+
+@mcp.tool()
+def lw_set_node_envelope(node: str, input_name: str, keys: list = None,
+                         surface: str = "CONNECTOR", pre_behavior: str = None,
+                         post_behavior: str = None) -> str:
+    """Animate a surface node input - e.g. a Principled BSDF's Color or
+    Roughness. `keys` is a list such as
+    [{"frame": 0, "value": 0.1}, {"frame": 30, "value": 0.8, "shape": "linear"}]
+    and REPLACES all the input's keys, adding the envelope if it has none.
+    `value` is a number, or [r, g, b] for a colour or other three-part input,
+    in the units lw_get_node_values reports (percent as a fraction). `shape`
+    is tcb (default), linear or stepped, for the segment arriving at that key.
+    With no `keys`, an input without an envelope gets one key at frame 0
+    holding its present value. `pre_behavior` / `post_behavior`: reset,
+    constant (default), repeat, oscillate, offset_repeat or linear. `node` is
+    a node_name from lw_get_surface_nodes.
+
+    Works by saving the surface's node graph as text, editing it and loading
+    it back, so it needs LightWave on this machine; the result is read back.
+    Confirmed live on a Principled BSDF."""
+    for behavior in (pre_behavior, post_behavior):
+        if behavior is not None and behavior not in _CURVE_BEHAVIORS:
+            return json.dumps({"error": "behaviors are: %s" % ", ".join(_CURVE_BEHAVIORS)})
+    if keys is not None:
+        if not isinstance(keys, list) or not keys:
+            return json.dumps({"error": "keys must be a list of {frame, value, shape}"})
+        for key in keys:
+            if not isinstance(key, dict) or set(key) - {"frame", "value", "shape"} \
+                    or not _is_number(key.get("frame")) or "value" not in key:
+                return json.dumps({"error": "each key needs a frame and a value, and may have "
+                                            "a shape: %r" % (key,)})
+            parts = key["value"] if isinstance(key["value"], list) else [key["value"]]
+            if not parts or not all(_is_number(p) for p in parts):
+                return json.dumps({"error": "values must be numbers: %r" % (key["value"],)})
+            if key.get("shape", "tcb") not in _NODE_KEY_SHAPES:
+                return json.dumps({"error": "shape must be tcb, linear or stepped"})
+        if len({float(k["frame"]) for k in keys}) != len(keys):
+            return json.dumps({"error": "two keys are at the same frame"})
+    lines, found, fps, error = _node_envelope_context(surface, node, input_name)
+    if error:
+        return error
+    size = 3 if found["kind"] == "vparam3" else 1
+    old = found["curves"]
+    if keys is None and old and pre_behavior is None and post_behavior is None:
+        return json.dumps({"error": "%s already has an envelope; give keys to replace them"
+                                    % input_name})
+    behaviors = []
+    for index in range(size):
+        pre, post = old[index]["behaviors"] if old else (1, 1)
+        if pre_behavior is not None:
+            pre = _CURVE_BEHAVIORS.index(pre_behavior)
+        if post_behavior is not None:
+            post = _CURVE_BEHAVIORS.index(post_behavior)
+        behaviors.append((pre, post))
+    if keys is None:
+        curve_keys = [old[i]["keys"] if old else
+                      [{"value": found["stored"][i], "time": 0.0, "shape": 0}]
+                      for i in range(size)]
+    else:
+        ordered = sorted(keys, key=lambda k: float(k["frame"]))
+        rows = [k["value"] if isinstance(k["value"], list) else [k["value"]] for k in ordered]
+        if any(len(row) != size for row in rows):
+            return json.dumps({"error": "%s takes %s" % (
+                input_name, "[r, g, b] values" if size == 3 else "a single number per key")})
+        curve_keys = [[{"value": float(row[i]), "time": float(key["frame"]) / fps,
+                        "shape": _NODE_KEY_SHAPES[key.get("shape", "tcb")]}
+                       for key, row in zip(ordered, rows)] for i in range(size)]
+    curves = [{"keys": curve_keys[i], "behaviors": behaviors[i]} for i in range(size)]
+    got, why = _apply_node_graph(surface, node, input_name, lines,
+                                 _with_envelopes(lines, found, curves))
+    if why:
+        return json.dumps({"error": why})
+
+    def close(a, b):
+        return abs(a - b) <= 1e-5 * max(1.0, abs(a))
+
+    same = len(got["curves"]) == size and all(
+        tuple(g["behaviors"]) == tuple(c["behaviors"]) and len(g["keys"]) == len(c["keys"])
+        and all(close(x["value"], y["value"]) and close(x["time"], y["time"])
+                and x["shape"] == y["shape"] for x, y in zip(c["keys"], g["keys"]))
+        for c, g in zip(curves, got["curves"]))
+    if not same:
+        return json.dumps({"error": "loaded, but the envelope read back is not what was sent",
+                           "read": got["curves"]})
+    names = {code: name for name, code in _NODE_KEY_SHAPES.items()}
+    out = []
+    for n, first in enumerate(got["curves"][0]["keys"]):
+        values = [curve["keys"][n]["value"] for curve in got["curves"]]
+        out.append({"frame": round(first["time"] * fps, 4),
+                    "value": [round(v, 6) for v in values] if size == 3 else round(values[0], 6),
+                    "shape": names.get(first["shape"], _CURVE_SHAPES.get(first["shape"]))})
+    pre, post = got["curves"][0]["behaviors"]
+    return json.dumps({"result": {"surface": surface, "node": node, "input": input_name,
+                                  "keys": out, "pre_behavior": _CURVE_BEHAVIORS[pre],
+                                  "post_behavior": _CURVE_BEHAVIORS[post]}})
+
+
+@mcp.tool()
+def lw_remove_node_envelope(node: str, input_name: str, surface: str = "CONNECTOR",
+                            value: Union[float, list] = None) -> str:
+    """Stop animating a surface node input. The input is left at `value`
+    (a number, or [r, g, b]), or at its first key's value if you give none.
+    Saves the node graph as text, removes the envelope and loads it back, so
+    it needs LightWave on this machine; the result is read back."""
+    parts = None
+    if value is not None:
+        parts = value if isinstance(value, list) else [value]
+        if not parts or not all(_is_number(p) for p in parts):
+            return json.dumps({"error": "value must be a number or [r, g, b]"})
+    lines, found, _, error = _node_envelope_context(surface, node, input_name)
+    if error:
+        return error
+    if not found["curves"]:
+        return json.dumps({"error": "%s on %s has no envelope" % (input_name, node)})
+    if parts is None:
+        parts = [curve["keys"][0]["value"] for curve in found["curves"]]
+    if len(parts) != len(found["stored"]):
+        return json.dumps({"error": "%s takes %d value(s)" % (input_name, len(found["stored"]))})
+    got, why = _apply_node_graph(surface, node, input_name, lines,
+                                 _with_envelopes(lines, found, [], stored=[float(p) for p in parts]))
+    if why:
+        return json.dumps({"error": why})
+    if got["curves"] or any(abs(a - float(b)) > 1e-5 for a, b in zip(got["stored"], parts)):
+        return json.dumps({"error": "loaded, but the input is not as sent",
+                           "read": {"envelopes": len(got["curves"]), "value": got["stored"]}})
+    return json.dumps({"result": {"surface": surface, "node": node, "input": input_name,
+                                  "animated": False, "value": got["stored"]}})
 
 
 @mcp.tool()

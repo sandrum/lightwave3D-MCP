@@ -1614,8 +1614,8 @@ def _animated_input(surf_name, node_name, channel_name):
     if "error" in found:
         return None, found
     if channel_name not in found["envelopes"]:
-        return None, {"error": "%s on %s isn't animated (no envelope) - add one in the "
-                               "Graph Editor first; plain values are set with "
+        return None, {"error": "%s on %s isn't animated (no envelope) - add one with "
+                               "lw_set_node_envelope first; plain values are set with "
                                "lw_set_node_input" % (channel_name, node_name),
                       "animated_inputs": sorted(found["envelopes"])}
     return found["envelopes"][channel_name], None
@@ -1948,6 +1948,45 @@ def _load_graph_file(editor, path):
         lwsdk.LWNodeEditorFuncs().load(editor, state)
     finally:
         fio.closeLoad(state)
+
+
+def _transfer_node_graph(surf_name, name, mode, direction):
+    """Save a surface's node graph to a file in the exchange folder
+    ("export"), or load one back into it ("import"). Binary mode keeps the
+    envelopes of animated inputs, which the ASCII text leaves out; the
+    server does the editing. `name` is a bare file name, so this can't
+    read or write anywhere else."""
+    if not name or name in (".", "..") or any(c in name for c in "/\\:"):
+        return {"error": "a bare file name is required"}
+    if mode not in ("binary", "ascii"):
+        return {"error": "mode must be binary or ascii"}
+    surf_ids = lwsdk.LWSurfaceFuncs().byName(surf_name, None)
+    if not surf_ids:
+        return {"error": "surface not found: %s" % surf_name}
+    editor = lwsdk.LWSurfaceFuncs().getNodeEditor(surf_ids[0])
+    path = lw_mcp_config.exchange_path(name)
+    iomode = lwsdk.LWIO_BINARY if mode == "binary" else lwsdk.LWIO_ASCII
+    fio = lwsdk.LWFileIOFuncs()
+    if direction == "export":
+        state = fio.openSave(path, iomode)
+        if state is None:
+            return {"error": "could not open %s for writing" % name}
+        try:
+            lwsdk.LWNodeEditorFuncs().save(editor, state)
+        finally:
+            fio.closeSave(state)
+    else:
+        if not os.path.isfile(path):
+            return {"error": "no such file: %s" % name}
+        state = fio.openLoad(path, iomode)
+        if state is None:
+            return {"error": "could not open %s for reading" % name}
+        try:
+            lwsdk.LWNodeEditorFuncs().load(editor, state)
+        finally:
+            fio.closeLoad(state)
+    return {"surface": surf_name, "file": name, "mode": mode,
+            "bytes": os.path.getsize(path)}
 
 
 def _split_connections(text):
@@ -2833,6 +2872,11 @@ def _handle_query(text):
         elif command == "get_node_values":
             surf_gv, _, node_gv = arg.partition("|")
             payload = {"result": _get_node_values(surf_gv or "CONNECTOR", node_gv)}
+        elif command in ("export_node_graph", "import_node_graph"):
+            parts_ng = (arg.split("|") + [""] * 3)[:3]
+            payload = {"result": _transfer_node_graph(parts_ng[0] or "CONNECTOR", parts_ng[1],
+                                                      parts_ng[2] or "binary",
+                                                      command.split("_")[0])}
         elif command == "set_node_input":
             parts_si = arg.split("|", 3)
             if len(parts_si) != 4:
