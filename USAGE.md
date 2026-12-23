@@ -84,6 +84,8 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_remove_envelope(item, channel)` | Remove that envelope and its keys; the setting keeps the current frame's value. |
 | `lw_set_envelope_key(item, channel, frame, value, shape=)` | Add or change a key on an enveloped setting; a colour takes [r, g, b]. |
 | `lw_delete_envelope_key(item, channel, frame)` | Delete the key at a frame on an enveloped setting. |
+| `lw_get_item_state(item=)` | Read active, locked, visibility, wireframe color, icon scale and the Scene Editor expand flags of one item or all. |
+| `lw_set_item_state(item, active=, locked=, visibility=, color=, ...)` | Change those settings and read them back. |
 | `lw_set_auto_key(enabled)` | Turn Auto Key on/off; while on, setting a transform makes a key. |
 | `lw_undo(steps=1, force=False)` | Undo in Layout (1-50 steps). Undoes moves and keyframes only; property, parent, rename, bone and compositing edits and item adds/deletes are skipped. With nothing left it removes the connector's ring, which the result reports (`ring_alive`). Refused after `lw_set_surface` or a node-graph tool (an Undo then crashed Layout) unless `force=true`. |
 | `lw_redo(steps=1, force=False)` | Redo after an undo. Reports `ring_alive` too; same refusal. |
@@ -478,6 +480,11 @@ this is distilled from.
   SDK (reload the ring after updating it). Values are LightWave's internal
   ones: colour 0-1, percentages as fractions (100% = 1.0). Once a setting has
   an envelope, `lw_set_light` and `CreateKey` make no key on it.
+- **Per-item settings** - `lw_get_item_state` / `lw_set_item_state`, read
+  through the ring (reload it after updating). Visibility has eight modes for
+  an object and visible/hidden for a light or camera. Colors are 1-14; 0 is
+  refused because it opens a color picker, and an item's default custom color
+  can't be restored.
 - **Reads wait after a command** - a ring read sent straight after a command
   crashed Layout in one repeatable sequence, so the server waits until 1 s has
   passed since its last command before reading. See `PLAN.md` "Crash after a

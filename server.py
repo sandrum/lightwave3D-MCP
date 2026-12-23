@@ -4813,6 +4813,128 @@ def lw_delete_envelope_key(item: str, channel: str, frame: float) -> str:
     return json.dumps({"result": {"item": item, "frame": frame, "channels": done}})
 
 
+# Per-item settings (PLAN.md "Per-item settings").
+_ITEM_VISIBILITY = {"hidden": 0, "bounding_box": 1, "vertices": 2, "wireframe": 3,
+                    "front_face_wireframe": 4, "shaded": 5, "textured": 6, "textured_wire": 7}
+# The palette ItemColor takes and itemColor reports. (The scene file numbers
+# the same colours differently.)
+_ITEM_COLORS = range(1, 15)
+_ITEM_SWITCHES = (("active", "ItemActive"), ("locked", "ItemLock"),
+                  ("show_children", "ItemShowChildren"), ("show_channels", "ItemShowChannels"))
+
+
+def _describe_item_state(raw):
+    """The ring's reading in the words lw_set_item_state takes."""
+    state = {k: v for k, v in raw.items() if k not in ("visibility", "color_index")}
+    code = raw.get("visibility")
+    if raw.get("kind") == "object":
+        state["visibility"] = next((n for n, c in _ITEM_VISIBILITY.items() if c == code), code)
+    else:
+        state["visibility"] = {0: "hidden", 1: "visible"}.get(code, code)
+    # an item on its own custom colour reports a number outside the palette
+    index = raw.get("color_index")
+    state["color"] = index if index in _ITEM_COLORS else "custom"
+    return state
+
+
+def _read_item_state(item=""):
+    """(ring rows, None) or (None, error reply)."""
+    reply = _query("get_item_state", item)
+    result = reply.get("result")
+    if not result or "items" not in result:
+        return None, json.dumps(reply if not result else result)
+    return result["items"], None
+
+
+@mcp.tool()
+def lw_get_item_state(item: str = None) -> str:
+    """Read the per-item settings of one object, light or camera, or of every
+    one: active, locked, visibility, wireframe color (1-14, or "custom") with
+    its RGB, icon scale, and whether the Scene Editor shows its children and
+    channels."""
+    rows, error = _read_item_state(item or "")
+    if error:
+        return error
+    described = [_describe_item_state(row) for row in rows]
+    return json.dumps({"result": described[0] if item else described})
+
+
+@mcp.tool()
+def lw_set_item_state(item: str, active: bool = None, locked: bool = None,
+                      visibility: str = None, color: int = None, icon_scale: float = None,
+                      show_children: bool = None, show_channels: bool = None) -> str:
+    """Change settings of one object, light or camera, then read them back.
+    This selects the item.
+
+    - active: an inactive item takes no part in rendering (objects are fully
+      dissolved, lights have no intensity; no effect on cameras).
+    - locked: a locked item can't be clicked in the viewport.
+    - visibility: "hidden", or for an object "bounding_box", "vertices",
+      "wireframe", "front_face_wireframe", "shaded", "textured" or
+      "textured_wire"; for a light or camera "visible".
+    - color: wireframe colour. 1 dark blue, 2 dark green, 3 teal, 4 dark red,
+      5 purple, 6 brown, 7 grey, 8 blue, 9 green, 10 cyan, 11 red, 12 magenta,
+      13 orange, 14 white. 0 is refused: it opens a colour picker. An item's
+      default custom colour can't be restored once replaced.
+    - icon_scale: size of the item's icon, above 0.
+    - show_children / show_channels: the Scene Editor's expand arrows."""
+    given = {"active": active, "locked": locked, "show_children": show_children,
+             "show_channels": show_channels}
+    if all(v is None for v in list(given.values()) + [visibility, color, icon_scale]):
+        return json.dumps({"error": "nothing to set"})
+    if color is not None and color not in _ITEM_COLORS:
+        return json.dumps({"error": "color must be 1 to 14 (0 opens a colour picker)"})
+    if icon_scale is not None and not icon_scale > 0:
+        return json.dumps({"error": "icon_scale must be above 0"})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    is_object = item_id.startswith("1")
+    if visibility is not None:
+        names = _ITEM_VISIBILITY if is_object else {"hidden": 0, "visible": 1}
+        if visibility not in names:
+            return json.dumps({"error": "visibility for %s must be one of: %s"
+                                        % (item, ", ".join(names))})
+
+    lw = _layout()
+    lw.SelectItem(item_id)
+    time.sleep(0.3)
+    wanted = {}
+    for key, command in _ITEM_SWITCHES:
+        if given[key] is not None:
+            lw._send_command(command, [1 if given[key] else 0])
+            time.sleep(0.2)
+            wanted[key] = bool(given[key])
+    if visibility is not None:
+        lw._send_command("ItemVisibility", [names[visibility]])
+        time.sleep(0.2)
+        wanted["visibility"] = visibility
+    if color is not None:
+        lw._send_command("ItemColor", [color])
+        time.sleep(0.2)
+        wanted["color"] = color
+    if icon_scale is not None:
+        lw._send_command("ItemIconScale", [float(icon_scale)])
+        time.sleep(0.2)
+        wanted["icon_scale"] = float(icon_scale)
+
+    rows, error = _read_item_state(item)
+    if error:
+        return error
+    state = _describe_item_state(rows[0])
+    wrong = {}
+    for key, value in wanted.items():
+        got = state.get(key)
+        same = (isinstance(got, (int, float)) and abs(got - value) < 1e-4
+                if key == "icon_scale" else got == value)
+        if not same:
+            wrong[key] = {"wanted": value, "read_back": got}
+    if wrong:
+        return json.dumps({"error": "not everything was applied", "not_applied": wrong,
+                           "state": state})
+    return json.dumps({"result": {"item": item, "set": sorted(wanted), "state": state}})
+
+
 _MAX_UNDO_STEPS = 50
 
 

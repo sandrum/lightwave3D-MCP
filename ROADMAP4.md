@@ -111,8 +111,9 @@ Done: `lw_add_item`, `lw_clone_item`, `lw_rename_item`,
 `lw_set_light_type`, `lw_select`, `lw_delete_item`, `lw_clear_items` (see
 PLAN.md "Item creation and naming" and "Selection and deleting"). Still
 open: `Mirror`, the `Replace*` commands and layer renames (need real
-geometry), `EnableFromSelection`/`DisableFromSelection`, and per-item
-state (lock, visibility, active, colour...).
+geometry) and `EnableFromSelection`/`DisableFromSelection`. Per-item state
+(lock, visibility, active, colour, icon scale, expand arrows) is done
+(`lw_get_item_state`, `lw_set_item_state`, PLAN.md "Per-item settings").
 Basic scene editing that currently needs `lw_run_command` and guesswork.
 - Create: `AddCamera`, `AddDistantLight`, `AddSpotlight`,
   `AddLinearLight`, `AddAreaLight`, `Clone`, `Mirror`,

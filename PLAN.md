@@ -4785,3 +4785,33 @@ item, with the channel name the Scene Editor shows. All below checked live.
 
 Tools: `lw_add_envelope`, `lw_remove_envelope`, `lw_set_envelope_key`,
 `lw_delete_envelope_key`.
+
+
+## Per-item settings (ROADMAP4.md category 2)
+
+Formats from the SDK command reference, all checked live by reading back
+through `LWInterfaceInfo` (`itemFlags`, `itemVis`, `itemColor`,
+`itemColorRgba`, `itemIconScale`) and `LWItemInfo.flags` (`LWITEMF_ACTIVE`).
+
+| Sent after `SelectItem` | Result | Scene line |
+| --- | --- | --- |
+| `ItemActive 0` / `1` | inactive / active | `ItemActive 0`, no line when active |
+| `ItemLock 1` / `0` | locked / unlocked | `ItemLock 1`, no line when unlocked |
+| `ItemVisibility n` | objects 0-7 (hidden, bounding box, vertices, wireframe, front face, shaded, textured, textured wire); lights and cameras 0/1 | first number of `ShowObject` / `ShowLight` / `ShowCamera` |
+| `ItemColor 1`-`14` | that palette color | second number, **numbered differently** |
+| `ItemIconScale s` | icon size | `IconScale` |
+| `ItemShowChildren n`, `ItemShowChannels n` | Scene Editor arrows | `ItemExpand children channels` |
+
+- `ItemColor 0` opens a "Select Color" window that blocks Layout. It is refused.
+- The scene file numbers the palette its own way (command 1-6 are stored as
+  8-13, 8-13 as 1-6, 7 and 14 unchanged). `itemColor` uses the command's
+  numbering.
+- An item on its default custom color reports a large, meaningless number from
+  `itemColor`; the scene has `-1` and an RGB. No command puts it back.
+- `ItemUnlock` with no argument did nothing; `ItemUnlock <id>` unlocked.
+  `ItemLock 0` is used instead.
+- The commands work on a locked or hidden item.
+- `ItemShowChildren` also accepts an item ID before the number.
+- `ObjectMeshGroup` has no entry in the command reference and was not tried.
+
+Tools: `lw_get_item_state`, `lw_set_item_state`.

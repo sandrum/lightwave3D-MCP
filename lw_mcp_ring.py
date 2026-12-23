@@ -1666,6 +1666,55 @@ def _delete_node_key(surf_name, node_name, channel_name, frame):
             "frame": frame, "action": "deleted", "keys": _envelope_keys(env)}
 
 
+def _item_state(item, kind):
+    """Lock, visibility, colour and so on of one item. Each value is read
+    separately, so one that fails is reported without losing the others."""
+    ii = lwsdk.LWItemInfo()
+    state = {"kind": kind}
+
+    def grab(key, read):
+        try:
+            state[key] = read()
+        except Exception as exc:  # noqa: BLE001
+            state[key] = "error: %s" % exc
+
+    grab("name", lambda: ii.name(item))
+    grab("active", lambda: bool(ii.flags(item) & lwsdk.LWITEMF_ACTIVE))
+    try:
+        ui = lwsdk.LWInterfaceInfo()
+    except Exception as exc:  # noqa: BLE001
+        state["error"] = "no interface info: %s" % exc
+        return state
+    grab("locked", lambda: bool(ui.itemFlags(item) & lwsdk.LWITEMF_LOCKED))
+    grab("show_children", lambda: bool(ui.itemFlags(item) & lwsdk.LWITEMF_SHOWCHILDREN))
+    grab("show_channels", lambda: bool(ui.itemFlags(item) & lwsdk.LWITEMF_SHOWCHANNELS))
+    grab("visibility", lambda: ui.itemVis(item))
+    grab("color_index", lambda: ui.itemColor(item))
+    grab("color_rgb", lambda: [round(c, 4) for c in
+                               list(ui.itemColorRgba(item, lwsdk.LWITEMCOL_NORMAL))[:3]])
+    grab("icon_scale", lambda: ui.itemIconScale(item))
+    return state
+
+
+def _get_item_state(name):
+    """The state of one object, light or camera, or of all of them. A name
+    is matched like _find_item: objects first, then lights, then cameras."""
+    ii = lwsdk.LWItemInfo()
+    items = []
+    for kind, item_type in (("object", lwsdk.LWI_OBJECT), ("light", lwsdk.LWI_LIGHT),
+                            ("camera", lwsdk.LWI_CAMERA)):
+        it = ii.first(item_type, lwsdk.LWITEM_NULL)
+        while it != lwsdk.LWITEM_NULL:
+            if not name:
+                items.append(_item_state(it, kind))
+            elif ii.name(it) == name:
+                return {"items": [_item_state(it, kind)]}
+            it = ii.next(it)
+    if name:
+        return {"error": "item not found: %s" % name}
+    return {"items": items}
+
+
 def _item_envelopes(name):
     """({channel name: LWEnvelopeID}, None) for an object, light or camera,
     or (None, error). Includes envelopes added to settings, such as a light's
@@ -2706,6 +2755,8 @@ def _handle_query(text):
             parts_dk = arg.split("|")
             payload = {"result": _delete_node_key(parts_dk[0] or "CONNECTOR", parts_dk[1],
                                                   parts_dk[2], float(parts_dk[3]))}
+        elif command == "get_item_state":
+            payload = {"result": _get_item_state(arg)}
         elif command == "set_envelope_key":
             parts_ek = arg.split("|")
             payload = {"result": _set_envelope_key(parts_ek[0], parts_ek[1],
