@@ -7,13 +7,13 @@ It's built from a pass over every command in
 definitions, with `OBJParts` defined twice) and
 `lwcommandport/modeler/__init__.py` (62 Modeler commands).
 
-Coverage, recounted 2026-12-22:
+Coverage, recounted 2026-12-23:
 
 | | Layout commands |
 |---|---|
-| Sent by a tool | 413 |
+| Sent by a tool | 420 |
 | Named in the docs, but no tool sends it | 157 |
-| Neither | 252 |
+| Neither | 245 |
 
 How it was counted: a command counts as sent only if `server.py` or the
 ring actually sends it (a literal name, `lw.Name`, or one of the names the
@@ -23,13 +23,13 @@ PLAN.md, ROADMAP.md to ROADMAP3.md or USAGE.md, or a mention in `server.py`.
 The first version of this table (162 / 45 / 616) counted any mention in
 `server.py` as wrapped, so it overstated that row by about 20.
 
-Of the 252, 194 are views and viewport display, mouse tools, panels and
-session commands (see "Not worth wrapping"). The other 58 are:
+Of the 245, 194 are views and viewport display, mouse tools, panels and
+session commands (see "Not worth wrapping"). The other 51 are:
 
 - **Motion, paths and coordinates:** `*Follow` and `*Transform` for Y, Z,
   H, P, B, SX, SY, SZ; `*ItemBlend` and `*ItemBlendMethod`;
   `RotationItemWorld`, `ScaleItemWorld`; the `Record*` limits;
-  `PathAlign*`; `SplineFit`, `ClosedSpline`, `FlipSideSpline`, `LockAxis`,
+  `LockAxis`,
   `AutoKeyFixedFrame`, `CopyToPerspective`, and
   `Local`/`Parent`/`WorldCoordinateSystem`.
 - **Lights:** `LightLoadNodes`, `LightSaveNodes`, `LightBufferGroup`,
