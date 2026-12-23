@@ -11,9 +11,9 @@ Coverage, recounted 2026-12-22:
 
 | | Layout commands |
 |---|---|
-| Sent by a tool | 406 |
-| Named in the docs, but no tool sends it | 155 |
-| Neither | 261 |
+| Sent by a tool | 413 |
+| Named in the docs, but no tool sends it | 157 |
+| Neither | 252 |
 
 How it was counted: a command counts as sent only if `server.py` or the
 ring actually sends it (a literal name, `lw.Name`, or one of the names the
@@ -23,8 +23,8 @@ PLAN.md, ROADMAP.md to ROADMAP3.md or USAGE.md, or a mention in `server.py`.
 The first version of this table (162 / 45 / 616) counted any mention in
 `server.py` as wrapped, so it overstated that row by about 20.
 
-Of the 261, 202 are views and viewport display, mouse tools, panels and
-session commands (see "Not worth wrapping"). The other 59 are:
+Of the 252, 194 are views and viewport display, mouse tools, panels and
+session commands (see "Not worth wrapping"). The other 58 are:
 
 - **Motion, paths and coordinates:** `*Follow` and `*Transform` for Y, Z,
   H, P, B, SX, SY, SZ; `*ItemBlend` and `*ItemBlendMethod`;
@@ -34,7 +34,7 @@ session commands (see "Not worth wrapping"). The other 59 are:
   `Local`/`Parent`/`WorldCoordinateSystem`.
 - **Lights:** `LightLoadNodes`, `LightSaveNodes`, `LightBufferGroup`,
   `SelectLightBufferGroupMembers`, `CustomLight`.
-- **Other:** `SaveOptionsEnabled`, `OBJImportScale`, `ObjectMeshGroup`, `PlayAudio`,
+- **Other:** `SaveOptionsEnabled`, `OBJImportScale`, `PlayAudio`,
   `PlayForward`, `PlayBackward`, `NavigationActivateMKB`,
   `NavigationDeactivateMKB`, `RecentScenes`, `SaveCommandList`,
   `SaveCommandMessages`, `SaveLWSC3`, `SaveLWSC4` (aliases of commands
