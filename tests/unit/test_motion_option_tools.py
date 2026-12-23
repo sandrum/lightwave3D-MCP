@@ -161,7 +161,7 @@ def test_the_channel_picks_the_command_and_the_read_group(server, fake_layout, b
     assert out["result"]["controller"] == "targeting"
 
 
-@pytest.mark.parametrize("controller", [6, -1, 8, "6", "banana", "", None, True, 1.5, False])
+@pytest.mark.parametrize("controller", [9, -1, 8, "8", "banana", "", None, True, 1.5, False])
 def test_an_invalid_controller_is_refused_because_the_command_stores_it(server, fake_layout, box,
                                                                        controller):
     reads(box, motion())

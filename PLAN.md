@@ -4863,7 +4863,28 @@ Probed on nulls, with a saved scene copy diffed after each command.
 The test curve was an LWO2 file with one `CURV` polygon. The item's position
 keys set how far along the curve it is.
 
-Controller 6 is "Same As Item" (`LWMOTCTL_SAMEITEM`). It was earlier taken for
-an invalid code. No tool sets its source item (`PositionItem` and the like), so
-`lw_set_channel_controller` still refuses it. The `*ItemWorld` commands are
-options of that controller, not world-space transforms.
+Controller 6 is "Same As Item" (`LWMOTCTL_SAMEITEM`), earlier taken for an
+invalid code. See "Same As Item". The `*ItemWorld` commands are options of
+that controller, not world-space transforms.
+\n
+
+## Same As Item (ROADMAP4.md category 3)
+
+Probed on nulls, with the transforms Layout reported and a saved scene copy.
+`PositionItem`, `RotationItem` and `ScaleItem` are independent, and so are
+their options.
+
+| Command | Result |
+| --- | --- |
+| `XController 6` (all nine channels) | The channel takes that channel's value from the source. With no source it keeps its own. |
+| `PositionItem id` | Sets the source; `0` removes it. The item itself is ignored. Lights and cameras work as sources. |
+| `PositionItemBlend b` | own + b x (source - own). Values outside 0-1 overshoot. Saved as `CtrlPosItemBlend`, and animatable as `Ctrl.PosItemBlend` (`Ctrl.RotItemBlend`, `Ctrl.ScaleItemBlend`); while it has an envelope the command is ignored. |
+| `PositionItemBlendMethod 0/1` | 0 interpolate. 1 compensate: own - b x source; for scale, own / source to the power b. |
+| `PositionItemWorld 0/1` | Copies the source's world position (rotation, for `RotationItemWorld`) instead of its value under its parent. `ScaleItemWorld` does nothing, as the SDK says. |
+
+`PositionItemFlags` in the scene is the method (1) plus world (128). Method and
+world sent with no source are not saved, but apply once a source is set.
+
+`lw_set_same_as_item` refuses a source that already copies the item, directly or
+through others. What Layout does with such a loop was not tried.
+\n

@@ -144,9 +144,9 @@ done (`lw_add_envelope`, `lw_remove_envelope`, `lw_set_envelope_key`,
 `lw_delete_envelope_key`, PLAN.md "Envelopes on settings" and "Envelope
 channel names"; scene-wide envelopes can't be keyed yet). Path alignment and
 splines are done (`lw_set_path_alignment`, `lw_set_spline`,
-`lw_set_spline_shape`, PLAN.md "Motion path settings"). Still open
-below: the "Same As Item" controller (`*Item` and `*ItemBlend` commands),
-and the `*Transform` / `*Follow` per-channel commands. Pivots, per-channel
+`lw_set_spline_shape`, PLAN.md "Motion path settings"). "Same As Item" is
+done (`lw_set_same_as_item`, PLAN.md "Same As Item"). Still open below: the
+`*Transform` / `*Follow` per-channel commands. Pivots, per-channel
 limits, controllers and stiffness are done (PLAN.md "Per-channel motion options").
 - Keys and envelopes: `DeleteKey`, `AutoKey`, `AutoKeyFixedFrame`,
   `SetTCB`, `AddEnvelope`, `RemoveEnvelope`, `AddRotation`, `AddScale`.

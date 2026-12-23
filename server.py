@@ -2479,7 +2479,8 @@ _MOTION_CHANNELS = {
     "sx": ("scale", 0), "sy": ("scale", 1), "sz": ("scale", 2),
 }
 _MOTION_CONTROLLER_CODES = {"keyframes": 0, "targeting": 1, "align_to_velocity": 2,
-                            "ik": 3, "align_to_path": 4, "pole": 5, "spline": 7}
+                            "ik": 3, "align_to_path": 4, "pole": 5, "same_as_item": 6,
+                            "spline": 7}
 # The ring's names stop at pole; these are LWMOTCTL_SAMEITEM and _SPLINE.
 _EXTRA_CONTROLLER_NAMES = {6: "same_as_item", 7: "spline"}
 
@@ -2599,16 +2600,16 @@ def lw_set_channel_limits(item: str, channel: str, minimum: float = None,
 def lw_set_channel_controller(item: str, channel: str, controller) -> str:
     """Choose what controls one motion channel of an item (the Controller
     column in Motion Options): `controller` is a name - keyframes,
-    targeting, align_to_velocity, ik, align_to_path, pole, spline - or its
-    code (0 to 5, or 7 for spline). `channel` is X, Y, Z, H, P, B, SX, SY
+    targeting, align_to_velocity, ik, align_to_path, pole, same_as_item,
+    spline - or its code (0 to 7). `channel` is X, Y, Z, H, P, B, SX, SY
     or SZ; spline is for X, Y and Z only, with the curve chosen by
-    lw_set_spline.
+    lw_set_spline. same_as_item copies the item chosen by
+    lw_set_same_as_item.
 
     Confirmed live on a null, read back with lw_get_motion_options: codes
     0-5 in that order set position X, rotation H and scale SY, with no
-    dialog. Code 7 (spline) was confirmed on X, Y and Z. Code 6 is "Same As
-    Item", which is refused because no tool here chooses its source item.
-    Returns the controller read back. Note that choosing targeting,
+    dialog. Code 6 (same_as_item) was confirmed on all nine channels, code 7
+    (spline) on X, Y and Z. Returns the controller read back. Note that choosing targeting,
     ik and so on only changes the channel's controller; set the target or
     goal with lw_set_target / lw_set_goal."""
     key, group, index = _motion_channel(channel)
@@ -2619,7 +2620,7 @@ def lw_set_channel_controller(item: str, channel: str, controller) -> str:
     elif isinstance(controller, int) and not isinstance(controller, bool) \
             and controller in _MOTION_CONTROLLER_CODES.values():
         code = controller
-    elif isinstance(controller, str) and controller.strip() in ("0", "1", "2", "3", "4", "5", "7"):
+    elif isinstance(controller, str) and controller.strip() in ("0", "1", "2", "3", "4", "5", "6", "7"):
         code = int(controller.strip())
     else:
         return json.dumps({"error": "controller must be one of %s, or their codes"
@@ -2722,6 +2723,25 @@ def lw_set_path_alignment(item: str, look_ahead: float = None, max_look_steps: i
 _SPLINE_FITS = ("linear_distance", "spline_distance", "fit_to_spline")
 
 
+def _scene_sections(text):
+    """A saved scene's item sections as {item id: {key: value}}, keeping the
+    first `key value` line of each key in a section. "_name" is what the
+    section's first line calls the item (a loaded object's file name)."""
+    sections, values = {}, None
+    for line in text.splitlines():
+        section = _ITEM_SECTION.match(line)
+        if section:
+            values = sections.setdefault(section.group(1).upper(), {})
+            name = line[section.end():].strip()
+            if line.startswith("LoadObjectLayer"):
+                name = os.path.splitext(os.path.basename(name))[0]
+            values.setdefault("_name", name)
+        elif values is not None:
+            key, _, value = line.strip().partition(" ")
+            values.setdefault(key, value.strip())
+    return sections
+
+
 def _scene_item_values(item, keys):
     """The first `key value` line for each key in one item's section of a
     saved scene copy, as ({key: value}, None), or (None, reason). A key the
@@ -2732,19 +2752,169 @@ def _scene_item_values(item, keys):
     text, why = _scene_text()
     if text is None:
         return None, why
-    values, inside, seen = {}, False, False
-    for line in text.splitlines():
-        section = _ITEM_SECTION.match(line)
-        if section:
-            inside = section.group(1).upper() == item_id.upper()
-            seen = seen or inside
-        elif inside:
-            key, _, value = line.strip().partition(" ")
-            if key in keys and key not in values:
-                values[key] = value.strip()
-    if not seen:
+    section = _scene_sections(text).get(item_id.upper())
+    if section is None:
         return None, "%s is not in the saved scene" % item
-    return values, None
+    return {key: section[key] for key in keys if key in section}, None
+
+
+# transform: (command and scene key stem, blend line, blend envelope, channels)
+_SAME_ITEM = {
+    "position": ("PositionItem", "CtrlPosItemBlend", "Ctrl.PosItemBlend", ("X", "Y", "Z")),
+    "rotation": ("RotationItem", "CtrlRotItemBlend", "Ctrl.RotItemBlend", ("H", "P", "B")),
+    "scale": ("ScaleItem", "CtrlScaleItemBlend", "Ctrl.ScaleItemBlend", ("SX", "SY", "SZ")),
+}
+_SAME_ITEM_METHODS = ("interpolate", "compensate")
+_SAME_ITEM_WORLD = 128
+
+
+def _name_for_id(sections, item_id):
+    """The name of the item with this id, if the saved scene's name for it
+    resolves back to the same id; otherwise the id itself."""
+    section = sections.get(item_id.upper(), {})
+    name = next((section[key] for key in ("LightName", "CameraName", "BoneName", "_name")
+                 if section.get(key)), None)
+    if name and str(_resolve_item_id(name)[0]).upper() == item_id.upper():
+        return name
+    return item_id
+
+
+def _same_item_state(section, transform):
+    """What an item's scene section says about one "Same As Item" transform."""
+    stem, blend_key = _SAME_ITEM[transform][:2]
+    source = section.get(stem)
+    blend = section.get(blend_key, "1")
+    state = {"source_id": source, "blend": "animated" if blend == "(envelope)" else float(blend)}
+    if source is not None:
+        flags = int(section.get(stem + "Flags", 0))
+        state["method"] = _SAME_ITEM_METHODS[flags & 1]
+        state["world"] = bool(flags & _SAME_ITEM_WORLD)
+    return state
+
+
+@mcp.tool()
+def lw_set_same_as_item(item: str, transform: str, source: str = None, blend: float = None,
+                        method: str = None, world: bool = None) -> str:
+    """The "Same As Item" motion controller: make an item copy another item's
+    position, rotation or scale. `transform` is position, rotation or scale.
+    `source` is the item to copy ("none" removes it). `blend` mixes the two:
+    0 is the item's own value, 1 the source's, 0.5 halfway, and values
+    outside 0-1 overshoot. `method` is interpolate (as just described) or
+    compensate, which works in reverse: the source's value is subtracted
+    from the item's own (divided out, for scale). `world` copies the source's
+    world position or rotation instead of its values under its parent; it
+    does nothing for scale, so it is refused there. With only `item` and
+    `transform`, reports the current settings.
+
+    The item only follows on channels set to the controller: call
+    lw_set_channel_controller(item, channel, "same_as_item") for X, Y, Z
+    (position), H, P, B (rotation) or SX, SY, SZ (scale). `channels` in the
+    result lists the ones that are. method and world need a source. To animate
+    the blend, use lw_add_envelope on Ctrl.PosItemBlend, Ctrl.RotItemBlend or
+    Ctrl.ScaleItemBlend; a plain blend is refused while it has one.
+
+    Confirmed live on nulls, checked in a saved scene copy (needs LightWave
+    on this machine) and by the transforms Layout reported."""
+    key = str(transform).strip().lower()
+    if key not in _SAME_ITEM:
+        return json.dumps({"error": "transform must be position, rotation or scale"})
+    stem, _, envelope, channels = _SAME_ITEM[key]
+    if blend is not None and not _is_number(blend):
+        return json.dumps({"error": "blend must be a number"})
+    if method is not None:
+        method = str(method).strip().lower()
+        if method not in _SAME_ITEM_METHODS:
+            return json.dumps({"error": "method must be interpolate or compensate"})
+    if world is not None and not isinstance(world, bool):
+        return json.dumps({"error": "world must be true or false"})
+    if world is not None and key == "scale":
+        return json.dumps({"error": "the world option does nothing for scale"})
+    motion = _read_motion(item)
+    if motion is None:
+        return json.dumps({"error": "could not read the motion options of %s" % item})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    source_id = None
+    if source is not None:
+        if str(source).strip().lower() in ("", "none"):
+            source_id = "0"
+        else:
+            source_id, id_resp = _resolve_item_id(source)
+            if source_id is None:
+                return json.dumps({"error": "could not resolve the source item",
+                                   "detail": id_resp})
+            if source_id.upper() == item_id.upper():
+                return json.dumps({"error": "an item cannot copy itself"})
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"error": why})
+    sections = _scene_sections(text)
+    section = sections.get(item_id.upper())
+    if section is None:
+        return json.dumps({"error": "%s is not in the saved scene" % item})
+
+    def report(section):
+        state = _same_item_state(section, key)
+        found = state.pop("source_id")
+        if found is not None:
+            if source_id is not None and found.upper() == source_id.upper():
+                found = source
+            else:
+                found = _name_for_id(sections, found)
+        on = [name for name, code in zip(channels, motion[key].get("controller_codes", []))
+              if code == 6]
+        return dict({"item": item, "transform": key, "source": found, "channels": on}, **state)
+
+    if source is None and blend is None and method is None and world is None:
+        return json.dumps({"result": report(section)})
+    if source_id not in (None, "0"):
+        seen, current = set(), source_id.upper()
+        while current and current not in seen:
+            seen.add(current)
+            current = sections.get(current, {}).get(stem, "").upper()
+            if current == item_id.upper():
+                return json.dumps({"error": "%s already copies the %s of %s, directly or through "
+                                            "others; that would be a loop" % (source, key, item)})
+    has_source = section.get(stem) is not None if source_id is None else source_id != "0"
+    if (method is not None or world is not None) and not has_source:
+        return json.dumps({"error": "method and world need a source; give one"})
+    if blend is not None and _same_item_state(section, key)["blend"] == "animated":
+        return json.dumps({"error": "the blend has an envelope, so a plain value is ignored; use "
+                                    'lw_set_envelope_key(item, "%s", frame, value) or '
+                                    "lw_remove_envelope" % envelope})
+    try:
+        lw, failure = _select_for_motion(item)
+        if lw is None:
+            return json.dumps({"error": "could not resolve item", "detail": failure})
+        for command, value in ((stem, source_id),
+                               (stem + "BlendMethod",
+                                None if method is None else _SAME_ITEM_METHODS.index(method)),
+                               (stem + "World", None if world is None else int(world)),
+                               (stem + "Blend", blend)):
+            if value is not None:
+                lw._send_command(command, [value])
+                time.sleep(0.5)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    values, why = _scene_item_values(item, [stem, stem + "Flags", _SAME_ITEM[key][1]])
+    if values is None:
+        return json.dumps({"error": "sent, but could not check the result: %s" % why})
+    state, wrong = _same_item_state(values, key), []
+    if source_id is not None and (state["source_id"] or "0").upper() != source_id.upper():
+        wrong.append("source")
+    if blend is not None and not (state["blend"] != "animated"
+                                  and math.isclose(state["blend"], blend, rel_tol=1e-4,
+                                                   abs_tol=1e-6)):
+        wrong.append("blend")
+    if method is not None and state.get("method") != method:
+        wrong.append("method")
+    if world is not None and state.get("world") != world:
+        wrong.append("world")
+    if wrong:
+        return json.dumps({"error": "the saved scene doesn't match what was sent for %s"
+                                    % ", ".join(wrong), "read": report(values)})
+    return json.dumps({"result": report(values)})
 
 
 @mcp.tool()
