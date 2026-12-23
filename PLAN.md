@@ -4748,3 +4748,40 @@ Limits: shorter waits were not tried; it does not cover clicks in Layout or
 commands from anything else; and it has not been tried against the other
 crashes (for example the Undo after `lw_set_surface`). A read that follows a
 command can take up to 1 s longer.
+
+
+## Envelopes on settings (ROADMAP4.md category 3)
+
+The SDK's command reference (`html/commands/layout.html` in
+`lwsdk2019.1.zip`): `AddEnvelope <channel>` and `RemoveEnvelope <channel>`
+"press the E button" for envelopes Layout itself maintains, on the selected
+item, with the channel name the Scene Editor shows. All below checked live.
+
+| Sent | Channels that appeared | Scene line |
+| --- | --- | --- |
+| `AddEnvelope Color` or `Color.R` (light) | `Color.R`, `Color.G`, `Color.B` | `LightColor (envelope)` |
+| `AddEnvelope Intensity` (light) | `Intensity` | `LightIntensity (envelope)` |
+| `AddEnvelope ZoomFactor` (camera) | `ZoomFactor`, `.LegacyZoomFactor` | `ZoomFactor (envelope)` |
+| `AddEnvelope FocalDistance` (camera) | `FocalDistance` | `FocalDistance (envelope)` |
+| `AddEnvelope Dissolve` (object) | `Dissolve` | `ObjectDissolve (envelope)` |
+
+- A name the item does not have adds nothing and shows no dialog
+  (`LightIntensity`, `FocalLength`, `LensFStop`, `ObjectDissolve`). Other
+  settings may well have envelopes under names not tried.
+- A new envelope has one key at frame 0 holding the present value.
+- With a colour envelope, `LightColor` made no key, with or without a following
+  `CreateKey` or with Auto Key on. `CreateKey` keys only the motion channels.
+  So keys are written by the ring with `LWEnvelopeFuncs` `findKey`,
+  `createKey`, `keySet` and `destroyKey`, as for node inputs.
+- `keySet` with `LWKEY_SHAPE` takes an integer: 0 TCB, 3 linear, 4 stepped.
+- Evaluated at frame 15 between keys at 0 and 30: a linear colour, intensity,
+  zoom factor, focal distance and dissolve were each halfway. A stepped key
+  held the previous value until its own frame.
+- `RemoveEnvelope` asked for no confirmation at Alert Level Low or Medium, and
+  the setting kept the value of the current frame.
+- Not tried: `AddEnvelope` for surface or node inputs; Undo after these key
+  writes (an Undo after another SDK write crashed Layout); `lw_set_curve`
+  settings such as tangents on these channels, which are not in motion files.
+
+Tools: `lw_add_envelope`, `lw_remove_envelope`, `lw_set_envelope_key`,
+`lw_delete_envelope_key`.

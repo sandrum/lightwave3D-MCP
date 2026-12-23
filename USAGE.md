@@ -80,6 +80,10 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_motion(item, filename)` | Load a .mot file onto an item, replacing its keys. |
 | `lw_get_curves(item, channel=)` | Read each channel's keys with their curve shape and settings, and the behaviour before the first and after the last key. |
 | `lw_set_curve(item, channels, shape=, frames=, ...)` | Change how existing keys curve (tcb, linear, stepped, hermite, bezier_2d) and the pre/post behaviours, then read them back. |
+| `lw_add_envelope(item, channel)` | Give a setting an envelope so it can be animated: Color or Intensity of a light, ZoomFactor or FocalDistance of a camera, Dissolve of an object. |
+| `lw_remove_envelope(item, channel)` | Remove that envelope and its keys; the setting keeps the current frame's value. |
+| `lw_set_envelope_key(item, channel, frame, value, shape=)` | Add or change a key on an enveloped setting; a colour takes [r, g, b]. |
+| `lw_delete_envelope_key(item, channel, frame)` | Delete the key at a frame on an enveloped setting. |
 | `lw_set_auto_key(enabled)` | Turn Auto Key on/off; while on, setting a transform makes a key. |
 | `lw_undo(steps=1, force=False)` | Undo in Layout (1-50 steps). Undoes moves and keyframes only; property, parent, rename, bone and compositing edits and item adds/deletes are skipped. With nothing left it removes the connector's ring, which the result reports (`ring_alive`). Refused after `lw_set_surface` or a node-graph tool (an Undo then crashed Layout) unless `force=true`. |
 | `lw_redo(steps=1, force=False)` | Redo after an undo. Reports `ring_alive` too; same refusal. |
@@ -469,6 +473,11 @@ this is distilled from.
   segment arriving at it. Cameras have no scale channels. `SetTCB` is not
   used: it acts only at the current frame and on whichever channels the
   current tool picks.
+- **Envelopes on settings** - `lw_add_envelope`, then `lw_set_envelope_key`;
+  `lw_get_channels` shows the keys. Keys are written by the ring through the
+  SDK (reload the ring after updating it). Values are LightWave's internal
+  ones: colour 0-1, percentages as fractions (100% = 1.0). Once a setting has
+  an envelope, `lw_set_light` and `CreateKey` make no key on it.
 - **Reads wait after a command** - a ring read sent straight after a command
   crashed Layout in one repeatable sequence, so the server waits until 1 s has
   passed since its last command before reading. See `PLAN.md` "Crash after a

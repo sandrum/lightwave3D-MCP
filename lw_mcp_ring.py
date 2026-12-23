@@ -1317,7 +1317,7 @@ def _probe_channels(name):
     }
 
 
-_MAX_CHANNELS_PER_ITEM = 20
+_MAX_CHANNELS_PER_ITEM = 100
 _MAX_KEYS_PER_CHANNEL = 500
 
 
@@ -1664,6 +1664,82 @@ def _delete_node_key(surf_name, node_name, channel_name, frame):
     ef.destroyKey(env, key)
     return {"surface": surf_name, "node": node_name, "channel": channel_name,
             "frame": frame, "action": "deleted", "keys": _envelope_keys(env)}
+
+
+def _item_envelopes(name):
+    """({channel name: LWEnvelopeID}, None) for an object, light or camera,
+    or (None, error). Includes envelopes added to settings, such as a light's
+    Color.R or a camera's ZoomFactor, not just the transform channels."""
+    item = _find_item(name)
+    if item is None:
+        return None, {"error": "item not found: %s" % name}
+    ci = lwsdk.LWChannelInfo()
+    group = lwsdk.LWItemInfo().chanGroup(item)
+    envelopes = {}
+    chan = None
+    for _ in range(_MAX_CHANNELS_PER_ITEM):
+        chan = ci.nextChannel(group, chan)
+        if chan is None:
+            break
+        envelopes[ci.channelName(chan)] = ci.channelEnvelope(chan)
+    return envelopes, None
+
+
+def _item_envelope(name, channel):
+    envelopes, error = _item_envelopes(name)
+    if error:
+        return None, error
+    if channel not in envelopes:
+        return None, {"error": "%s has no %s channel" % (name, channel),
+                      "channels": sorted(envelopes)}
+    return envelopes[channel], None
+
+
+# LWKEY_SHAPE codes that need no other settings.
+_ENVELOPE_KEY_SHAPES = {"tcb": 0, "linear": 3, "stepped": 4}
+
+
+def _set_envelope_key(name, channel, frame, value, shape=""):
+    """Change the key at `frame` on an item's channel, or add one there, with
+    the same LWEnvelopeFuncs calls the node keys use. `shape` is optional."""
+    if shape and shape not in _ENVELOPE_KEY_SHAPES:
+        return {"error": "shape must be tcb, linear or stepped"}
+    env, error = _item_envelope(name, channel)
+    if error:
+        return error
+    ef = lwsdk.LWEnvelopeFuncs()
+    fps = lwsdk.LWSceneInfo().framesPerSecond
+    time = float(frame) / fps
+    key = ef.findKey(env, time)
+    if key is None:
+        ef.createKey(env, time, float(value))
+        action = "added"
+        key = ef.findKey(env, time)
+    else:
+        ef.keySet(env, key, lwsdk.LWKEY_VALUE, float(value))
+        action = "changed"
+    if shape and key is not None:
+        ef.keySet(env, key, lwsdk.LWKEY_SHAPE, _ENVELOPE_KEY_SHAPES[shape])
+    return {"item": name, "channel": channel, "frame": frame, "action": action,
+            "keys": _envelope_keys(env)}
+
+
+def _delete_envelope_key(name, channel, frame):
+    """Delete the key at `frame` on an item's channel (findKey + destroyKey).
+    Refuses to delete an envelope's last key."""
+    env, error = _item_envelope(name, channel)
+    if error:
+        return error
+    ef = lwsdk.LWEnvelopeFuncs()
+    fps = lwsdk.LWSceneInfo().framesPerSecond
+    key = ef.findKey(env, float(frame) / fps)
+    if key is None:
+        return {"error": "no key at frame %s" % frame, "keys": _envelope_keys(env)}
+    if len(_envelope_keys(env)) <= 1:
+        return {"error": "won't delete the last key of an envelope", "keys": _envelope_keys(env)}
+    ef.destroyKey(env, key)
+    return {"item": name, "channel": channel, "frame": frame, "action": "deleted",
+            "keys": _envelope_keys(env)}
 
 
 def _input_envelope(channels, input_name):
@@ -2630,6 +2706,15 @@ def _handle_query(text):
             parts_dk = arg.split("|")
             payload = {"result": _delete_node_key(parts_dk[0] or "CONNECTOR", parts_dk[1],
                                                   parts_dk[2], float(parts_dk[3]))}
+        elif command == "set_envelope_key":
+            parts_ek = arg.split("|")
+            payload = {"result": _set_envelope_key(parts_ek[0], parts_ek[1],
+                                                   float(parts_ek[2]), float(parts_ek[3]),
+                                                   parts_ek[4])}
+        elif command == "delete_envelope_key":
+            parts_de = arg.split("|")
+            payload = {"result": _delete_envelope_key(parts_de[0], parts_de[1],
+                                                      float(parts_de[2]))}
         elif command == "get_content_directories":
             payload = {"result": _get_content_directories()}
         elif command == "get_bone_mode":

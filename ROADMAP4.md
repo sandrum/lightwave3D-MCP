@@ -65,8 +65,8 @@ Cmd History check.
 ## Open items carried over
 
 - **Envelope on an unanimated node input** (ROADMAP3 #11 follow-up).
-  `AddEnvelope`/`RemoveEnvelope` are in the untouched list below and
-  are the first thing to try.
+  `AddEnvelope`/`RemoveEnvelope` work for item settings (PLAN.md
+  "Envelopes on settings"); node inputs have not been tried.
 - **Dynamics survey** (ROADMAP3 "Not investigated this pass"). The full
   command list has no HardFX/SoftFX/ParticleFX commands. Those are
   plug-ins, so the route to them would be the server commands under
@@ -138,8 +138,10 @@ Done: `lw_get_scene_timing`, `lw_go_to_frame`, `lw_set_scene_timing`,
 seconds); see PLAN.md "Animation and motion" parts 1 and 2. Curve shapes,
 TCB settings, tangents, handles and pre/post behaviours are done through the
 motion file (`lw_get_curves`, `lw_set_curve`, PLAN.md "Animation curves"), so
-`SetTCB` isn't needed. Still open below:
-`AddEnvelope`/`RemoveEnvelope`, the absolute/world position commands,
+`SetTCB` isn't needed. Envelopes on light, camera and object settings are
+done (`lw_add_envelope`, `lw_remove_envelope`, `lw_set_envelope_key`,
+`lw_delete_envelope_key`, PLAN.md "Envelopes on settings"). Still open
+below: the absolute/world position commands,
 paths, and the `*Transform` / `*Follow` per-channel commands. Pivots, per-channel
 limits, controllers and stiffness are done (PLAN.md "Per-channel motion options").
 - Keys and envelopes: `DeleteKey`, `AutoKey`, `AutoKeyFixedFrame`,

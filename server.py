@@ -4659,6 +4659,160 @@ def lw_set_curve(item: str, channels: list, shape: str = None, frames: list = No
                                                for n in names}}})
 
 
+# Envelopes on settings (PLAN.md "Envelopes on settings").
+_TRANSFORM_CHANNELS = ("Position.", "Rotation.", "Scale.")
+_KNOWN_ENVELOPES = "Color and Intensity on a light, ZoomFactor and FocalDistance on a camera, Dissolve on an object"
+
+
+def _channel_keys(item):
+    """({channel name: keys}, None) from the ring, or (None, error reply)."""
+    reply = _query("get_channels", item)
+    result = reply.get("result")
+    if not result or "channels" not in result:
+        return None, json.dumps(reply if not result else result)
+    return {c["name"]: c["keys"] for c in result["channels"]}, None
+
+
+def _colour_parts(channel, channels):
+    """The .R .G .B channels `channel` stands for, if it names a colour."""
+    base = channel[:-2] if channel[-2:] in (".R", ".G", ".B") else channel
+    return [base + s for s in (".R", ".G", ".B") if base + s in channels]
+
+
+def _send_envelope_command(command, item, channel):
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    lw = _layout()
+    lw.SelectItem(item_id)
+    time.sleep(0.3)
+    lw._send_command(command, [channel])
+    time.sleep(0.5)
+    return None
+
+
+@mcp.tool()
+def lw_add_envelope(item: str, channel: str) -> str:
+    """Give one setting of an object, light or camera an envelope, so it can
+    be animated - the "E" button next to the field (AddEnvelope). `channel` is
+    the name the Scene Editor shows when the item's channels are expanded.
+    Confirmed live: "Color" and "Intensity" on a light, "ZoomFactor" and
+    "FocalDistance" on a camera, "Dissolve" on an object. A colour adds its R,
+    G and B together. The new envelope has one key, at frame 0, holding the
+    present value; add more with lw_set_envelope_key. A name the item does not
+    have adds nothing, which is reported."""
+    before, error = _channel_keys(item)
+    if error:
+        return error
+    if channel in before or _colour_parts(channel, before):
+        return json.dumps({"error": "%s %s already has an envelope" % (item, channel)})
+    error = _send_envelope_command("AddEnvelope", item, channel)
+    if error:
+        return error
+    after, error = _channel_keys(item)
+    if error:
+        return error
+    added = {name: keys for name, keys in after.items() if name not in before}
+    if not added:
+        return json.dumps({"error": "nothing was added: %s has no setting called %s. Names "
+                                    "seen to work: %s" % (item, channel, _KNOWN_ENVELOPES)})
+    return json.dumps({"result": {"item": item, "added": added}})
+
+
+@mcp.tool()
+def lw_remove_envelope(item: str, channel: str) -> str:
+    """Remove the envelope from one setting (RemoveEnvelope), discarding its
+    keys; a colour loses R, G and B together. The setting keeps the value it
+    had at the current frame, and Layout asks for no confirmation (confirmed
+    live). Position, rotation and scale are refused - use lw_delete_key for
+    their keys."""
+    if channel.startswith(_TRANSFORM_CHANNELS):
+        return json.dumps({"error": "%s is a transform channel; delete its keys with "
+                                    "lw_delete_key" % channel})
+    before, error = _channel_keys(item)
+    if error:
+        return error
+    if channel not in before and not _colour_parts(channel, before):
+        return json.dumps({"error": "%s has no envelope on %s" % (item, channel),
+                           "channels": sorted(before)})
+    error = _send_envelope_command("RemoveEnvelope", item, channel)
+    if error:
+        return error
+    after, error = _channel_keys(item)
+    if error:
+        return error
+    removed = sorted(name for name in before if name not in after)
+    if not removed:
+        return json.dumps({"error": "the envelope is still there - Layout may be showing a "
+                                    "dialog; check it before sending anything else"})
+    return json.dumps({"result": {"item": item, "removed": removed}})
+
+
+def _envelope_targets(item, channel):
+    """(channel names to edit, None) or (None, error reply)."""
+    if channel.startswith(_TRANSFORM_CHANNELS):
+        return None, json.dumps({"error": "%s is a transform channel; use lw_set_keyframe, "
+                                          "lw_delete_key or lw_set_curve" % channel})
+    channels, error = _channel_keys(item)
+    if error:
+        return None, error
+    if channel in channels:
+        return [channel], None
+    parts = _colour_parts(channel, channels)
+    if parts:
+        return parts, None
+    return None, json.dumps({"error": "%s has no envelope on %s - add one with "
+                                      "lw_add_envelope" % (item, channel),
+                             "channels": sorted(channels)})
+
+
+@mcp.tool()
+def lw_set_envelope_key(item: str, channel: str, frame: float,
+                        value: Union[float, list], shape: str = None) -> str:
+    """Key a setting that has an envelope (lw_add_envelope): change the key at
+    `frame`, or add one there. `channel` as lw_get_channels reports it; give a
+    colour as "Color" with value [r, g, b] (0-1), or one part as "Color.R".
+    Values are in LightWave's internal units: percentages as fractions (100% =
+    1.0), distances in metres. `shape` is "tcb", "linear" or "stepped" for the
+    segment arriving at this key; left out, the key keeps its shape."""
+    if shape not in (None, "tcb", "linear", "stepped"):
+        return json.dumps({"error": "shape must be tcb, linear or stepped"})
+    targets, error = _envelope_targets(item, channel)
+    if error:
+        return error
+    values = value if isinstance(value, list) else [value]
+    if len(values) != len(targets):
+        return json.dumps({"error": "%s takes %d value%s" % (
+            channel, len(targets), "" if len(targets) == 1 else "s (r, g, b)")})
+    done = {}
+    for name, part in zip(targets, values):
+        reply = _query("set_envelope_key", "%s|%s|%s|%s|%s" % (item, name, frame, float(part),
+                                                               shape or ""))
+        result = reply.get("result")
+        if not result or "error" in result:
+            return json.dumps({"error": (result or reply).get("error"), "done": done})
+        done[name] = {"action": result["action"], "keys": result["keys"]}
+    return json.dumps({"result": {"item": item, "frame": frame, "channels": done}})
+
+
+@mcp.tool()
+def lw_delete_envelope_key(item: str, channel: str, frame: float) -> str:
+    """Delete the key at `frame` on a setting's envelope; "Color" deletes it
+    from R, G and B. Refuses if there is no key there, and won't delete an
+    envelope's last key (lw_remove_envelope removes the whole envelope)."""
+    targets, error = _envelope_targets(item, channel)
+    if error:
+        return error
+    done = {}
+    for name in targets:
+        reply = _query("delete_envelope_key", "%s|%s|%s" % (item, name, frame))
+        result = reply.get("result")
+        if not result or "error" in result:
+            return json.dumps({"error": (result or reply).get("error"), "done": done})
+        done[name] = {"action": result["action"], "keys": result["keys"]}
+    return json.dumps({"result": {"item": item, "frame": frame, "channels": done}})
+
+
 _MAX_UNDO_STEPS = 50
 
 
