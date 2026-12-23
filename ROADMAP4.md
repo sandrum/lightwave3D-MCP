@@ -135,8 +135,10 @@ Basic scene editing that currently needs `lw_run_command` and guesswork.
 Done: `lw_get_scene_timing`, `lw_go_to_frame`, `lw_set_scene_timing`,
 `lw_delete_key`, `lw_set_auto_key`, `lw_offset_item`, `lw_save_motion`,
 `lw_load_motion`, and a fix to `lw_set_keyframe` (`CreateKey` takes
-seconds); see PLAN.md "Animation and motion" parts 1 and 2. Still open
-below: `SetTCB` (no read for tension/continuity/bias yet),
+seconds); see PLAN.md "Animation and motion" parts 1 and 2. Curve shapes,
+TCB settings, tangents, handles and pre/post behaviours are done through the
+motion file (`lw_get_curves`, `lw_set_curve`, PLAN.md "Animation curves"), so
+`SetTCB` isn't needed. Still open below:
 `AddEnvelope`/`RemoveEnvelope`, the absolute/world position commands,
 paths, and the `*Transform` / `*Follow` per-channel commands. Pivots, per-channel
 limits, controllers and stiffness are done (PLAN.md "Per-channel motion options").

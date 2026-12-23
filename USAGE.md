@@ -78,6 +78,8 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_offset_item(item, position=, rotation=, scale=)` | Move/turn/scale an item BY an amount from where it is now and key it at the playhead. |
 | `lw_save_motion(item, filename)` | Save an item's keys to a .mot file. |
 | `lw_load_motion(item, filename)` | Load a .mot file onto an item, replacing its keys. |
+| `lw_get_curves(item, channel=)` | Read each channel's keys with their curve shape and settings, and the behaviour before the first and after the last key. |
+| `lw_set_curve(item, channels, shape=, frames=, ...)` | Change how existing keys curve (tcb, linear, stepped, hermite, bezier_2d) and the pre/post behaviours, then read them back. |
 | `lw_set_auto_key(enabled)` | Turn Auto Key on/off; while on, setting a transform makes a key. |
 | `lw_undo(steps=1, force=False)` | Undo in Layout (1-50 steps). Undoes moves and keyframes only; property, parent, rename, bone and compositing edits and item adds/deletes are skipped. With nothing left it removes the connector's ring, which the result reports (`ring_alive`). Refused after `lw_set_surface` or a node-graph tool (an Undo then crashed Layout) unless `force=true`. |
 | `lw_redo(steps=1, force=False)` | Redo after an undo. Reports `ring_alive` too; same refusal. |
@@ -460,6 +462,13 @@ this is distilled from.
 - **Motion files** - `lw_save_motion` / `lw_load_motion` (`SaveMotion` /
   `LoadMotion`): a keyed null saved a 948-byte LWMO file, and loading it onto
   another null reproduced its keys.
+- **Animation curves** - `lw_get_curves` / `lw_set_curve`. There is no command
+  that reads a key, so both save the item's motion and read the file;
+  `lw_set_curve` edits it and loads it back with `LoadMotion`. So they select
+  the item and need LightWave on the same machine. A key's shape governs the
+  segment arriving at it. Cameras have no scale channels. `SetTCB` is not
+  used: it acts only at the current frame and on whichever channels the
+  current tool picks.
 - **Selection and deleting** - `lw_select`, `lw_delete_item`,
   `lw_clear_items`. Selection is kept per kind: a current object, light and
   camera are all selected at once and selecting an object leaves the others.

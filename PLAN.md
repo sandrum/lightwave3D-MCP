@@ -4680,3 +4680,40 @@ a saved config and the buffer list, diffing before and after.
 
 Tools: `lw_get_scene_output`, `lw_set_scene_output`, `lw_add_custom_buffer`,
 `lw_remove_custom_buffer`.
+
+
+## Animation curves (ROADMAP4.md category 3, second pass)
+
+No command reads a key, and the ring has no envelope reader, so both tools go
+through the motion file: `SaveMotion`, edit, `LoadMotion`. All checked live.
+
+**The file** (`LWMO`, version 3, CRLF): `NumChannels` 9 for objects and lights
+(X Y Z H P B SX SY SZ) and 6 for cameras (no scale). Each channel holds
+`Key value time_seconds shape p1 p2 p3 p4 p5 p6` lines and one
+`Behaviors pre post` line. Rotations are in radians.
+
+| Shape | Code | Settings |
+| --- | --- | --- |
+| TCB | 0 | p1 tension, p2 continuity, p3 bias; p4/p5 are recomputed on load |
+| Hermite | 1 | p4 in tangent (scaled by the neighbouring key spacing), p5 out tangent |
+| Bezier 1D | 2 | LightWave turns it into Hermite on load, so it is not offered |
+| Linear | 3 | none |
+| Stepped | 4 | none |
+| Bezier 2D | 5 | p1/p2 in handle time and value, p3/p4 out handle, offsets from the key |
+
+- A key's shape governs the segment **arriving** at it.
+- A hermite key's out tangent takes effect when the next key is TCB or
+  hermite, and not when it is linear (evaluated positions at frame 15). Not
+  tried with a stepped or Bezier 2D next key.
+- Behaviours: 0 reset, 1 constant, 2 repeat, 3 oscillate, 4 offset repeat,
+  5 linear, confirmed by evaluated positions.
+- Reloading an item's unchanged motion left its parent, motion plug-in
+  (`LW_Follower`), H limits, P controller and pivot alone. The only scene
+  differences were in the 17th digit of two rotation values. Channel
+  modifiers and expressions were not tested.
+- `SetTCB t c b` changed every key at the current frame on the three position
+  channels only (the choice seems to follow the current tool), and did nothing
+  with no key at that frame. Not wrapped.
+- `AddEnvelope` and `RemoveEnvelope` are still untried.
+
+Tools: `lw_get_curves`, `lw_set_curve`.

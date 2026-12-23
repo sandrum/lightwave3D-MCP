@@ -4317,6 +4317,324 @@ def lw_remove_custom_buffer(name: str) -> str:
     return _custom_buffer(name, "RemoveCustomBuffer", False)
 
 
+
+# Animation curves, through the motion file. A saved .mot holds, per channel,
+# "Key <value> <seconds> <shape> p1 p2 p3 p4 p5 p6" lines and
+# "Behaviors <pre> <post>". All of it was checked live against evaluated
+# positions (PLAN.md "Animation curves").
+_CURVE_CHANNELS = ("X", "Y", "Z", "H", "P", "B", "SX", "SY", "SZ")
+_CURVE_ROTATION = ("H", "P", "B")
+# 2 (1D Bezier) is read, but LightWave turns it into Hermite on load.
+_CURVE_SHAPES = {0: "tcb", 1: "hermite", 2: "bezier", 3: "linear", 4: "stepped", 5: "bezier_2d"}
+_CURVE_BEHAVIORS = ("reset", "constant", "repeat", "oscillate", "offset_repeat", "linear")
+
+
+def _parse_motion(text):
+    """{channel name: {"keys": [...], "behaviors": (pre, post, line number)}}
+    for a .mot file's text. Each key is {"line", "value", "time", "shape",
+    "params"}; line numbers index text.split("\n")."""
+    lines = text.split("\n")
+    channels = {}
+    for number, line in enumerate(lines):
+        words = line.split()
+        if len(words) != 2 or words[0] != "Channel" or not words[1].isdigit():
+            continue
+        name = _CURVE_CHANNELS[int(words[1])]
+        assert lines[number + 1].split() == ["{", "Envelope"]
+        count = int(lines[number + 2])
+        keys = []
+        for index in range(number + 3, number + 3 + count):
+            fields = lines[index].split()
+            assert fields[0] == "Key" and len(fields) == 10
+            keys.append({"line": index, "value": float(fields[1]), "time": float(fields[2]),
+                         "shape": int(fields[3]), "params": [float(f) for f in fields[4:]]})
+        after = number + 3 + count
+        behaviors = lines[after].split()
+        assert behaviors[0] == "Behaviors"
+        channels[name] = {"keys": keys,
+                          "behaviors": (int(behaviors[1]), int(behaviors[2]), after)}
+    return channels
+
+
+def _curve_unit(channel):
+    """File value -> user units: rotations are stored in radians."""
+    return 180.0 / math.pi if channel in _CURVE_ROTATION else 1.0
+
+
+def _describe_curve(channel, data, fps):
+    unit = _curve_unit(channel)
+    keys = []
+    for key in data["keys"]:
+        shape = _CURVE_SHAPES.get(key["shape"], key["shape"])
+        p = key["params"]
+        entry = {"frame": round(key["time"] * fps, 4), "value": round(key["value"] * unit, 6),
+                 "shape": shape}
+        if shape == "tcb":
+            entry.update(tension=p[0], continuity=p[1], bias=p[2])
+        elif shape in ("hermite", "bezier"):
+            entry.update(in_tangent=round(p[3] * unit, 6), out_tangent=round(p[4] * unit, 6))
+        elif shape == "bezier_2d":
+            entry.update(in_handle=[round(p[0] * fps, 4), round(p[1] * unit, 6)],
+                         out_handle=[round(p[2] * fps, 4), round(p[3] * unit, 6)])
+        keys.append(entry)
+    pre, post, _line = data["behaviors"]
+    return {"pre_behavior": _CURVE_BEHAVIORS[pre], "post_behavior": _CURVE_BEHAVIORS[post],
+            "keys": keys}
+
+
+def _motion_text(item_id, folder, tag):
+    """SaveMotion of the item into `folder`; (text, None) or (None, reason)."""
+    path = os.path.join(folder, tag + ".mot")
+    lw = _layout()
+    lw.SelectItem(item_id)
+    time.sleep(0.5)
+    report = _write_file(path, False, lambda lw: lw.SaveMotion(path))
+    if not report.get("written"):
+        return None, report.get("warning") or "the motion file was not written"
+    with open(path, encoding="utf-8", errors="replace", newline="") as handle:
+        return handle.read().replace("\r\n", "\n"), None
+
+
+def _curve_context(item):
+    """(item_id, fps, None) or (None, None, error reply)."""
+    if not _host_is_local():
+        return None, None, json.dumps({"error": "this saves a motion file and reads it back, "
+                                                "which needs LightWave on the same machine "
+                                                "as the server"})
+    timing = _timing()
+    if timing is None or not timing.get("fps"):
+        return None, None, json.dumps({"error": "could not read the frame rate"})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return None, None, json.dumps({"error": "could not resolve item", "detail": id_resp})
+    return item_id, timing["fps"], None
+
+
+@mcp.tool()
+def lw_get_curves(item: str, channel: str = None) -> str:
+    """Read an item's animation curves: for each channel (X, Y, Z, H, P, B,
+    SX, SY, SZ - cameras have no scale) the behaviour before the first and
+    after the last key, and every key's frame, value (degrees for H/P/B),
+    curve `shape` and that shape's settings: tension/continuity/bias (tcb),
+    in_tangent/out_tangent (hermite), in_handle/out_handle as [frames,
+    value] (bezier_2d). Pass `channel` for one channel.
+
+    Reads a motion file saved with SaveMotion, so it selects the item and
+    needs LightWave on this machine. lw_get_channels reads key values without
+    that, but not these settings."""
+    wanted = None
+    if channel is not None:
+        wanted = str(channel).upper()
+        if wanted not in _CURVE_CHANNELS:
+            return json.dumps({"error": _CHANNEL_HELP})
+    item_id, fps, error = _curve_context(item)
+    if error:
+        return error
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    try:
+        text, why = _motion_text(item_id, folder, "curves")
+        if text is None:
+            return json.dumps({"error": why})
+        channels = _parse_motion(text)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    if wanted is not None:
+        if wanted not in channels:
+            return json.dumps({"error": "%s has no %s channel" % (item, wanted)})
+        channels = {wanted: channels[wanted]}
+    return json.dumps({"result": {"item": item, "channels": {
+        name: _describe_curve(name, data, fps) for name, data in channels.items()}}})
+
+
+def _curve_key_params(key, shape_code, changes, unit, fps):
+    """The six parameters for a key that will have `shape_code`, keeping
+    settings it already has for that shape and taking `changes`."""
+    same = key["shape"] == shape_code
+    p = list(key["params"]) if same else [0.0] * 6
+    name = _CURVE_SHAPES[shape_code]
+    if name == "tcb":
+        for slot, setting in enumerate(("tension", "continuity", "bias")):
+            if setting in changes:
+                p[slot] = float(changes[setting])
+    elif name in ("hermite", "bezier"):
+        for slot, setting in ((3, "in_tangent"), (4, "out_tangent")):
+            if setting in changes:
+                p[slot] = float(changes[setting]) / unit
+    elif name == "bezier_2d":
+        for slot, setting in ((0, "in_handle"), (2, "out_handle")):
+            if setting in changes:
+                frames, value = changes[setting]
+                p[slot] = float(frames) / fps
+                p[slot + 1] = float(value) / unit
+    return p
+
+
+# Which slots of the six carry settings, per shape; LightWave recomputes the rest.
+_CURVE_SLOTS = {"tcb": (0, 1, 2), "hermite": (3, 4), "bezier": (3, 4),
+                "bezier_2d": (0, 1, 2, 3), "linear": (), "stepped": ()}
+_CURVE_SETTINGS = {"tcb": ("tension", "continuity", "bias"),
+                   "hermite": ("in_tangent", "out_tangent"),
+                   "bezier_2d": ("in_handle", "out_handle")}
+
+
+def _curves_differ(expected, actual):
+    """Names of channels whose behaviours, keys or key settings differ."""
+    def close(a, b):
+        return abs(a - b) <= 1e-6 * max(1.0, abs(a))
+
+    wrong = []
+    for name, data in expected.items():
+        other = actual.get(name)
+        if (other is None or data["behaviors"][:2] != other["behaviors"][:2]
+                or len(data["keys"]) != len(other["keys"])):
+            wrong.append(name)
+            continue
+        for a, b in zip(data["keys"], other["keys"]):
+            slots = _CURVE_SLOTS.get(_CURVE_SHAPES.get(a["shape"]), ())
+            if (a["shape"] != b["shape"] or not close(a["value"], b["value"])
+                    or not close(a["time"], b["time"])
+                    or not all(close(a["params"][i], b["params"][i]) for i in slots)):
+                wrong.append(name)
+                break
+    return wrong
+
+
+@mcp.tool()
+def lw_set_curve(item: str, channels: list, shape: str = None, frames: list = None,
+                 tension: float = None, continuity: float = None, bias: float = None,
+                 in_tangent: float = None, out_tangent: float = None,
+                 in_handle: list = None, out_handle: list = None,
+                 pre_behavior: str = None, post_behavior: str = None) -> str:
+    """Change how an item's existing keys curve, then confirm by reading the
+    curves back. `channels` is a list from X, Y, Z, H, P, B, SX, SY, SZ.
+    `frames` picks keys (all keys of those channels if left out).
+
+    `shape` is "tcb" (LightWave's default), "linear", "stepped", "hermite" or
+    "bezier_2d". A key's shape governs the segment ARRIVING at it: to make
+    the move from frame 0 to 30 linear, set the key at 30 (confirmed live).
+    - tcb: `tension`, `continuity`, `bias`, each -1 to 1. A key's TCB also
+      shapes the segment leaving it.
+    - hermite: `in_tangent` / `out_tangent` in the channel's units (degrees
+      for H, P, B). LightWave scales a tangent by the spacing of the
+      neighbouring keys. `out_tangent` shapes the start of the segment
+      leaving the key: it takes effect when the next key is tcb or hermite,
+      and not when it is linear (confirmed live).
+    - bezier_2d: `in_handle` / `out_handle` as [frames, value] offsets from
+      the key; in frames are 0 or negative, out frames 0 or positive.
+    Settings not given are kept if the key already has that shape, else 0.
+
+    `pre_behavior` / `post_behavior` (before the first and after the last key,
+    per channel): "reset", "constant", "repeat", "oscillate",
+    "offset_repeat" or "linear".
+
+    Works by saving the item's motion, editing the file and loading it back
+    with LoadMotion, so it selects the item and needs LightWave on this
+    machine. Reloading an unchanged motion left the item's parent, motion
+    plug-in, limits, controller and pivot alone; channel modifiers and
+    expressions were not tested. Values and frames of keys are not changed -
+    use lw_set_keyframe for that."""
+    if not isinstance(channels, list) or not channels:
+        return json.dumps({"error": "channels must be a list, e.g. [\"X\", \"Y\"]"})
+    names = [str(c).upper() for c in channels]
+    if any(n not in _CURVE_CHANNELS for n in names):
+        return json.dumps({"error": _CHANNEL_HELP})
+    settings = {k: v for k, v in (("tension", tension), ("continuity", continuity),
+                                  ("bias", bias), ("in_tangent", in_tangent),
+                                  ("out_tangent", out_tangent), ("in_handle", in_handle),
+                                  ("out_handle", out_handle)) if v is not None}
+    if shape is None and not settings and pre_behavior is None and post_behavior is None:
+        return json.dumps({"error": "nothing to set"})
+    if shape is not None and shape not in ("tcb", "linear", "stepped", "hermite", "bezier_2d"):
+        return json.dumps({"error": "shape must be tcb, linear, stepped, hermite or bezier_2d"})
+    for behavior in (pre_behavior, post_behavior):
+        if behavior is not None and behavior not in _CURVE_BEHAVIORS:
+            return json.dumps({"error": "behaviors are: %s" % ", ".join(_CURVE_BEHAVIORS)})
+    for name in ("tension", "continuity", "bias"):
+        if name in settings and not -1.0 <= float(settings[name]) <= 1.0:
+            return json.dumps({"error": "%s must be between -1 and 1" % name})
+    for name, sign in (("in_handle", -1), ("out_handle", 1)):
+        if name in settings:
+            handle = settings[name]
+            if not isinstance(handle, list) or len(handle) != 2:
+                return json.dumps({"error": "%s must be [frames, value]" % name})
+            if handle[0] * sign < 0 or (handle[0] == 0 and handle[1] != 0):
+                return json.dumps({"error": "%s frames must be %s, and not 0 when the value "
+                                            "isn't" % (name, "negative" if sign < 0
+                                                       else "positive")})
+    item_id, fps, error = _curve_context(item)
+    if error:
+        return error
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    try:
+        text, why = _motion_text(item_id, folder, "before")
+        if text is None:
+            return json.dumps({"error": why})
+        curves = _parse_motion(text)
+        lines = text.split("\n")
+        changed = 0
+        for name in names:
+            if name not in curves:
+                return json.dumps({"error": "%s has no %s channel" % (item, name)})
+            data = curves[name]
+            pre, post, behavior_line = data["behaviors"]
+            if pre_behavior is not None:
+                pre = _CURVE_BEHAVIORS.index(pre_behavior)
+            if post_behavior is not None:
+                post = _CURVE_BEHAVIORS.index(post_behavior)
+            data["behaviors"] = (pre, post, behavior_line)
+            lines[behavior_line] = "  Behaviors %d %d" % (pre, post)
+            if shape is None and not settings:
+                continue
+            targets = data["keys"]
+            if frames is not None:
+                targets = []
+                for frame in frames:
+                    found = [k for k in data["keys"] if abs(k["time"] * fps - float(frame)) < 1e-3]
+                    if not found:
+                        return json.dumps({"error": "%s has no key at frame %s" % (name, frame),
+                                           "key_frames": [round(k["time"] * fps, 4)
+                                                          for k in data["keys"]]})
+                    targets.extend(found)
+            for key in targets:
+                code = key["shape"]
+                if shape is not None:
+                    code = next(c for c, n in _CURVE_SHAPES.items() if n == shape)
+                kind = _CURVE_SHAPES.get(code)
+                allowed = _CURVE_SETTINGS.get("hermite" if kind == "bezier" else kind, ())
+                unused = sorted(set(settings) - set(allowed))
+                if unused:
+                    return json.dumps({"error": "%s does not apply to a %s key (%s frame %s)" % (
+                        ", ".join(unused), kind, name, round(key["time"] * fps, 4))})
+                key["params"] = _curve_key_params(key, code, settings, _curve_unit(name), fps)
+                key["shape"] = code
+                lines[key["line"]] = "  Key %r %r %d %s" % (
+                    key["value"], key["time"], code,
+                    " ".join("%r" % v for v in key["params"]))
+                changed += 1
+        edited = os.path.join(folder, "edited.mot")
+        with open(edited, "w", encoding="utf-8", newline="\r\n") as handle:
+            handle.write("\n".join(lines))
+        _layout().LoadMotion(edited)
+        time.sleep(1.2)
+        after, why = _motion_text(item_id, folder, "after")
+        if after is None:
+            return json.dumps({"result": {"sent": "LoadMotion", "verified": False, "note": why}})
+        now = _parse_motion(after)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    wrong = _curves_differ(curves, now)
+    if wrong:
+        return json.dumps({"error": "loaded the motion, but these channels read back "
+                                    "differently: %s" % ", ".join(wrong)})
+    return json.dumps({"result": {"item": item, "verified": True, "keys_changed": changed,
+                                  "channels": {n: _describe_curve(n, now[n], fps)
+                                               for n in names}}})
+
+
 _MAX_UNDO_STEPS = 50
 
 
@@ -4620,10 +4938,10 @@ def lw_load_scene(filename: str) -> str:
 def lw_clear_scene() -> str:
     """Clear the current scene back to its default empty state (a
     default Light and Camera, no other items) - ROADMAP2.md item 3.
-    Wraps the native ClearScene() command. Does not prompt to save
-    unsaved changes first - this is a one-way fire-and-forget command
-    like every other write here. Confirmed live: correctly removed
-    every item down to just the default Light/Camera."""
+    Wraps the native ClearScene() command, which is one-way like every
+    other write here. With unsaved changes it can open a "Save and Clear
+    Options" window (seen live) and nothing is cleared until someone picks
+    Clear or Cancel there, so check the result with lw_get_scene_info."""
     try:
         _layout().ClearScene()
         return json.dumps({"result": "sent ClearScene"})
