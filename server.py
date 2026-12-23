@@ -68,8 +68,32 @@ MODELER_RESPONSE_PATH = lw_mcp_config.exchange_path("_mcp_modeler_response.json"
 mcp = MCPServer("lightwave")
 
 
+# A ring read sent straight after a command can crash Layout (PLAN.md "Crash
+# after a write then a read"), so reads wait this long after the last command.
+_READ_SETTLE_SECONDS = 1.0
+_last_command = {"at": None}
+
+
+class _SettlingLayout(Layout):
+    """Layout, noting when the last command went out."""
+
+    def _send_command(self, command, args=None):
+        super()._send_command(command, args)
+        if not command.startswith("{"):  # "{MCP} ..." is a ring read
+            _last_command["at"] = time.monotonic()
+
+
+def _settle():
+    """Give Layout time to finish the last command before a ring read."""
+    at = _last_command["at"]
+    if at is not None:
+        wait = at + _READ_SETTLE_SECONDS - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+
+
 def _layout():
-    return Layout(address=HOST, port=PORT)
+    return _SettlingLayout(address=HOST, port=PORT)
 
 
 def _modeler():
@@ -5145,6 +5169,7 @@ def _query(command, arg="", timeout=5.0):
     _mcp_response.json for the plug-in's answer."""
     if command in _RING_WRITE_COMMANDS:
         _undo_hazard["ring_write"] = True
+    _settle()
     before_mtime = _mtime(RESPONSE_PATH)
 
     cmd_string = ("%s %s" % (command, arg)).strip()

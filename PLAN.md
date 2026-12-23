@@ -4717,3 +4717,34 @@ through the motion file: `SaveMotion`, edit, `LoadMotion`. All checked live.
 - `AddEnvelope` and `RemoveEnvelope` are still untried.
 
 Tools: `lw_get_curves`, `lw_set_curve`.
+
+## Crash after a write then a read
+
+Testing the curve tools crashed Layout several times, with the same fault as
+the other ring crashes: an access violation writing `0x18` at
+`python27.dll+0xae5da` (in `PyObject_Call`), called through
+`PyObject_CallMethod` from LightWave's Python bridge, `_pcore.pyd`.
+
+The sequence that repeated it: two camera keys, a curve change on X, a curve
+change on SX (refused, so its last command is `SaveMotion`), then `GoToFrame 0`,
+a `get_scene_info` ring read with no pause, and `AddNull`. The null never
+appeared.
+
+| Variation | Rounds | Crashed |
+| --- | --- | --- |
+| The sequence as above (four separate runs) | first round of each | every time |
+| Ring listener off, commands only | 5 | no |
+| Listener on, commands only, no reads | 5 | no |
+| Reads, but not the `get_scene_info` | 6 | no |
+| 1 s pause before the `get_scene_info` | 8 | no |
+| No pause in the script, the server's own wait | 8 | no |
+
+My reading is that a ring read arriving while Layout is still busy with the
+command before it makes the bridge run Python without its thread state. That is
+a guess. What is measured is that waiting stopped this sequence from crashing.
+
+So `_query` now waits until 1 s has passed since the server's last command.
+Limits: shorter waits were not tried; it does not cover clicks in Layout or
+commands from anything else; and it has not been tried against the other
+crashes (for example the Undo after `lw_set_surface`). A read that follows a
+command can take up to 1 s longer.

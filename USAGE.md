@@ -469,6 +469,10 @@ this is distilled from.
   segment arriving at it. Cameras have no scale channels. `SetTCB` is not
   used: it acts only at the current frame and on whichever channels the
   current tool picks.
+- **Reads wait after a command** - a ring read sent straight after a command
+  crashed Layout in one repeatable sequence, so the server waits until 1 s has
+  passed since its last command before reading. See `PLAN.md` "Crash after a
+  write then a read".
 - **Selection and deleting** - `lw_select`, `lw_delete_item`,
   `lw_clear_items`. Selection is kept per kind: a current object, light and
   camera are all selected at once and selecting an object leaves the others.
