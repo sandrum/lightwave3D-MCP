@@ -3900,7 +3900,7 @@ where there is no read.
 | --- | --- |
 | `LimitX` | TOGGLES the limit on that channel (shows in `limit_flags`). Same for Y Z H P B SX SY SZ. |
 | `XLimits min max` | Stored only while the limit is ON; with it off nothing changes. Rotation is given in degrees and read in radians. |
-| `XController n` | n = 0..5 is keyframes, targeting, align to velocity, IK, align to path, pole - the SDK codes. Not validated: 6 was stored as an invalid code 6. Worked on X, H and SY. |
+| `XController n` | n = 0..5 is keyframes, targeting, align to velocity, IK, align to path, pole - the SDK codes. Not validated: 6 and 7 are stored too ("Same As Item" and "Spline", see "Motion path settings"). Worked on X, H and SY. |
 | `XStiffness n` | Not readable. With the channel on IK the saved scene gained `XJointStiffness 50`; sent on keyframes, targeting, align to velocity, align to path or pole it was not kept. Once saved it stays in the file after the controller goes back to keyframes. |
 | `PivotPosition x y z`, `PivotRotation h p b` | Read back and saved as sent (degrees). |
 | `RecordMinPosition` etc. | Sets the minimum to the item's current value, the maximum is pushed up to match, and it switches the limit on for all three channels. Not wrapped. |
@@ -4846,3 +4846,24 @@ after a write then a read". The ring had just handled `set_envelope_key` and
 then `get_camera_properties` with no pause, and the `SaveSceneCopy` sent next
 produced no file. The read wait covers commands, not the ring's own writes.
 The trigger is not known and it was not reproduced.
+
+
+## Motion path settings (ROADMAP4.md category 3)
+
+Probed on nulls, with a saved scene copy diffed after each command.
+
+| Command | Result |
+| --- | --- |
+| `PathAlignLookAhead t`, `PathAlignMaxLookSteps n`, `PathAlignReliableDist d` | Stored only while some channel is on align to path or align to velocity; silently ignored otherwise. Steps below 1 are raised to 1 and fractions cut; a negative distance becomes 0; a negative look-ahead is kept. |
+| `SplineItem id` | Sets the item's spline; `SplineItem 0` removes it. A plain null is accepted. The item itself is ignored. |
+| `XController 7` (Y, Z) | The spline controller (`LWMOTCTL_SPLINE`). Each channel takes only its own coordinate from the curve, so a path needs all three. |
+| `SplineFit n` | 0 linear distance, 1 spline distance, 2 fit to spline. Stored only while a position channel is on the spline controller. 0 and 1 moved the item the same way on the test curve; with 2 it stayed at the curve's end, for reasons not understood. |
+| `ClosedSpline 0/1`, `FlipSideSpline 0/1` | Sent with the curve object selected; `SplineFlags` bit 1 closed, bit 2 sideways. Without an argument they toggle. |
+
+The test curve was an LWO2 file with one `CURV` polygon. The item's position
+keys set how far along the curve it is.
+
+Controller 6 is "Same As Item" (`LWMOTCTL_SAMEITEM`). It was earlier taken for
+an invalid code. No tool sets its source item (`PositionItem` and the like), so
+`lw_set_channel_controller` still refuses it. The `*ItemWorld` commands are
+options of that controller, not world-space transforms.

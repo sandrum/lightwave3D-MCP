@@ -142,9 +142,11 @@ motion file (`lw_get_curves`, `lw_set_curve`, PLAN.md "Animation curves"), so
 `SetTCB` isn't needed. Envelopes on light, camera and object settings are
 done (`lw_add_envelope`, `lw_remove_envelope`, `lw_set_envelope_key`,
 `lw_delete_envelope_key`, PLAN.md "Envelopes on settings" and "Envelope
-channel names"; scene-wide envelopes can't be keyed yet). Still open
-below: the absolute/world position commands,
-paths, and the `*Transform` / `*Follow` per-channel commands. Pivots, per-channel
+channel names"; scene-wide envelopes can't be keyed yet). Path alignment and
+splines are done (`lw_set_path_alignment`, `lw_set_spline`,
+`lw_set_spline_shape`, PLAN.md "Motion path settings"). Still open
+below: the "Same As Item" controller (`*Item` and `*ItemBlend` commands),
+and the `*Transform` / `*Follow` per-channel commands. Pivots, per-channel
 limits, controllers and stiffness are done (PLAN.md "Per-channel motion options").
 - Keys and envelopes: `DeleteKey`, `AutoKey`, `AutoKeyFixedFrame`,
   `SetTCB`, `AddEnvelope`, `RemoveEnvelope`, `AddRotation`, `AddScale`.

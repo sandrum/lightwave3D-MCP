@@ -35,11 +35,14 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
-| `lw_get_motion_options(item)` | Read an item's per-channel motion options: controller per channel, controller multiplier/offset, limits (which channels, min/max), axis locks, pivot, align-to-path look-ahead. Rotation in radians. |
+| `lw_get_motion_options(item)` | Read an item's per-channel motion options: controller per channel, controller multiplier/offset, limits (which channels, min/max), axis locks, pivot, align-to-path look-ahead and look steps. Rotation in radians. |
 | `lw_set_channel_limits(item, channel, minimum=, maximum=, enabled=)` | Set or switch off the limit on one channel (X Y Z H P B SX SY SZ; rotation in degrees). Switches the limit on first, because the native range command is ignored while it is off. |
-| `lw_set_channel_controller(item, channel, controller)` | Choose the controller of one channel: keyframes, targeting, align_to_velocity, ik, align_to_path, pole (or 0-5). Anything else is refused: the native command stores invalid codes. |
+| `lw_set_channel_controller(item, channel, controller)` | Choose the controller of one channel: keyframes, targeting, align_to_velocity, ik, align_to_path, pole, or spline (X, Y, Z only). Anything else is refused: the native command stores invalid codes. |
 | `lw_set_channel_stiffness(item, channel, stiffness)` | Joint stiffness of one channel; refused unless its controller is IK. Can't be read back. |
 | `lw_set_pivot(item, position=, rotation=)` | Set the pivot point ([x,y,z]) and pivot rotation ([h,p,b] degrees). |
+| `lw_set_path_alignment(item, look_ahead=, max_look_steps=, reliable_distance=)` | How an item turns to follow its path. Needs a channel on align_to_path or align_to_velocity. |
+| `lw_set_spline(item, spline=, fit=)` | Choose the curve object an item travels along (`none` removes it) and the fit mode. Put X, Y and Z on the spline controller too. |
+| `lw_set_spline_shape(curve, closed=, sideways=)` | Close a curve used as a spline, or flip it sideways. |
 | `lw_get_plugin_settings(plugin_class, index, item=)` | Read a plug-in's saved settings: the raw block from a temporary scene copy (the format is each plug-in's own, with no field names). Needs LightWave on this machine. |
 | `lw_set_plugin_settings(plugin_class, index, lines, item=)` | Change a plug-in's saved settings: edits its block in a scene copy and reloads the scene. Side effects: the scene's filename becomes a temporary copy (save with `lw_save_scene_as`). Same line count as the read; read back and checked. |
 | `lw_get_images()` | List the Image Editor's images: name, filename, size, alpha, frames. |

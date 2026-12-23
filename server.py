@@ -2464,13 +2464,13 @@ def lw_flush_unused_plugins() -> str:
 def lw_get_motion_options(item: str) -> str:
     """Read an item's per-channel motion options (LWItemInfo): for position,
     rotation and scale - `controller` (per channel X/Y/Z, H/P/B or
-    SX/SY/SZ: keyframes, targeting, align_to_velocity, ik, align_to_path or
-    pole), `multiplier` and `offset` (the controller transform), `limited`
+    SX/SY/SZ: keyframes, targeting, align_to_velocity, ik, align_to_path,
+    pole, same_as_item or spline), `multiplier` and `offset` (the controller transform), `limited`
     (which channels have a limit) with `limit_min` / `limit_max`, and
     `axis_locks`. Also `pivot_position`, `pivot_rotation`, `look_ahead` and
     `max_look_steps`. Rotation values are radians. Read-only. Confirmed live on a
     null, and used to read back every write tool below (ROADMAP4 category 3)."""
-    return json.dumps(_query("get_motion_options", item))
+    return json.dumps(_name_controllers(_query("get_motion_options", item)))
 
 
 _MOTION_CHANNELS = {
@@ -2479,7 +2479,9 @@ _MOTION_CHANNELS = {
     "sx": ("scale", 0), "sy": ("scale", 1), "sz": ("scale", 2),
 }
 _MOTION_CONTROLLER_CODES = {"keyframes": 0, "targeting": 1, "align_to_velocity": 2,
-                            "ik": 3, "align_to_path": 4, "pole": 5}
+                            "ik": 3, "align_to_path": 4, "pole": 5, "spline": 7}
+# The ring's names stop at pole; these are LWMOTCTL_SAMEITEM and _SPLINE.
+_EXTRA_CONTROLLER_NAMES = {6: "same_as_item", 7: "spline"}
 
 
 def _is_number(value):
@@ -2494,8 +2496,19 @@ def _motion_channel(channel):
     return key.upper(), group, index
 
 
+def _name_controllers(reply):
+    """Give controller codes 6 and 7 their names in a motion options reply."""
+    result = reply.get("result")
+    if isinstance(result, dict):
+        for group in ("position", "rotation", "scale"):
+            part = result.get(group)
+            if isinstance(part, dict) and "controller" in part:
+                part["controller"] = [_EXTRA_CONTROLLER_NAMES.get(c, c) for c in part["controller"]]
+    return reply
+
+
 def _read_motion(item):
-    reply = _query("get_motion_options", item)
+    reply = _name_controllers(_query("get_motion_options", item))
     return reply.get("result") if isinstance(reply.get("result"), dict) \
         and "error" not in reply["result"] else None
 
@@ -2586,14 +2599,16 @@ def lw_set_channel_limits(item: str, channel: str, minimum: float = None,
 def lw_set_channel_controller(item: str, channel: str, controller) -> str:
     """Choose what controls one motion channel of an item (the Controller
     column in Motion Options): `controller` is a name - keyframes,
-    targeting, align_to_velocity, ik, align_to_path, pole - or its code
-    0 to 5. `channel` is X, Y, Z, H, P, B, SX, SY or SZ.
+    targeting, align_to_velocity, ik, align_to_path, pole, spline - or its
+    code (0 to 5, or 7 for spline). `channel` is X, Y, Z, H, P, B, SX, SY
+    or SZ; spline is for X, Y and Z only, with the curve chosen by
+    lw_set_spline.
 
     Confirmed live on a null, read back with lw_get_motion_options: codes
     0-5 in that order set position X, rotation H and scale SY, with no
-    dialog. The native command does NOT validate: XController 6 was stored
-    as an invalid code 6, which is why anything outside 0-5 is refused
-    here. Returns the controller read back. Note that choosing targeting,
+    dialog. Code 7 (spline) was confirmed on X, Y and Z. Code 6 is "Same As
+    Item", which is refused because no tool here chooses its source item.
+    Returns the controller read back. Note that choosing targeting,
     ik and so on only changes the channel's controller; set the target or
     goal with lw_set_target / lw_set_goal."""
     key, group, index = _motion_channel(channel)
@@ -2602,14 +2617,16 @@ def lw_set_channel_controller(item: str, channel: str, controller) -> str:
     if isinstance(controller, str) and controller.strip().lower() in _MOTION_CONTROLLER_CODES:
         code = _MOTION_CONTROLLER_CODES[controller.strip().lower()]
     elif isinstance(controller, int) and not isinstance(controller, bool) \
-            and 0 <= controller <= 5:
+            and controller in _MOTION_CONTROLLER_CODES.values():
         code = controller
-    elif isinstance(controller, str) and controller.strip() in ("0", "1", "2", "3", "4", "5"):
+    elif isinstance(controller, str) and controller.strip() in ("0", "1", "2", "3", "4", "5", "7"):
         code = int(controller.strip())
     else:
-        return json.dumps({"error": "controller must be one of %s, or 0-5"
+        return json.dumps({"error": "controller must be one of %s, or their codes"
                                     % ", ".join(sorted(_MOTION_CONTROLLER_CODES,
                                                        key=_MOTION_CONTROLLER_CODES.get))})
+    if code == 7 and group != "position":
+        return json.dumps({"error": "the spline controller is for X, Y and Z"})
     if _read_motion(item) is None:
         return json.dumps({"error": "could not read the motion options of %s" % item})
     try:
@@ -2628,6 +2645,216 @@ def lw_set_channel_controller(item: str, channel: str, controller) -> str:
               "code": got}
     if got != code:
         return json.dumps({"error": "the read-back doesn't match what was sent", "read": result})
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_path_alignment(item: str, look_ahead: float = None, max_look_steps: int = None,
+                          reliable_distance: float = None) -> str:
+    """Set how an item turns to follow its own path: `look_ahead` in seconds
+    (how early the turn anticipates the path), `max_look_steps` (1 or more)
+    and `reliable_distance` in metres (the travel needed to trust a
+    direction). At least one channel must be on the align_to_path or
+    align_to_velocity controller (lw_set_channel_controller), because
+    Layout silently ignores these settings otherwise.
+
+    Confirmed live on a null. look_ahead and max_look_steps are read back;
+    reliable_distance is checked in a saved scene copy, which needs
+    LightWave on this machine."""
+    if look_ahead is None and max_look_steps is None and reliable_distance is None:
+        return json.dumps({"error": "nothing to set"})
+    if look_ahead is not None and not _is_number(look_ahead):
+        return json.dumps({"error": "look_ahead must be a number"})
+    if max_look_steps is not None and not (isinstance(max_look_steps, int)
+                                           and not isinstance(max_look_steps, bool)
+                                           and max_look_steps >= 1):
+        return json.dumps({"error": "max_look_steps must be a whole number from 1 up"})
+    if reliable_distance is not None and not (_is_number(reliable_distance)
+                                              and reliable_distance >= 0):
+        return json.dumps({"error": "reliable_distance must be a number from 0 up"})
+    before = _read_motion(item)
+    if before is None:
+        return json.dumps({"error": "could not read the motion options of %s" % item})
+    if not any(code in (2, 4) for group in ("position", "rotation", "scale")
+               for code in before[group].get("controller_codes", [])):
+        return json.dumps({"error": "no channel of %s is on align_to_path or align_to_velocity; "
+                                    "set one with lw_set_channel_controller first" % item})
+    try:
+        lw, failure = _select_for_motion(item)
+        if lw is None:
+            return json.dumps({"error": "could not resolve item", "detail": failure})
+        for command, value in (("PathAlignLookAhead", look_ahead),
+                               ("PathAlignMaxLookSteps", max_look_steps),
+                               ("PathAlignReliableDist", reliable_distance)):
+            if value is not None:
+                lw._send_command(command, [value])
+                time.sleep(0.5)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    result, wrong = {"item": item}, []
+    if look_ahead is not None or max_look_steps is not None:
+        after = _read_motion(item)
+        if after is None:
+            return json.dumps({"error": "sent, but could not read the result back"})
+        if look_ahead is not None:
+            result["look_ahead"] = round(after["look_ahead"], 6)
+            if not math.isclose(after["look_ahead"], look_ahead, rel_tol=1e-4, abs_tol=1e-6):
+                wrong.append("look_ahead")
+        if max_look_steps is not None:
+            result["max_look_steps"] = after["max_look_steps"]
+            if after["max_look_steps"] != max_look_steps:
+                wrong.append("max_look_steps")
+    if reliable_distance is not None:
+        values, why = _scene_item_values(item, ("PathAlignReliableDist",))
+        if values is None:
+            return json.dumps({"error": "sent, but could not check reliable_distance: %s" % why})
+        stored = values.get("PathAlignReliableDist")
+        result["reliable_distance"] = None if stored is None else float(stored)
+        if stored is None or not math.isclose(float(stored), reliable_distance,
+                                              rel_tol=1e-4, abs_tol=1e-6):
+            wrong.append("reliable_distance")
+    if wrong:
+        return json.dumps({"error": "the read-back doesn't match what was sent for %s"
+                                    % ", ".join(wrong), "read": result})
+    return json.dumps({"result": result})
+
+
+_SPLINE_FITS = ("linear_distance", "spline_distance", "fit_to_spline")
+
+
+def _scene_item_values(item, keys):
+    """The first `key value` line for each key in one item's section of a
+    saved scene copy, as ({key: value}, None), or (None, reason). A key the
+    section does not have is left out."""
+    item_id, _ = _resolve_item_id(item)
+    if item_id is None:
+        return None, "could not resolve %s" % item
+    text, why = _scene_text()
+    if text is None:
+        return None, why
+    values, inside, seen = {}, False, False
+    for line in text.splitlines():
+        section = _ITEM_SECTION.match(line)
+        if section:
+            inside = section.group(1).upper() == item_id.upper()
+            seen = seen or inside
+        elif inside:
+            key, _, value = line.strip().partition(" ")
+            if key in keys and key not in values:
+                values[key] = value.strip()
+    if not seen:
+        return None, "%s is not in the saved scene" % item
+    return values, None
+
+
+@mcp.tool()
+def lw_set_spline(item: str, spline: str = None, fit=None) -> str:
+    """Make an item travel along a curve. `spline` is the name of an object
+    holding a curve, or "none" to remove it. The item only follows it on
+    channels set to the spline controller: call
+    lw_set_channel_controller(item, "X", "spline"), and the same for Y and
+    Z, since each channel takes just its own coordinate from the curve.
+    How far along it is comes from the item's position keys. `fit` is
+    linear_distance, spline_distance or fit_to_spline (or 0-2) and needs a
+    position channel already on the spline controller.
+
+    Confirmed live with a curve object and a null, checked in a saved scene
+    copy (needs LightWave on this machine). Layout does not check that
+    `spline` holds a curve: a plain null is accepted and leads nowhere."""
+    if spline is None and fit is None:
+        return json.dumps({"error": "nothing to set"})
+    code = None
+    if fit is not None:
+        key = str(fit).strip().lower()
+        if isinstance(fit, bool) or not (key in _SPLINE_FITS or key in ("0", "1", "2")):
+            return json.dumps({"error": "fit must be one of %s, or 0-2" % ", ".join(_SPLINE_FITS)})
+        code = _SPLINE_FITS.index(key) if key in _SPLINE_FITS else int(key)
+    before = _read_motion(item)
+    if before is None:
+        return json.dumps({"error": "could not read the motion options of %s" % item})
+    spline_id = None
+    if spline is not None:
+        if str(spline).strip().lower() in ("", "none"):
+            spline_id = 0
+        else:
+            spline_id, id_resp = _resolve_item_id(spline)
+            if spline_id is None:
+                return json.dumps({"error": "could not resolve the spline object",
+                                   "detail": id_resp})
+            if not spline_id.startswith("1"):
+                return json.dumps({"error": "%s is not an object; a spline is an object "
+                                            "holding a curve" % spline})
+            if spline_id == _resolve_item_id(item)[0]:
+                return json.dumps({"error": "an item cannot be its own spline"})
+    if code is not None and 7 not in before["position"].get("controller_codes", []):
+        return json.dumps({"error": "fit only applies once a position channel is on the spline "
+                                    'controller; use lw_set_channel_controller(item, "X", '
+                                    '"spline") first'})
+    try:
+        lw, failure = _select_for_motion(item)
+        if lw is None:
+            return json.dumps({"error": "could not resolve item", "detail": failure})
+        if spline_id is not None:
+            lw._send_command("SplineItem", [spline_id])
+            time.sleep(0.5)
+        if code is not None:
+            lw._send_command("SplineFit", [code])
+            time.sleep(0.5)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    values, why = _scene_item_values(item, ("SplineItem", "SplineFit"))
+    if values is None:
+        return json.dumps({"error": "sent, but could not check the result: %s" % why})
+    result, wrong = {"item": item}, []
+    if spline_id is not None:
+        stored = values.get("SplineItem")
+        result["spline"] = spline if stored else None
+        if (stored or "0").upper() != str(spline_id).upper():
+            wrong.append("spline")
+    if code is not None:
+        stored = values.get("SplineFit")
+        result["fit"] = _SPLINE_FITS[int(stored)] if stored in ("0", "1", "2") else stored
+        if stored != str(code):
+            wrong.append("fit")
+    if wrong:
+        return json.dumps({"error": "the saved scene doesn't match what was sent for %s"
+                                    % ", ".join(wrong), "read": result})
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_spline_shape(curve: str, closed: bool = None, sideways: bool = None) -> str:
+    """Set whether a curve object used as a spline is closed (its ends
+    joined) and whether it is flipped sideways. `curve` is the object's
+    name; leave out whichever should stay as it is.
+
+    Confirmed live on a curve object, checked in a saved scene copy (needs
+    LightWave on this machine)."""
+    if closed is None and sideways is None:
+        return json.dumps({"error": "nothing to set"})
+    for label, value in (("closed", closed), ("sideways", sideways)):
+        if value is not None and not isinstance(value, bool):
+            return json.dumps({"error": "%s must be true or false" % label})
+    try:
+        lw, failure = _select_for_motion(curve)
+        if lw is None:
+            return json.dumps({"error": "could not resolve item", "detail": failure})
+        for command, value in (("ClosedSpline", closed), ("FlipSideSpline", sideways)):
+            if value is not None:
+                lw._send_command(command, [1 if value else 0])
+                time.sleep(0.5)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    values, why = _scene_item_values(curve, ("SplineFlags",))
+    if values is None or "SplineFlags" not in values:
+        return json.dumps({"error": "sent, but could not check the result: %s"
+                                    % (why or "no SplineFlags line")})
+    flags = int(values["SplineFlags"])
+    result = {"curve": curve, "closed": bool(flags & 1), "sideways": bool(flags & 2)}
+    if (closed is not None and result["closed"] != closed) or \
+            (sideways is not None and result["sideways"] != sideways):
+        return json.dumps({"error": "the saved scene doesn't match what was sent",
+                           "read": result})
     return json.dumps({"result": result})
 
 
