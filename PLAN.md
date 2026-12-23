@@ -4815,3 +4815,34 @@ through `LWInterfaceInfo` (`itemFlags`, `itemVis`, `itemColor`,
 - `ObjectMeshGroup` has no entry in the command reference and was not tried.
 
 Tools: `lw_get_item_state`, `lw_set_item_state`.
+
+
+## Envelope channel names (ROADMAP4.md category 3)
+
+Candidates came from the channel-name table inside `Layout.exe` and from setting
+names, sent with `AddEnvelope` to a null, a mesh, a camera and all five light
+types. A wrong name does nothing.
+
+| Item | Names accepted | Live value matched a key |
+| --- | --- | --- |
+| Light (all five types) | `Color`, `Intensity`, `Range`, `ConeAngle`, `EdgeAngle`, `ShadowColor`, `ShadowMapAngle`, `Quality`, `VolumetricIntensity`, `FlareIntensity`, `FlareDissolve`, `FlareAngle`, `RingSize` | yes for colour, intensity, angles, shadow colour, quality, volumetric intensity (checked on a spotlight) |
+| Camera | `ZoomFactor`, `FocalDistance`, `FStop`, `BlurLength`, `ShutterOpen`, `ShutterEfficiency`, `RollingShutter`, `OverSampling`, `Threshold`, `EyeSeparation`, `ConvergencePoint`, `ConvergenceToeIn` | yes, except `ShutterOpen` and `RollingShutter` (the camera read stayed 0) and `Threshold` (no read) |
+| Object | `Dissolve`, `PolygonSize`, `ShadowOffset` | yes |
+| Any item | `IK.FKBlending`, `IK.InitFrame`, `IK.SoftMin`, `IK.SoftMax`, `IK.GoalStrength`, `Ctrl.PosItemBlend`, `Ctrl.RotItemBlend`, `Ctrl.ScaleItemBlend` | no read |
+
+- Every channel added to a spotlight, the camera and a null accepted a key and
+  was removed again without a dialog.
+- `Range` and the flare settings stored keys but were not confirmed by a read.
+- Angles are radians.
+- A light accepted `ConeAngle` whatever its type.
+- Scene-wide envelopes also appeared in the scene file: `BackgroundColor`,
+  `DynamicRangeMin`, `DynamicRangeLimit`, `FogMinDistance`, `FogMaxDistance`,
+  `FogMinAmount`, `FogMaxAmount` and `RadiosityIntensity`. Which name made
+  which was not pinned down, and they are on no item, so `lw_set_envelope_key`
+  cannot key them.
+
+**Crash during this survey.** Layout crashed with the same fault as in "Crash
+after a write then a read". The ring had just handled `set_envelope_key` and
+then `get_camera_properties` with no pause, and the `SaveSceneCopy` sent next
+produced no file. The read wait covers commands, not the ring's own writes.
+The trigger is not known and it was not reproduced.

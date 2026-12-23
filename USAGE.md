@@ -80,7 +80,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_motion(item, filename)` | Load a .mot file onto an item, replacing its keys. |
 | `lw_get_curves(item, channel=)` | Read each channel's keys with their curve shape and settings, and the behaviour before the first and after the last key. |
 | `lw_set_curve(item, channels, shape=, frames=, ...)` | Change how existing keys curve (tcb, linear, stepped, hermite, bezier_2d) and the pre/post behaviours, then read them back. |
-| `lw_add_envelope(item, channel)` | Give a setting an envelope so it can be animated: Color or Intensity of a light, ZoomFactor or FocalDistance of a camera, Dissolve of an object. |
+| `lw_add_envelope(item, channel)` | Give a light, camera or object setting an envelope so it can be animated (names: see `PLAN.md` "Envelope channel names"). |
 | `lw_remove_envelope(item, channel)` | Remove that envelope and its keys; the setting keeps the current frame's value. |
 | `lw_set_envelope_key(item, channel, frame, value, shape=)` | Add or change a key on an enveloped setting; a colour takes [r, g, b]. |
 | `lw_delete_envelope_key(item, channel, frame)` | Delete the key at a frame on an enveloped setting. |
@@ -478,7 +478,7 @@ this is distilled from.
 - **Envelopes on settings** - `lw_add_envelope`, then `lw_set_envelope_key`;
   `lw_get_channels` shows the keys. Keys are written by the ring through the
   SDK (reload the ring after updating it). Values are LightWave's internal
-  ones: colour 0-1, percentages as fractions (100% = 1.0). Once a setting has
+  ones: colour 0-1, percentages as fractions (100% = 1.0), angles in radians. Once a setting has
   an envelope, `lw_set_light` and `CreateKey` make no key on it.
 - **Per-item settings** - `lw_get_item_state` / `lw_set_item_state`, read
   through the ring (reload it after updating). Visibility has eight modes for

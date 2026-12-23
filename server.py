@@ -4661,7 +4661,16 @@ def lw_set_curve(item: str, channels: list, shape: str = None, frames: list = No
 
 # Envelopes on settings (PLAN.md "Envelopes on settings").
 _TRANSFORM_CHANNELS = ("Position.", "Rotation.", "Scale.")
-_KNOWN_ENVELOPES = "Color and Intensity on a light, ZoomFactor and FocalDistance on a camera, Dissolve on an object"
+# Channel names AddEnvelope accepted, by the kind of item (PLAN.md
+# "Envelope channel names").
+_KNOWN_ENVELOPES = (
+    "on a light Color, Intensity, Range, ConeAngle, EdgeAngle, ShadowColor, ShadowMapAngle, "
+    "Quality, VolumetricIntensity, FlareIntensity, FlareDissolve, FlareAngle, RingSize; "
+    "on a camera ZoomFactor, FocalDistance, FStop, BlurLength, ShutterOpen, ShutterEfficiency, "
+    "RollingShutter, OverSampling, Threshold, EyeSeparation, ConvergencePoint, ConvergenceToeIn; "
+    "on an object Dissolve, PolygonSize, ShadowOffset; on any item IK.FKBlending, IK.InitFrame, "
+    "IK.SoftMin, IK.SoftMax, IK.GoalStrength, Ctrl.PosItemBlend, Ctrl.RotItemBlend, "
+    "Ctrl.ScaleItemBlend")
 
 
 def _channel_keys(item):
@@ -4694,13 +4703,22 @@ def _send_envelope_command(command, item, channel):
 @mcp.tool()
 def lw_add_envelope(item: str, channel: str) -> str:
     """Give one setting of an object, light or camera an envelope, so it can
-    be animated - the "E" button next to the field (AddEnvelope). `channel` is
-    the name the Scene Editor shows when the item's channels are expanded.
-    Confirmed live: "Color" and "Intensity" on a light, "ZoomFactor" and
-    "FocalDistance" on a camera, "Dissolve" on an object. A colour adds its R,
-    G and B together. The new envelope has one key, at frame 0, holding the
-    present value; add more with lw_set_envelope_key. A name the item does not
-    have adds nothing, which is reported."""
+    be animated - the "E" button next to the field (AddEnvelope). A colour
+    adds its R, G and B together. The new envelope has one key, at frame 0,
+    holding the present value; add more with lw_set_envelope_key. A name the
+    item does not have adds nothing, which is reported.
+
+    Names confirmed live:
+    - light (any type): Color, Intensity, Range, ConeAngle, EdgeAngle,
+      ShadowColor, ShadowMapAngle, Quality, VolumetricIntensity,
+      FlareIntensity, FlareDissolve, FlareAngle, RingSize
+    - camera: ZoomFactor, FocalDistance, FStop, BlurLength, ShutterOpen,
+      ShutterEfficiency, RollingShutter, OverSampling, Threshold,
+      EyeSeparation, ConvergencePoint, ConvergenceToeIn
+    - object: Dissolve, PolygonSize, ShadowOffset
+    - any item: IK.FKBlending, IK.InitFrame, IK.SoftMin, IK.SoftMax,
+      IK.GoalStrength, Ctrl.PosItemBlend, Ctrl.RotItemBlend,
+      Ctrl.ScaleItemBlend"""
     before, error = _channel_keys(item)
     if error:
         return error
@@ -4773,7 +4791,7 @@ def lw_set_envelope_key(item: str, channel: str, frame: float,
     `frame`, or add one there. `channel` as lw_get_channels reports it; give a
     colour as "Color" with value [r, g, b] (0-1), or one part as "Color.R".
     Values are in LightWave's internal units: percentages as fractions (100% =
-    1.0), distances in metres. `shape` is "tcb", "linear" or "stepped" for the
+    1.0), distances in metres, angles such as ConeAngle in radians. `shape` is "tcb", "linear" or "stepped" for the
     segment arriving at this key; left out, the key keeps its shape."""
     if shape not in (None, "tcb", "linear", "stepped"):
         return json.dumps({"error": "shape must be tcb, linear or stepped"})
