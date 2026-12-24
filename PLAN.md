@@ -4962,11 +4962,26 @@ Confirmed live with a box over a floor, reading positions from
 - A sphere-shaped box landed without tumbling; a sleeping body stayed put.
 - Items sharing a name are addressed as Layout numbers them, `box (2)`.
 
-**Constraint attachment is not solved.** `ParentRigidBody` and
-`ChildRigidBody` ignore `SetParam` with a name, ID or number, so
-`lw_set_dynamics` refuses them.
+**Constraint bodies.** `ParentRigidBody` and `ChildRigidBody` (Attach Body 1
+and 2) ignore `SetParam` with a name, ID or number. The user set them once on
+the panel: each is stored as the joined item's ID (`1000000b`), 0 for none.
+`lw_set_constraint_bodies` writes them by editing a scene copy and loading it.
+Confirmed live on a hinge: detached, the box fell; attached again, it stayed
+4 m up; the scene then matched the starting one apart from number rounding and
+how object paths were written.
+
+**What a scene reload can't do.** `_load_edited_scene` points the Content
+Directory at the copy's temporary folder, so files the scene names relative to
+the real one would not be found. Saved project scenes name them that way
+(`Objects/celica.lwo`). Both this tool and `lw_set_plugin_settings` now refuse
+such a scene, and one with an image from inside the Content Directory. The
+refusal was checked against stand-ins, not provoked live with a real project.
+After a load LightWave writes full paths as `C:folder/file`, with no slash.
+Lifting the limit would mean writing the edited copy inside the Content
+Directory, which has not been tried.
 
 Not tried: collisions between several moving bodies, deforming and parts bodies
 beyond creating them, envelopes on dynamics settings, baking the motion to
-keyframes, reloading a saved scene, `lw_undo` after these commands, and the FX
-plug-ins. Angles are stored in radians and passed through as they are.
+keyframes, constraints other than the hinge with bodies attached, `lw_undo`
+after these commands, and the FX plug-ins. Angles are stored in radians and
+passed through as they are.

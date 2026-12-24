@@ -250,6 +250,110 @@ def test_the_bodies_a_constraint_joins_are_named(server, lw):
     assert out["ParentRigidBody"] == "box (2)" and out["ChildRigidBody"] is None
 
 
+@pytest.fixture
+def reload(server, lw, monkeypatch):
+    """Saving a copy and loading the edited one: the stand-in takes its
+    constraint's bodies from the loaded text."""
+    loaded = []
+
+    def write(path, overwrite, action):
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(lw.text())
+        return {"path": path, "written": True}
+
+    def load(path):
+        with open(path, encoding="utf-8") as handle:
+            loaded.append(handle.read())
+        for found in server._parse_scene_plugins(loaded[-1]):
+            if found["name"] == "DynamicsConstraint":
+                values = server._dynamics_block(found["body"])
+                for key in ("ParentRigidBody", "ChildRigidBody"):
+                    if key in values:
+                        lw.bodies[found["item_id"]]["values"][key] = values[key][0]
+
+    monkeypatch.setattr(server, "_host_is_local", lambda: True)
+    monkeypatch.setattr(server, "_write_file", write)
+    monkeypatch.setattr(server, "_load_edited_scene", load)
+    return loaded
+
+
+def joint(server, lw):
+    server.lw_set_dynamics_body("floor", "static")
+    server.lw_set_dynamics_body("box (1)", "rigid")
+    server.lw_set_dynamics_body("two words", "hinge")
+    for body in lw.bodies.values():
+        body["values"]["ChildRigidBody"] = "0"
+
+
+def test_a_constraint_is_attached_by_loading_an_edited_scene(server, lw, reload):
+    joint(server, lw)
+    before = lw.text()
+    out = reply(server.lw_set_constraint_bodies("two words", "box (1)", "floor"))["result"]
+    assert out["changed"] and "lw_save_scene_as" in out["warning"]
+    assert (out["ParentRigidBody"], out["ChildRigidBody"]) == ("box (1)", "floor")
+    values = lw.bodies["10000001"]["values"]
+    assert (values["ParentRigidBody"], values["ChildRigidBody"]) == ("10000002", "10000000")
+    # Only the constraint's two links differ; the other bodies hold the same keys.
+    assert len([1 for a, b in zip(before.split("\n"), reload[0].split("\n")) if a != b]) == 2
+    assert lw.calls[-1] == "Generic_DynamicsReset"
+
+
+def test_one_end_can_be_detached_and_no_change_loads_nothing(server, lw, reload):
+    joint(server, lw)
+    server.lw_set_constraint_bodies("two words", "box (1)", "floor")
+    out = reply(server.lw_set_constraint_bodies("two words", body2="none"))["result"]
+    assert (out["ParentRigidBody"], out["ChildRigidBody"]) == ("box (1)", None)
+    assert reply(server.lw_set_constraint_bodies("two words", "box (1)"))["result"][
+        "changed"] is False
+    assert len(reload) == 2
+
+
+@pytest.mark.parametrize("item,bodies,why", [
+    ("floor", {"body1": "box (1)"}, "not a constraint"),
+    ("two words", {"body1": "World"}, "not a rigid"),
+    ("two words", {"body1": "two words"}, "not a rigid"),
+    ("two words", {"body1": "floor", "body2": "floor"}, "to itself"),
+    ("two words", {"body1": "missing"}, "could not resolve"),
+    ("two words", {}, "body1, body2"),
+])
+def test_a_bad_attachment_loads_nothing(server, lw, reload, item, bodies, why):
+    joint(server, lw)
+    assert why in reply(server.lw_set_constraint_bodies(item, **bodies))["error"]
+    assert reload == []
+
+
+@pytest.mark.parametrize("inside", ["object", "image"])
+def test_no_reload_when_the_scene_uses_files_in_the_content_directory(server, lw, reload,
+                                                                      fake_query, tmp_path,
+                                                                      inside):
+    # The stand-in's objects are relative paths, as in a real project.
+    joint(server, lw)
+    fake_query.replies["get_content_directories"] = {"result": {"directories":
+                                                               {"Content": str(tmp_path)}}}
+    images = [{"filename": str(tmp_path / "Images" / "a.png")}] if inside == "image" else []
+    fake_query.replies["get_images"] = {"result": {"images": images}}
+    if inside == "image":
+        lw.text = lambda old=lw.text: old().replace(" Objects/", " C:/elsewhere/")
+    out = reply(server.lw_set_constraint_bodies("two words", "box (1)"))
+    assert "nothing was loaded" in out["error"] and out["files"]
+    assert reload == []
+
+
+@pytest.mark.parametrize("image,loads", [(None, True), ("inside", False)])
+def test_full_paths_without_the_slash(server, lw, reload, fake_query, tmp_path, image, loads):
+    # "C:folder/file" is how LightWave writes a full path after loading a scene.
+    joint(server, lw)
+    content = tmp_path / "content"
+    fake_query.replies["get_content_directories"] = {"result": {"directories":
+                                                               {"Content": str(content)}}}
+    short = str(content).replace("\\", "/").replace(":/", ":", 1)
+    fake_query.replies["get_images"] = {"result": {"images": [
+        {"filename": short + "/Images/a.png"}] if image else []}}
+    lw.text = lambda old=lw.text: old().replace(" Objects/", " C:elsewhere/")
+    out = reply(server.lw_set_constraint_bodies("two words", "box (1)"))
+    assert bool(reload) is loads and ("result" in out) is loads
+
+
 def test_reset(server, lw):
     assert "result" in reply(server.lw_reset_dynamics())
     assert lw.calls == ["Generic_DynamicsReset"]

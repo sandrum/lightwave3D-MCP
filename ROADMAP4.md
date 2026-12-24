@@ -65,8 +65,9 @@ Cmd History check.
 
 - **Dynamics**: Bullet is done (`lw_set_dynamics_body`, `lw_get_dynamics`,
   `lw_set_dynamics`, `lw_set_dynamics_world`, `lw_reset_dynamics`, PLAN.md
-  "Dynamics"). Open: choosing the bodies a constraint joins, baking to
-  keyframes, and the older FX plug-ins (ClothFX, HardFX, SoftFX, ParticleFX),
+  "Dynamics"), and `lw_set_constraint_bodies`. Open: attaching in scenes that
+  use files from the Content Directory (also limits
+  `lw_set_plugin_settings`), baking to keyframes, and the older FX plug-ins (ClothFX, HardFX, SoftFX, ParticleFX),
   which are untouched.
 - **#4 UI freeze**: only worth chasing if it happens again.
 - **`RenderMode(renderintegrator)`**: nothing in the UI to check it against.

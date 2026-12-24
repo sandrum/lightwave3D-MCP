@@ -3293,6 +3293,83 @@ def _load_edited_scene(path):
     return None
 
 
+_OBJECT_LINE = re.compile(r"^\s*LoadObject(?:Layer\s+\d+)?\s+(?:[0-9A-Fa-f]{8}\s+)?(.+?)\s*$")
+_RELOADED_WARNING = ("the scene was reloaded from a temporary copy: its filename is now that "
+                     "copy, which is deleted - use lw_save_scene_as to save it, and treat "
+                     "Layout's undo history as lost (untested)")
+
+
+def _full_path(name):
+    """LightWave writes a full Windows path as "C:folder/file" once it has read
+    it from a scene; put the slash back so it isn't taken for a relative one."""
+    return re.sub(r"^([A-Za-z]):(?![\\/])", r"\1:/", name)
+
+
+def _files_a_reload_would_miss(text):
+    """The files the scene takes from inside the Content Directory. Loading an
+    edited copy points the Content Directory at a temporary folder, where they
+    would not be found."""
+    content = ((_query("get_content_directories").get("result") or {})
+               .get("directories") or {}).get("Content")
+    if not content or not os.path.isabs(content):
+        return []   # _load_edited_scene refuses this itself
+    found = []
+    for line in text.splitlines():
+        match = _OBJECT_LINE.match(line)
+        if match:
+            if not os.path.isabs(_full_path(match.group(1))):
+                found.append(match.group(1))
+        elif "/" in line or "\\" in line:
+            words = line.split()
+            for name in (re.findall(r'"([^"]+)"', line)
+                         or [" ".join(words[i:]) for i in range(len(words))]):
+                if (not os.path.isabs(_full_path(name))
+                        and os.path.isfile(os.path.join(content, name))):
+                    found.append(name)
+                    break
+    images = _query("get_images").get("result")
+    if images is None:
+        found.append("(the image list could not be read)")
+    else:
+        found += [image["filename"] for image in images.get("images", [])
+                  if image.get("filename")
+                  and _path_inside(_full_path(image["filename"]), content)]
+    return found
+
+
+def _reload_edited_copy(edit):
+    """Save a copy of the scene, rewrite it with edit(text) and load the result
+    over the scene. edit returns (new_text, None) to have it loaded, or
+    (None, answer) to stop. Returns None once loaded, otherwise the answer."""
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    try:
+        source = os.path.join(folder, "source.lws")
+        report = _write_file(source, False, lambda lw: lw.SaveSceneCopy(source))
+        if not report.get("written"):
+            return {"error": report.get("warning") or "the scene copy was not written"}
+        with open(source, encoding="utf-8", errors="replace", newline="") as handle:
+            text = handle.read()
+        new_text, answer = edit(text)
+        if new_text is None:
+            return answer
+        missed = _files_a_reload_would_miss(text)
+        if missed:
+            return {"error": "nothing was loaded: this change reloads the scene with the Content "
+                             "Directory moved to a temporary folder, and the scene uses %d "
+                             "file(s) from inside it, which would not be found. Make the change "
+                             "in Layout instead" % len(missed), "files": missed[:5]}
+        edited = os.path.join(folder, "scene.lws")
+        with open(edited, "w", encoding="utf-8", newline="") as handle:
+            handle.write(new_text)
+        try:
+            failure = _load_edited_scene(edited)
+        except Exception as exc:  # noqa: BLE001
+            return {"error": str(exc)}
+        return {"error": failure} if failure else None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 @mcp.tool()
 def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str = "") -> str:
     """Change a plug-in's saved settings by rewriting its block in the scene
@@ -3313,6 +3390,9 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
         goes to a folder that no longer exists;
       - Layout's undo history is untested after a reload: treat it as lost;
       - unsaved changes are not lost: the copy holds them.
+    Refused when the scene uses files from inside the Content Directory, which
+    the load would not find - so for now this works only on scenes whose
+    objects and images all live outside it.
     The block is read back after the load and compared with `lines`; a
     difference is returned as an error. Needs LightWave on this machine."""
     item_id, problem = _settings_target(plugin_class, index, item)
@@ -3326,54 +3406,41 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
     if not _host_is_local():
         return json.dumps({"error": "this edits a scene copy and loads it, which needs "
                                     "LightWave on the same machine as the server"})
-    folder = tempfile.mkdtemp(prefix="lwmcp_")
-    try:
-        source = os.path.join(folder, "source.lws")
-        report = _write_file(source, False, lambda lw: lw.SaveSceneCopy(source))
-        if not report.get("written"):
-            return json.dumps({"error": report.get("warning") or "the scene copy was not written"})
-        with open(source, encoding="utf-8", errors="replace", newline="") as handle:
-            text = handle.read()
+    seen = {}
+
+    def edit(text):
         block = _find_plugin_block(_parse_scene_plugins(text), plugin_class, index, item_id)
         if block is None:
-            return json.dumps({"error": "no %s plug-in number %d found in the saved scene%s"
-                                        % (plugin_class, index, " for " + item if item else "")})
+            return None, {"error": "no %s plug-in number %d found in the saved scene%s"
+                                   % (plugin_class, index, " for " + item if item else "")}
         if len(lines) != len(block["body"]):
-            return json.dumps({"error": "lines must have %d entries (the block's current "
-                                        "length), got %d" % (len(block["body"]), len(lines)),
-                               "current": block["body"]})
+            return None, {"error": "lines must have %d entries (the block's current "
+                                   "length), got %d" % (len(block["body"]), len(lines)),
+                          "current": block["body"]}
         if list(lines) == block["body"]:
-            return json.dumps({"result": {"changed": False, "note": "lines already match; "
-                                                                    "nothing was loaded"}})
+            return None, {"result": {"changed": False, "note": "lines already match; "
+                                                               "nothing was loaded"}}
+        seen["name"] = block["name"]
         old_lines = text.splitlines(keepends=True)
         start = block["first_line"]
         for offset, line in enumerate(lines):
             ending = old_lines[start + offset][len(old_lines[start + offset].rstrip("\r\n")):]
             old_lines[start + offset] = line + ending
-        edited = os.path.join(folder, "scene.lws")
-        with open(edited, "w", encoding="utf-8", newline="") as handle:
-            handle.write("".join(old_lines))
-        try:
-            failure = _load_edited_scene(edited)
-        except Exception as exc:  # noqa: BLE001
-            return json.dumps({"error": str(exc)})
-        if failure:
-            return json.dumps({"error": failure})
-        verify, why = _scene_text()
-        if verify is None:
-            return json.dumps({"error": "loaded, but could not read it back: %s" % why})
-        after = _find_plugin_block(_parse_scene_plugins(verify), plugin_class, index, item_id)
-        if after is None or after["body"] != list(lines):
-            return json.dumps({"error": "loaded, but the block read back differently",
-                               "read_back": after["body"] if after else None})
-        return json.dumps({"result": {
-            "changed": True, "item": item or None, "class": plugin_class, "index": index,
-            "name": block["name"], "lines": after["body"],
-            "warning": ("the scene was reloaded from a temporary copy: its filename is now "
-                        "that copy, which is deleted - use lw_save_scene_as to save it, "
-                        "and treat Layout's undo history as lost (untested)")}})
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        return "".join(old_lines), None
+
+    stopped = _reload_edited_copy(edit)
+    if stopped is not None:
+        return json.dumps(stopped)
+    verify, why = _scene_text()
+    if verify is None:
+        return json.dumps({"error": "loaded, but could not read it back: %s" % why})
+    after = _find_plugin_block(_parse_scene_plugins(verify), plugin_class, index, item_id)
+    if after is None or after["body"] != list(lines):
+        return json.dumps({"error": "loaded, but the block read back differently",
+                           "read_back": after["body"] if after else None})
+    return json.dumps({"result": {
+        "changed": True, "item": item or None, "class": plugin_class, "index": index,
+        "name": seen["name"], "lines": after["body"], "warning": _RELOADED_WARNING}})
 
 
 # --- Compositing (ROADMAP4.md category 10) -----------------------------------
@@ -3493,13 +3560,17 @@ def _dynamics_scene():
     text, why = _scene_text()
     if text is None:
         return None, why
+    return _dynamics_parse(text), None
+
+
+def _dynamics_parse(text):
     world, items = None, {}
     for block in _parse_scene_plugins(text):
         if block["name"] == _DYNAMICS_MASTER:
             world = _dynamics_block(block["body"])
         elif block["name"] in _DYNAMICS_PLUGINS and block["item_id"]:
             items[block["item_id"].upper()] = _dynamics_block(block["body"])
-    return (world, items, _scene_sections(text)), None
+    return world, items, _scene_sections(text)
 
 
 def _dynamics_kind(settings):
@@ -3557,10 +3628,9 @@ def lw_set_dynamics_body(item: str, kind: str) -> str:
 
     Change its settings with lw_set_dynamics and the world's with
     lw_set_dynamics_world. To see the result, lw_go_to_frame and
-    lw_get_transform give the simulated position. Constraints can be made and
-    tuned, but the bodies they join can only be chosen in Layout (Item
-    Properties). Checked in a saved scene copy (needs LightWave on this
-    machine)."""
+    lw_get_transform give the simulated position. Choose the bodies a
+    constraint joins with lw_set_constraint_bodies. Checked in a saved scene
+    copy (needs LightWave on this machine)."""
     kind = str(kind).strip().lower()
     if kind != "none" and kind not in _DYNAMICS_KINDS:
         return json.dumps({"error": "kind must be none or one of: %s"
@@ -3648,7 +3718,8 @@ def lw_set_dynamics(item: str, settings: dict) -> str:
     A setting's value must have as many numbers as it has now.
 
     The simulation is reset so the change takes effect. The bodies a
-    constraint joins can't be set this way. Checked in a saved scene copy."""
+    constraint joins are set with lw_set_constraint_bodies. Checked in a saved
+    scene copy."""
     if not isinstance(settings, dict) or not settings:
         return json.dumps({"error": "settings must be a non-empty {name: value} object"})
     item_id, id_resp = _resolve_item_id(item)
@@ -3682,8 +3753,8 @@ def lw_set_dynamics(item: str, settings: dict) -> str:
             return json.dumps({"error": "%s has no setting %s" % (item, given),
                                "settings": sorted(keys.values())})
         if key in _DYNAMICS_BODY_LINKS:
-            return json.dumps({"error": "the bodies a constraint joins can only be chosen in "
-                                        "Layout (Item Properties)"})
+            return json.dumps({"error": "choose the bodies a constraint joins with "
+                                        "lw_set_constraint_bodies"})
         choices = _DYNAMICS_CHOICES.get(key)
         if choices and isinstance(value, str):
             label = value.strip().lower().replace(" ", "_")
@@ -3718,6 +3789,98 @@ def lw_set_dynamics(item: str, settings: dict) -> str:
                                     % ", ".join(wrong)})
     return json.dumps({"result": {"item": item, "changed": {
         key: _dynamics_value(key, after[key]) for key in wanted}}})
+
+
+@mcp.tool()
+def lw_set_constraint_bodies(item: str, body1: str = None, body2: str = None) -> str:
+    """Choose what a dynamics constraint joins: Attach Body 1 and 2 on its Item
+    Properties panel. `item` is the constraint; `body1` and `body2` are rigid,
+    static or kinematic bodies, "none" to detach, or left out to keep.
+
+    HOW IT WORKS and what it costs: the plug-in has no command for this, so a
+    copy of the scene is edited and loaded over the scene (as
+    lw_set_plugin_settings does). The scene's filename becomes the temporary
+    copy (save with lw_save_scene_as) and undo history should be treated as
+    lost. It is refused when the scene uses files from inside the Content
+    Directory, which the load would not find. Read back after the load."""
+    if body1 is None and body2 is None:
+        return json.dumps({"error": "give body1, body2 or both"})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    wanted = {}
+    for key, body in zip(_DYNAMICS_BODY_LINKS, (body1, body2)):
+        if body is None:
+            continue
+        if str(body).strip().lower() == "none":
+            wanted[key] = "0"
+            continue
+        body_id, id_resp = _resolve_item_id(body)
+        if body_id is None:
+            return json.dumps({"error": "could not resolve %s" % body, "detail": id_resp})
+        wanted[key] = str(body_id).lower()
+    if not _host_is_local():
+        return json.dumps({"error": "this edits a scene copy and loads it, which needs "
+                                    "LightWave on the same machine as the server"})
+    expected = {}
+
+    def edit(text):
+        _, items, sections = _dynamics_parse(text)
+        current = items.get(str(item_id).upper())
+        kind = None if current is None else _dynamics_kind(current)
+        if kind is None or _DYNAMICS_KINDS[kind][2] != "constraint":
+            return None, {"error": "%s is not a constraint - make one with lw_set_dynamics_body"
+                                   % item}
+        for key, body_id in wanted.items():
+            other = items.get(body_id.upper())
+            other_kind = None if other is None else _dynamics_kind(other)
+            if body_id != "0" and (other_kind is None or _DYNAMICS_KINDS[other_kind][2] != "body"):
+                return None, {"error": "%s is not a rigid, static or kinematic body"
+                                       % _name_for_id(sections, body_id)}
+        stored = {key: current.get(key, ["0"])[0].lower() for key in _DYNAMICS_BODY_LINKS}
+        merged = dict(stored, **wanted)
+        if len(set(merged.values())) == 1 and "0" not in merged.values():
+            return None, {"error": "a constraint can't join a body to itself"}
+        for key, body_id in merged.items():
+            expected[key] = None if body_id == "0" else _name_for_id(sections, body_id)
+        if merged == stored:
+            return None, {"result": dict({"item": item, "changed": False}, **expected)}
+        block = next(b for b in _parse_scene_plugins(text)
+                     if b["name"] == "DynamicsConstraint"
+                     and str(b["item_id"]).upper() == str(item_id).upper())
+        lines = text.splitlines(keepends=True)
+        for offset, line in enumerate(block["body"]):
+            opened = line.strip()
+            key = opened[1:].strip() if opened.startswith("{") else None
+            if key in wanted:
+                at = block["first_line"] + offset + 1
+                indent = lines[at][:len(lines[at]) - len(lines[at].lstrip())]
+                ending = lines[at][len(lines[at].rstrip("\r\n")):]
+                lines[at] = indent + wanted[key] + ending
+        return "".join(lines), None
+
+    stopped = _reload_edited_copy(edit)
+    if stopped is not None:
+        return json.dumps(stopped)
+    try:
+        _dynamics_send("Generic_DynamicsReset")
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    found, why = _dynamics_scene()
+    if found is None:
+        return json.dumps({"error": "loaded, but could not read it back: %s" % why})
+    _, items, sections = found
+    item_id, _ = _resolve_item_id(item)
+    after = items.get(str(item_id).upper())
+    report = {} if after is None else _dynamics_report(after, sections)
+    got = {key: report.get(key) for key in _DYNAMICS_BODY_LINKS}
+    if got != expected:
+        return json.dumps({"error": "loaded, but the constraint reads back differently",
+                           "read_back": got})
+    return json.dumps({"result": {"item": item, "changed": True,
+                                  "ParentRigidBody": got["ParentRigidBody"],
+                                  "ChildRigidBody": got["ChildRigidBody"],
+                                  "warning": _RELOADED_WARNING}})
 
 
 @mcp.tool()
