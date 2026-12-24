@@ -3522,9 +3522,16 @@ def _dynamics_value(key, tokens):
     return numbers[0]
 
 
-def _dynamics_report(settings):
-    return {key: _dynamics_value(key, tokens) for key, tokens in settings.items()
-            if key not in ("Version", "Type")}
+def _dynamics_report(settings, sections):
+    report = {}
+    for key, tokens in settings.items():
+        if key in _DYNAMICS_BODY_LINKS:
+            # Stored as the joined item's id, or 0 for none.
+            linked = tokens[0] if tokens else "0"
+            report[key] = None if linked == "0" else _name_for_id(sections, linked)
+        elif key not in ("Version", "Type"):
+            report[key] = _dynamics_value(key, tokens)
+    return report
 
 
 def _dynamics_send(command, args=(), wait=1.0):
@@ -3597,9 +3604,10 @@ def lw_get_dynamics(item: str = None) -> str:
     """Read the Bullet dynamics setup: the world's settings and, without
     `item`, which items take part and as what. With `item`, all of that item's
     settings, under the names lw_set_dynamics takes. Distances are in metres
-    and angles in radians. A saved scene stores settings for every kind, so
-    many of an item's entries don't apply to its own. Needs LightWave on this
-    machine."""
+    and angles in radians. The bodies a constraint joins (ParentRigidBody,
+    ChildRigidBody) are item names, or null. A saved scene stores settings for
+    every kind, so many of an item's entries don't apply to its own. Needs
+    LightWave on this machine."""
     item_id = None
     if item is not None:
         item_id, id_resp = _resolve_item_id(item)
@@ -3621,7 +3629,7 @@ def lw_get_dynamics(item: str = None) -> str:
         return json.dumps({"result": {"world": world, "item": item, "kind": "none"}})
     return json.dumps({"result": {"world": world, "item": item,
                                   "kind": _dynamics_kind(settings),
-                                  "settings": _dynamics_report(settings)}})
+                                  "settings": _dynamics_report(settings, sections)}})
 
 
 @mcp.tool()
@@ -3672,7 +3680,7 @@ def lw_set_dynamics(item: str, settings: dict) -> str:
             wanted.setdefault("MassSpecification", [mode])
         if key is None or key not in current:
             return json.dumps({"error": "%s has no setting %s" % (item, given),
-                               "settings": sorted(_dynamics_report(current))})
+                               "settings": sorted(keys.values())})
         if key in _DYNAMICS_BODY_LINKS:
             return json.dumps({"error": "the bodies a constraint joins can only be chosen in "
                                         "Layout (Item Properties)"})

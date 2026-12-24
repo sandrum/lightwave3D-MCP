@@ -243,6 +243,13 @@ def test_reading_one_item(server, lw):
     assert out["settings"]["GivenMass"] == 999.99982
 
 
+def test_the_bodies_a_constraint_joins_are_named(server, lw):
+    server.lw_set_dynamics_body("floor", "hinge")
+    lw.bodies["10000000"]["values"].update(ParentRigidBody="10000003", ChildRigidBody="0")
+    out = reply(server.lw_get_dynamics("floor"))["result"]["settings"]
+    assert out["ParentRigidBody"] == "box (2)" and out["ChildRigidBody"] is None
+
+
 def test_reset(server, lw):
     assert "result" in reply(server.lw_reset_dynamics())
     assert lw.calls == ["Generic_DynamicsReset"]
