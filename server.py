@@ -3305,6 +3305,12 @@ def _full_path(name):
     return re.sub(r"^([A-Za-z]):(?![\\/])", r"\1:/", name)
 
 
+def _is_full_path(name):
+    """True when LightWave finds `name` without the Content Directory. Windows
+    rules (a drive letter or a leading slash) whatever runs this code."""
+    return bool(re.match(r"^([A-Za-z]:|[\\/])", name))
+
+
 def _files_a_reload_would_miss(text):
     """The files the scene takes from inside the Content Directory. Loading an
     edited copy points the Content Directory at a temporary folder, where they
@@ -3317,14 +3323,13 @@ def _files_a_reload_would_miss(text):
     for line in text.splitlines():
         match = _OBJECT_LINE.match(line)
         if match:
-            if not os.path.isabs(_full_path(match.group(1))):
+            if not _is_full_path(match.group(1)):
                 found.append(match.group(1))
         elif "/" in line or "\\" in line:
             words = line.split()
             for name in (re.findall(r'"([^"]+)"', line)
                          or [" ".join(words[i:]) for i in range(len(words))]):
-                if (not os.path.isabs(_full_path(name))
-                        and os.path.isfile(os.path.join(content, name))):
+                if not _is_full_path(name) and os.path.isfile(os.path.join(content, name)):
                     found.append(name)
                     break
     images = _query("get_images").get("result")
