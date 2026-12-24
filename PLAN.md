@@ -4923,3 +4923,50 @@ Not tried: node types other than Principled BSDF, three-part inputs that are not
 colours, hermite or Bezier shapes, and the old non-node surface channels
 (`LWSurfaceFuncs.setEnv`). As with the other node tools, two surfaces with the
 same name are not told apart.
+
+## Dynamics (ROADMAP4.md open item)
+
+LightWave 2019.1.5 ships Bullet (`animate/Dynamics.p`) and the older FX
+plug-ins (ClothFX, HardFX, SoftFX, ParticleFX). Only Bullet has been looked
+at. It registers its menu actions as generic plug-ins, so the Command Port can
+run them:
+
+- `Generic_DynamicsMake<Kind>` makes the selected items a body: Rigid, Static,
+  Kinematic, Parts, Deforming, GeneralField, Vortex, Explosion,
+  PointToPointConstraint, HingeConstraint, SliderConstraint,
+  ConeTwistConstraint, SpringConstraint, 6DofConstraint. All 14 were made
+  live, with no dialog. `Generic_DynamicsRemove`, `Generic_DynamicsReset` and
+  `Generic_DynamicsEnable` (a toggle) work too.
+- `Generic_DynamicsSetParam <item> <Key> <value...>` sets one setting. The item
+  is its name, in quotes if it has spaces; an item ID does not work. `World` in
+  place of a name sets the world's Gravity, StepsPerSecond, StartTime,
+  TimeScale or Enabled. The keys are the ones in the saved scene. A choice takes
+  its number: a word is read as 0 without complaint, so the tool checks.
+- The scene stores everything: a `.DynamicsMaster` master block for the world
+  and one `DynamicsMotion`, `DynamicsMeshDeformer`, `DynamicsForce` or
+  `DynamicsConstraint` block per item, with `Type` 0-13 in the order above.
+
+Confirmed live with a box over a floor, reading positions from
+`lw_get_transform` at different frames:
+
+- The box fell, hit the floor, tumbled and came to rest. Its fall matched
+  0.5 g t^2 to within 0.02 m at gravity -9.8 and -2, and time_scale 0.5 slowed
+  it as expected. A render at frames 0 and 30 showed the same.
+- Settings changed by `SetParam` are not recalculated until
+  `DynamicsReset`, so the tools send it. A moved keyframe was picked up
+  without it.
+- A new body is in density mode, so a mass has no effect until the mass
+  specification is set to given mass; `lw_set_dynamics` does both.
+- A force field of type force moved a 1 kg box ten times as far as a 10 kg one;
+  type acceleration moved both alike and gave 1.503 m in 1 s for an expected 1.5.
+- A sphere-shaped box landed without tumbling; a sleeping body stayed put.
+- Items sharing a name are addressed as Layout numbers them, `box (2)`.
+
+**Constraint attachment is not solved.** `ParentRigidBody` and
+`ChildRigidBody` ignore `SetParam` with a name, ID or number, so
+`lw_set_dynamics` refuses them.
+
+Not tried: collisions between several moving bodies, deforming and parts bodies
+beyond creating them, envelopes on dynamics settings, baking the motion to
+keyframes, reloading a saved scene, `lw_undo` after these commands, and the FX
+plug-ins. Angles are stored in radians and passed through as they are.

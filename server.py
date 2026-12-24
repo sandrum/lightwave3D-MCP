@@ -2774,8 +2774,16 @@ def _name_for_id(sections, item_id):
     section = sections.get(item_id.upper(), {})
     name = next((section[key] for key in ("LightName", "CameraName", "BoneName", "_name")
                  if section.get(key)), None)
-    if name and str(_resolve_item_id(name)[0]).upper() == item_id.upper():
-        return name
+    if not name:
+        return item_id
+    # Layout numbers items that share a name, "box (1)", "box (2)", in scene order.
+    same = [key for key, other in sections.items() if other.get("_name") == section.get("_name")]
+    candidates = [name]
+    if len(same) > 1:
+        candidates.insert(0, "%s (%d)" % (name, same.index(item_id.upper()) + 1))
+    for candidate in candidates:
+        if str(_resolve_item_id(candidate)[0]).upper() == item_id.upper():
+            return candidate
     return item_id
 
 
@@ -3420,6 +3428,356 @@ def _read_compositing():
     out = {name: resp["result"].get(key) for key, name in _COMP_SLOT_NAMES.items()}
     text, why = _scene_text()
     return out, (_compositing_settings(text) if text is not None else None), why
+
+
+# Bullet dynamics (PLAN.md "Dynamics"). Bodies are made with the Dynamics
+# plug-in's own commands and set with Generic_DynamicsSetParam "item" Key
+# value; they are read back from a saved copy of the scene.
+# kind: (command suffix, the Type the scene stores, plug-in family)
+_DYNAMICS_KINDS = {
+    "rigid": ("Rigid", 0, "body"), "static": ("Static", 1, "body"),
+    "kinematic": ("Kinematic", 2, "body"),
+    "parts": ("Parts", 3, "mesh"), "deforming": ("Deforming", 4, "mesh"),
+    "force": ("GeneralField", 5, "field"), "vortex": ("Vortex", 6, "field"),
+    "explosion": ("Explosion", 7, "field"),
+    "point_to_point": ("PointToPointConstraint", 8, "constraint"),
+    "hinge": ("HingeConstraint", 9, "constraint"),
+    "slider": ("SliderConstraint", 10, "constraint"),
+    "cone_twist": ("ConeTwistConstraint", 11, "constraint"),
+    "spring": ("SpringConstraint", 12, "constraint"),
+    "six_dof": ("6DofConstraint", 13, "constraint"),
+}
+_DYNAMICS_PLUGINS = ("DynamicsMotion", "DynamicsMeshDeformer", "DynamicsForce",
+                     "DynamicsConstraint")
+_DYNAMICS_MASTER = ".DynamicsMaster"
+# Drop-down settings, in the order their numbers are stored.
+_DYNAMICS_CHOICES = {
+    "Shape": ("box", "sphere", "cylinder", "capsule", "convex_pieces", "mesh"),
+    "ShapeAxis": ("x", "y", "z"),
+    "InitialActivation": ("active", "sleeping", "always_active", "last_key"),
+    "MassSpecification": ("given_mass", "density"),
+    "MassDistribution": ("solid", "surface", "vertices"),
+    "FieldType": ("force", "acceleration", "velocity"),
+}
+# Setting one of these also has to choose how the mass is given, or it is ignored.
+_DYNAMICS_MASS = {"mass": ("GivenMass", 0), "givenmass": ("GivenMass", 0),
+                  "density": ("Density", 1)}
+_DYNAMICS_BODY_LINKS = ("ParentRigidBody", "ChildRigidBody")
+
+
+def _dynamics_block(body):
+    """A Dynamics plug-in's saved block as {key: [text tokens]}. A setting that
+    can be animated keeps its value inside a ParameterValue block."""
+    values, stack = {}, []
+    for line in body:
+        text = line.strip()
+        if text.startswith("{"):
+            stack.append(text[1:].strip())
+        elif text == "}":
+            if stack:
+                stack.pop()
+        elif len(stack) == 1:
+            key, _, value = text.partition(" ")
+            values.setdefault(key, value.split())
+        elif len(stack) == 2:
+            values.setdefault(stack[1], text.split())
+        elif len(stack) == 4 and stack[3] == "ParameterValue":
+            values.setdefault(stack[1], text.split())
+    return values
+
+
+def _dynamics_scene():
+    """The scene's dynamics, as ((world, items, sections), None) or
+    (None, reason). world is the settings of the Bullet world, or None when the
+    scene has none; items is {item id: settings} for every body."""
+    text, why = _scene_text()
+    if text is None:
+        return None, why
+    world, items = None, {}
+    for block in _parse_scene_plugins(text):
+        if block["name"] == _DYNAMICS_MASTER:
+            world = _dynamics_block(block["body"])
+        elif block["name"] in _DYNAMICS_PLUGINS and block["item_id"]:
+            items[block["item_id"].upper()] = _dynamics_block(block["body"])
+    return (world, items, _scene_sections(text)), None
+
+
+def _dynamics_kind(settings):
+    number = int(settings.get("Type", ["-1"])[0])
+    return next((kind for kind, entry in _DYNAMICS_KINDS.items() if entry[1] == number), None)
+
+
+def _dynamics_value(key, tokens):
+    """A stored setting as the tools report it."""
+    try:
+        numbers = [float(token) for token in tokens]
+    except ValueError:
+        return " ".join(tokens).strip('"')
+    numbers = [int(n) if n == int(n) else round(n, 6) for n in numbers]
+    if len(numbers) != 1:
+        return numbers
+    choices = _DYNAMICS_CHOICES.get(key)
+    if choices and 0 <= numbers[0] < len(choices):
+        return choices[int(numbers[0])]
+    return numbers[0]
+
+
+def _dynamics_report(settings):
+    return {key: _dynamics_value(key, tokens) for key, tokens in settings.items()
+            if key not in ("Version", "Type")}
+
+
+def _dynamics_send(command, args=(), wait=1.0):
+    _layout()._send_command(command, list(args))
+    time.sleep(wait)
+
+
+def _dynamics_matches(tokens, sent):
+    if tokens is None or len(tokens) != len(sent):
+        return False
+    return all(math.isclose(float(a), b, rel_tol=1e-4, abs_tol=1e-6)
+               for a, b in zip(tokens, sent))
+
+
+@mcp.tool()
+def lw_set_dynamics_body(item: str, kind: str) -> str:
+    """Make an item part of the Bullet dynamics simulation, or take it out.
+    `kind` is rigid (falls and collides), static (collides, never moves),
+    kinematic (moves by its keyframes and pushes others), parts (breaks into
+    pieces), deforming (soft body), a force field (force, vortex, explosion),
+    a constraint (point_to_point, hinge, slider, cone_twist, spring, six_dof)
+    or none. Fields and constraints normally go on a null.
+
+    Change its settings with lw_set_dynamics and the world's with
+    lw_set_dynamics_world. To see the result, lw_go_to_frame and
+    lw_get_transform give the simulated position. Constraints can be made and
+    tuned, but the bodies they join can only be chosen in Layout (Item
+    Properties). Checked in a saved scene copy (needs LightWave on this
+    machine)."""
+    kind = str(kind).strip().lower()
+    if kind != "none" and kind not in _DYNAMICS_KINDS:
+        return json.dumps({"error": "kind must be none or one of: %s"
+                                    % ", ".join(_DYNAMICS_KINDS)})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    found, why = _dynamics_scene()
+    if found is None:
+        return json.dumps({"error": why})
+    current = found[1].get(item_id.upper())
+    present = None if current is None else _dynamics_kind(current)
+    if (current is None and kind == "none") or present == kind:
+        return json.dumps({"result": {"item": item, "kind": kind, "changed": False}})
+    try:
+        _dynamics_send("SelectItem", [item_id], 0.4)
+        # The same family keeps the item's settings; another one is a different
+        # plug-in, so the old one is removed first.
+        if current is not None and (kind == "none" or present is None
+                                    or _DYNAMICS_KINDS[present][2] != _DYNAMICS_KINDS[kind][2]):
+            _dynamics_send("Generic_DynamicsRemove", wait=1.5)
+        if kind != "none":
+            _dynamics_send("Generic_DynamicsMake" + _DYNAMICS_KINDS[kind][0], wait=1.5)
+        _dynamics_send("Generic_DynamicsReset")
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    found, why = _dynamics_scene()
+    if found is None:
+        return json.dumps({"error": "sent, but could not check the result: %s" % why})
+    after = found[1].get(item_id.upper())
+    now = "none" if after is None else _dynamics_kind(after)
+    if now != kind:
+        return json.dumps({"error": "%s is %s in the saved scene, not %s - is the Dynamics "
+                                    "plug-in loaded, or is a dialog open in Layout?"
+                                    % (item, now, kind)})
+    return json.dumps({"result": {"item": item, "kind": kind, "changed": True}})
+
+
+@mcp.tool()
+def lw_get_dynamics(item: str = None) -> str:
+    """Read the Bullet dynamics setup: the world's settings and, without
+    `item`, which items take part and as what. With `item`, all of that item's
+    settings, under the names lw_set_dynamics takes. Distances are in metres
+    and angles in radians. A saved scene stores settings for every kind, so
+    many of an item's entries don't apply to its own. Needs LightWave on this
+    machine."""
+    item_id = None
+    if item is not None:
+        item_id, id_resp = _resolve_item_id(item)
+        if item_id is None:
+            return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    found, why = _dynamics_scene()
+    if found is None:
+        return json.dumps({"error": why})
+    world, items, sections = found
+    world = None if world is None else {
+        key: _dynamics_value(key, tokens) for key, tokens in world.items()
+        if key in ("Enabled", "Gravity", "StepsPerSecond", "StartTime", "TimeScale")}
+    if item is None:
+        return json.dumps({"result": {"world": world, "items": [
+            {"item": _name_for_id(sections, key), "kind": _dynamics_kind(settings)}
+            for key, settings in items.items()]}})
+    settings = items.get(item_id.upper())
+    if settings is None:
+        return json.dumps({"result": {"world": world, "item": item, "kind": "none"}})
+    return json.dumps({"result": {"world": world, "item": item,
+                                  "kind": _dynamics_kind(settings),
+                                  "settings": _dynamics_report(settings)}})
+
+
+@mcp.tool()
+def lw_set_dynamics(item: str, settings: dict) -> str:
+    """Change settings of a dynamics body, force field or constraint (made with
+    lw_set_dynamics_body). `settings` is {name: value} with the names
+    lw_get_dynamics shows, in any case, underscores optional: e.g.
+    {"mass": 5, "bounciness": 0.8, "friction": 0.2, "shape": "sphere"}.
+
+    Common ones: mass (kg) or density, friction, bounciness, linear_damping,
+    angular_damping, shape (box, sphere, cylinder, capsule, convex_pieces,
+    mesh), initial_activation (active, sleeping, always_active, last_key). On
+    a force field: field_type (force, acceleration, velocity), strength,
+    vector [x, y, z]. On a constraint: enable_limits, lower_limit,
+    upper_limit, enable_motor, motor_target_speed. Angles are in radians.
+    A setting's value must have as many numbers as it has now.
+
+    The simulation is reset so the change takes effect. The bodies a
+    constraint joins can't be set this way. Checked in a saved scene copy."""
+    if not isinstance(settings, dict) or not settings:
+        return json.dumps({"error": "settings must be a non-empty {name: value} object"})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    found, why = _dynamics_scene()
+    if found is None:
+        return json.dumps({"error": why})
+    _, items, sections = found
+    current = items.get(item_id.upper())
+    if current is None:
+        return json.dumps({"error": "%s is not a dynamics item - use lw_set_dynamics_body first"
+                                    % item})
+    name = _name_for_id(sections, item_id) if item.isdigit() else item
+    if '"' in name or name.lower() == "world":
+        return json.dumps({"error": "the plug-in can't address an item named %s - rename it" % name})
+    short_names = {str(given).replace("_", "").lower() for given in settings}
+    if "density" in short_names and short_names & {"mass", "givenmass"}:
+        return json.dumps({"error": "give mass or density, not both"})
+    keys = {key.lower(): key for key in current if key not in ("Version", "Type")}
+    wanted = {}
+    for given, value in settings.items():
+        short = str(given).replace("_", "").lower()
+        if short == "type":
+            return json.dumps({"error": "change the kind with lw_set_dynamics_body"})
+        key = keys.get(short)
+        if short in _DYNAMICS_MASS:
+            key, mode = _DYNAMICS_MASS[short]
+            wanted.setdefault("MassSpecification", [mode])
+        if key is None or key not in current:
+            return json.dumps({"error": "%s has no setting %s" % (item, given),
+                               "settings": sorted(_dynamics_report(current))})
+        if key in _DYNAMICS_BODY_LINKS:
+            return json.dumps({"error": "the bodies a constraint joins can only be chosen in "
+                                        "Layout (Item Properties)"})
+        choices = _DYNAMICS_CHOICES.get(key)
+        if choices and isinstance(value, str):
+            label = value.strip().lower().replace(" ", "_")
+            value = choices.index(label) if label in choices else value
+        parts = value if isinstance(value, list) else [value]
+        parts = [int(part) if isinstance(part, bool) else part for part in parts]
+        if not all(_is_number(part) for part in parts) or (
+                choices and parts and parts[0] not in range(len(choices))):
+            return json.dumps({"error": "%s must be %s" % (
+                given, "one of: " + ", ".join(choices) if choices else "a number or numbers")})
+        try:
+            [float(token) for token in current[key]]
+        except ValueError:
+            return json.dumps({"error": "%s is not a numeric setting" % given})
+        if len(parts) != len(current[key]):
+            return json.dumps({"error": "%s takes %d number(s)" % (given, len(current[key]))})
+        wanted[key] = parts
+    try:
+        for key, parts in wanted.items():
+            _dynamics_send("Generic_DynamicsSetParam", ['"%s"' % name, key] + parts, 0.5)
+        _dynamics_send("Generic_DynamicsReset")
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    found, why = _dynamics_scene()
+    if found is None:
+        return json.dumps({"error": "sent, but could not check the result: %s" % why})
+    after = found[1].get(item_id.upper(), {})
+    wrong = [key for key, parts in wanted.items()
+             if not _dynamics_matches(after.get(key), parts)]
+    if wrong:
+        return json.dumps({"error": "the saved scene doesn't match what was sent for %s"
+                                    % ", ".join(wrong)})
+    return json.dumps({"result": {"item": item, "changed": {
+        key: _dynamics_value(key, after[key]) for key in wanted}}})
+
+
+@mcp.tool()
+def lw_set_dynamics_world(gravity: list = None, steps_per_second: int = None,
+                          time_scale: float = None, start_time: float = None,
+                          enabled: bool = None) -> str:
+    """Change the Bullet world: `gravity` [x, y, z] in m/s2 (earth is
+    [0, -9.8, 0]), `steps_per_second` of the simulation, `time_scale` (0.5 is
+    slow motion), `start_time` offset in seconds and `enabled` (the whole
+    simulation). The world exists once a body has been made. The simulation is
+    reset so the change takes effect. Checked in a saved scene copy."""
+    wanted = {}
+    if gravity is not None:
+        if not (isinstance(gravity, list) and len(gravity) == 3
+                and all(_is_number(part) for part in gravity)):
+            return json.dumps({"error": "gravity must be [x, y, z]"})
+        wanted["Gravity"] = gravity
+    if steps_per_second is not None:
+        if isinstance(steps_per_second, bool) or not isinstance(steps_per_second, int) \
+                or steps_per_second < 1:
+            return json.dumps({"error": "steps_per_second must be a whole number from 1"})
+        wanted["StepsPerSecond"] = [steps_per_second]
+    for key, value in (("TimeScale", time_scale), ("StartTime", start_time)):
+        if value is not None:
+            if not _is_number(value):
+                return json.dumps({"error": "time_scale and start_time must be numbers"})
+            wanted[key] = [value]
+    if enabled is not None:
+        if not isinstance(enabled, bool):
+            return json.dumps({"error": "enabled must be true or false"})
+        wanted["Enabled"] = [int(enabled)]
+    if not wanted:
+        return json.dumps({"error": "give at least one setting"})
+    found, why = _dynamics_scene()
+    if found is None:
+        return json.dumps({"error": why})
+    if found[0] is None:
+        return json.dumps({"error": "this scene has no dynamics yet - make a body with "
+                                    "lw_set_dynamics_body first"})
+    try:
+        for key, parts in wanted.items():
+            _dynamics_send("Generic_DynamicsSetParam", ["World", key] + parts, 0.5)
+        _dynamics_send("Generic_DynamicsReset")
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    found, why = _dynamics_scene()
+    if found is None:
+        return json.dumps({"error": "sent, but could not check the result: %s" % why})
+    world = found[0] or {}
+    wrong = [key for key, parts in wanted.items()
+             if not _dynamics_matches(world.get(key), parts)]
+    if wrong:
+        return json.dumps({"error": "the saved scene doesn't match what was sent for %s"
+                                    % ", ".join(wrong)})
+    return json.dumps({"result": {key: _dynamics_value(key, world[key]) for key in wanted}})
+
+
+@mcp.tool()
+def lw_reset_dynamics() -> str:
+    """Make Bullet recalculate the simulation. The dynamics tools already send
+    this after a change, and moving a body's keyframe was picked up without
+    it. Use it if the motion Layout shows looks out of date after some other
+    edit. It moves nothing by itself."""
+    try:
+        _dynamics_send("Generic_DynamicsReset")
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"result": "sent DynamicsReset"})
 
 
 @mcp.tool()

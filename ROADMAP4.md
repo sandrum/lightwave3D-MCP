@@ -63,11 +63,11 @@ Cmd History check.
 
 ## Open items carried over
 
-- **Dynamics survey** (ROADMAP3 "Not investigated this pass"). The full
-  command list has no HardFX/SoftFX/ParticleFX commands. Those are
-  plug-ins, so the route to them would be the server commands under
-  Plug-ins below (`ApplyServerByItemID` etc.), not a command family of
-  their own.
+- **Dynamics**: Bullet is done (`lw_set_dynamics_body`, `lw_get_dynamics`,
+  `lw_set_dynamics`, `lw_set_dynamics_world`, `lw_reset_dynamics`, PLAN.md
+  "Dynamics"). Open: choosing the bodies a constraint joins, baking to
+  keyframes, and the older FX plug-ins (ClothFX, HardFX, SoftFX, ParticleFX),
+  which are untouched.
 - **#4 UI freeze**: only worth chasing if it happens again.
 - **`RenderMode(renderintegrator)`**: nothing in the UI to check it against.
 - **Reconstruction filter**: read-only. It's a per-buffer setting that
