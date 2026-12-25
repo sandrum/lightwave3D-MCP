@@ -365,13 +365,20 @@ Without Modeler reads, a result can only be checked by saving the
 
 ## Suggested order
 
-1. Render output (category 1). It's the biggest gap: renders can't be
-   directed to a file yet.
-2. `AutoConfirm`/`AlertLevel` (category 12). It's quick, and a win
-   would reduce dialog trouble everywhere.
-3. Item management and selection (category 2).
-4. Animation and motion (the rest of category 3).
-5. Object, light and camera properties (categories 4-6), done the same
-   way as `lw_set_camera`/`lw_set_light`.
-6. Plug-ins and servers (category 9), which also answers the dynamics
-   question.
+The first pass is done: render output, dialog handling, item management,
+animation, object, light and camera properties, and plug-ins. Next, by value:
+
+1. **Reloads in real projects.** Attaching constraint bodies and writing
+   plug-in settings are refused when a scene uses files from the Content
+   Directory. The idea to try is writing the edited scene copy inside the
+   Content Directory, tested against a throwaway folder first. Using it on a
+   real project writes a temporary file there, so that needs the owner's OK.
+2. **Baking dynamics** to keyframes.
+3. **The FX plug-ins** (ClothFX, HardFX, SoftFX, ParticleFX).
+4. **Light nodes and projection images** (category 5).
+5. **`Mirror`, the `Replace*` commands, layer renames and enable/disable from
+   selection** (category 2).
+6. **`RenderSelected`, render presets and buffer sets** (category 1).
+
+Smaller or less certain: keying scene-wide envelopes, and audio and loading
+from another scene (category 8). Modeler stays paused.
