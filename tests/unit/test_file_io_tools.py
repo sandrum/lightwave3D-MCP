@@ -226,8 +226,8 @@ def test_obj_scale_and_toggles(server, fake_layout):
 
 
 # --- paths are judged the same on any host OS -----------------------------------------
-# Layout's paths are Windows or POSIX paths whatever this server runs on, and CI runs
-# these tests on Linux. posixpath stands in for a Linux host here.
+# Layout's paths are Windows or POSIX paths whatever this server runs on (LightWave
+# also has a macOS version). posixpath stands in for a non-Windows host here.
 
 @pytest.fixture
 def linux_host(server, monkeypatch):
