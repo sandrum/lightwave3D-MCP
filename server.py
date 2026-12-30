@@ -6139,6 +6139,99 @@ def lw_set_content_type_directory(content_type: str, dirname: str) -> str:
                        "content_type": name, "now": directories.get(name)})
 
 
+def _triple(value, low=None, high=None):
+    """[a, b, c] of finite numbers within the limits, or None."""
+    if (not isinstance(value, (list, tuple)) or len(value) != 3
+            or not all(_is_number(v) and math.isfinite(v) for v in value)):
+        return None
+    if any((low is not None and v < low) or (high is not None and v > high) for v in value):
+        return None
+    return [float(v) for v in value]
+
+
+@mcp.tool()
+def lw_create_object(filename: str, kind: str = "box", size: Union[float, list] = 1.0,
+                     sides: int = 24, color: list = None, points: list = None,
+                     polygons: list = None) -> str:
+    """Make a new object and load it into the scene. It is written to
+    `filename` (an absolute .lwo path that doesn't exist yet; the scene keeps
+    using that file, so choose somewhere permanent).
+
+    `kind` is box, plane (flat, facing up), sphere, cylinder, cone, all centred
+    on the object's origin, or mesh. `size` is metres: one number, or
+    [width, height, depth] (a plane ignores the height). `sides` sets how round
+    a sphere, cylinder or cone is. `color` is [r, g, b] from 0 to 1.
+
+    For mesh give `points` [[x, y, z], ...] (Y up) and `polygons`
+    [[0, 1, 2], ...] as indexes into points. A polygon is visible from the side
+    where its points run clockwise.
+
+    The surface is named after the file (for lw_set_surface and the node
+    tools). Move it with lw_set_keyframe, check it with lw_get_bounds and
+    lw_snapshot. Needs LightWave on this machine."""
+    if not _host_is_local():
+        return json.dumps({"error": "this writes a file for LightWave to load, which needs "
+                                    "LightWave on the same machine as the server"})
+    error = _file_target_error(filename, False)
+    if error:
+        return json.dumps({"error": error.replace(" (pass overwrite=True to replace it)", "")})
+    if not filename.lower().endswith(".lwo"):
+        return json.dumps({"error": "filename must end in .lwo"})
+    if color is not None and _triple(color, 0, 1) is None:
+        return json.dumps({"error": "color must be [r, g, b], each from 0 to 1"})
+    kind = str(kind).strip().lower()
+    if kind == "mesh":
+        if (not isinstance(points, list) or not points
+                or any(_triple(point) is None for point in points)):
+            return json.dumps({"error": "a mesh needs points, a list of [x, y, z]"})
+        if not isinstance(polygons, list) or not polygons or not all(
+                isinstance(polygon, list) and 3 <= len(polygon) <= 1023
+                and all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n < len(points)
+                        for n in polygon)
+                and len(set(polygon)) == len(polygon)
+                for polygon in polygons):
+            return json.dumps({"error": "each polygon must be a list of 3 to 1023 different "
+                                        "indexes into points"})
+    elif kind in lw_mcp_lwo.SHAPES:
+        if points is not None or polygons is not None:
+            return json.dumps({"error": "points and polygons are for kind mesh"})
+        extent = _triple([size] * 3 if _is_number(size) else size, 0)
+        needed = (0, 2) if kind == "plane" else (0, 1, 2)
+        if extent is None or any(extent[i] <= 0 for i in needed):
+            return json.dumps({"error": "size must be a positive number or [width, height, depth]"})
+        if isinstance(sides, bool) or not isinstance(sides, int) or not 3 <= sides <= 256:
+            return json.dumps({"error": "sides must be a whole number from 3 to 256"})
+        points, polygons = lw_mcp_lwo.shape(kind, extent, sides)
+    else:
+        return json.dumps({"error": "kind must be one of: %s, mesh"
+                                    % ", ".join(lw_mcp_lwo.SHAPES)})
+    surface = os.path.splitext(os.path.basename(filename))[0]
+    data = lw_mcp_lwo.build(points, polygons, surface, color,
+                            lw_mcp_lwo.SMOOTHING.get(kind, 0.0))
+    try:
+        with open(filename, "xb") as handle:
+            handle.write(data)
+    except OSError as exc:
+        return json.dumps({"error": "could not write the object: %s" % exc})
+    before = _scene_items()
+    try:
+        _layout().LoadObject(filename)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc), "file_written": filename})
+    time.sleep(1.0)
+    after = _scene_items()
+    result = {"filename": filename, "surface": surface, "points": len(points),
+              "polygons": len(polygons)}
+    if before is None or after is None:
+        result["warning"] = "loaded, but could not read the scene back"
+        return json.dumps({"result": result})
+    result.update(_scene_diff(before, after))
+    if not result.get("created"):
+        return json.dumps({"error": "the file was written but no item appeared - a dialog may "
+                                    "be open in Layout", "file_written": filename})
+    return json.dumps({"result": result})
+
+
 @mcp.tool()
 def lw_load_object(filename: str) -> str:
     """Load a real mesh object (.lwo file) into the current LightWave

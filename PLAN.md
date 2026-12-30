@@ -5037,3 +5037,15 @@ object exports with no points, so it is reported as unmeasured.
 
 Not checked: bone, morph and displacement deformation, subdivision surfaces,
 and how long a large scene takes.
+
+## Making objects
+
+`lw_create_object` writes an LWO2 file (`lw_mcp_lwo`) and loads it: box, plane,
+sphere, cylinder, cone, or a mesh given as points and polygons. It never
+replaces a file, and the path is the caller's to choose because the scene keeps
+using it. A polygon shows from the side where its points run clockwise.
+
+Confirmed live: all six loaded with no dialog, measured the sizes asked for,
+and rendered with their colours, the curved ones smooth and every face visible.
+No Modeler is involved. Not tried: meshes over 65,279 points (the long index
+form), UV maps, and more than one surface or layer per object.
