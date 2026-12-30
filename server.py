@@ -3421,6 +3421,35 @@ def _reload_edited_copy(edit):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+_NUMBER = re.compile(r"^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$")
+
+
+def _same_word(a, b):
+    """The same word, or the same decimal number written differently. Whole
+    numbers and everything else have to match exactly."""
+    if a == b:
+        return True
+    if not ("." in a + b and _NUMBER.match(a) and _NUMBER.match(b)):
+        return False
+    return math.isclose(float(a), float(b), rel_tol=1e-7, abs_tol=1e-7)
+
+
+def _same_settings(a, b):
+    """True when two plug-in blocks say the same thing. LightWave rewrites
+    numbers in its own format (2.5 comes back as 2.5000000) and spacing with
+    them. A line with quoted text has to match exactly."""
+    if len(a) != len(b):
+        return False
+    for first, second in zip(a, b):
+        if first == second:
+            continue
+        words, others = first.split(), second.split()
+        if ('"' in first + second or len(words) != len(others)
+                or not all(map(_same_word, words, others))):
+            return False
+    return True
+
+
 @mcp.tool()
 def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str = "") -> str:
     """Change a plug-in's saved settings by rewriting its block in the scene
@@ -3444,8 +3473,9 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
     A scene that uses files from inside the Content Directory (a normal saved
     project) has the copy written into the Content Directory instead, so that
     it stays put and the files are found; the copy is deleted after the load.
-    The block is read back after the load and compared with `lines`; a
-    difference is returned as an error. Needs LightWave on this machine."""
+    The block is read back after the load and compared with `lines`, numbers
+    by value (LightWave writes 2.5 as 2.5000000); a difference is returned as
+    an error. Needs LightWave on this machine."""
     item_id, problem = _settings_target(plugin_class, index, item)
     if problem:
         return json.dumps({"error": problem})
@@ -3468,7 +3498,7 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
             return None, {"error": "lines must have %d entries (the block's current "
                                    "length), got %d" % (len(block["body"]), len(lines)),
                           "current": block["body"]}
-        if list(lines) == block["body"]:
+        if _same_settings(lines, block["body"]):
             return None, {"result": {"changed": False, "note": "lines already match; "
                                                                "nothing was loaded"}}
         seen["name"] = block["name"]
@@ -3486,7 +3516,7 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
     if verify is None:
         return json.dumps({"error": "loaded, but could not read it back: %s" % why})
     after = _find_plugin_block(_parse_scene_plugins(verify), plugin_class, index, item_id)
-    if after is None or after["body"] != list(lines):
+    if after is None or not _same_settings(lines, after["body"]):
         return json.dumps({"error": "loaded, but the block read back differently",
                            "read_back": after["body"] if after else None})
     return json.dumps({"result": {

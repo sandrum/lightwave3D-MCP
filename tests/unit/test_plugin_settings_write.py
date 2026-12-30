@@ -154,6 +154,39 @@ def test_a_plugin_that_rewrites_the_value_is_caught_by_the_read_back(server, flo
     assert "read back differently" in out["error"] and out["read_back"] == OSC
 
 
+def test_lightwave_rewriting_a_number_is_not_a_difference(server, flow):
+    flow.after = SCENE.replace(" 1.0 1.0 0.0 0.0 0.0",
+                               "  9.0000000 1.0000000 0.0000000 0.0000000 0.0000000")
+    out = reply(server.lw_set_plugin_settings("ItemMotionHandler", 1, OSC_NEW, "Box"))["result"]
+    assert out["changed"] is True and out["lines"][1].startswith("  9.0000000")
+
+
+def test_the_same_values_written_differently_load_nothing(server, flow):
+    same = [OSC[0], " 1 1.0000000 0.00 0 0.0"]
+    out = reply(server.lw_set_plugin_settings("ItemMotionHandler", 1, same, "Box"))["result"]
+    assert out["changed"] is False and flow.loaded == []
+
+
+@pytest.mark.parametrize("a,b,same", [
+    ("2.5", "2.5000000", True),
+    (" 2.5  1", "2.5 1", True),
+    ("2", "2.0000000", True),
+    ("0.001", "1.0e-3", True),
+    ("2.1", "2.0999999", True),                 # single precision
+    ("2.5", "2.5001", False),
+    ("1000000", "1000001", False),              # whole numbers are exact
+    ("10000e00", "10000000", False),            # an item id is not a number
+    ("Version 2", "Version 3", False),
+    ("1 2", "1 2 3", False),
+    ('"two  words" 1.0', '"two words" 1.0', False),
+    ('"name" 1.0', '"name" 1.0', True),
+    ("nan", "nan", True),
+])
+def test_comparing_settings_lines(server, a, b, same):
+    assert server._same_settings([a], [b]) is same
+    assert server._same_settings([a], [b, b]) is False
+
+
 def test_the_temporary_folder_is_removed_even_when_the_load_fails(server, flow):
     flow.load_result = "nope"
     server.lw_set_plugin_settings("ItemMotionHandler", 1, OSC_NEW, "Box")

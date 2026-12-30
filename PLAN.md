@@ -4970,6 +4970,11 @@ Confirmed live on a hinge: detached, the box fell; attached again, it stayed
 4 m up; the scene then matched the starting one apart from number rounding and
 how object paths were written.
 
+**Comparing what was written.** LightWave saves numbers in its own format, so
+a block written with `2.5` reads back as `2.5000000`, which the tool reported
+as a failure. Decimal numbers are now compared by value; whole numbers, words
+and lines with quoted text still have to match exactly.
+
 **Reloads in real projects.** A saved project names its files relative to
 the Content Directory (`Objects/celica.lwo`), and loading a scene from a
 temporary folder moves that setting, so those files would not be found. When a
