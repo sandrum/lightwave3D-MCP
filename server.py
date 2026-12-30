@@ -1983,7 +1983,8 @@ def lw_export_object(item: str, filename: str, format: str = "lwo_copy", overwri
     - "obj" (SaveWavefrontObj) and "obj_transformed"
       (SaveTransformedWavefrontObj): Wavefront OBJ plus a .mtl. These take
       the object id before the path and split the path at the first space,
-      so their path must not contain spaces; the others are fine with them.
+      quoted or not, so their path must not contain spaces; the others are
+      fine with them.
     Refuses to replace a file unless `overwrite` (the exports themselves
     overwrite silently). Reports the file's size and checks its header (FORM
     for LWO, "####" for OBJ). Confirmed live on a two-layer test object; the
@@ -6571,8 +6572,8 @@ def lw_set_content_type_directory(content_type: str, dirname: str) -> str:
     tab by hand.
 
     After sending, reads the folder back (lw_get_content_directories)
-    and returns it as `now`. Changing a folder by hand in the Paths tab
-    logs no command."""
+    and returns it as `now`; a folder that reads back differently is an
+    error. Changing a folder by hand in the Paths tab logs no command."""
     name = _CONTENT_TYPE_LABELS.get(content_type, content_type)
     if name in _UNSETTABLE_CONTENT_TYPES:
         return json.dumps({"error": "%s can't be set by command; set it in "
@@ -6581,8 +6582,12 @@ def lw_set_content_type_directory(content_type: str, dirname: str) -> str:
     if name not in _CONTENT_TYPES:
         return json.dumps({"error": "unknown content type %r (settable: %s)"
                                     % (content_type, ", ".join(_CONTENT_TYPES))})
+    if (not isinstance(dirname, str) or not dirname.strip()
+            or any(char in dirname for char in '"\r\n')):
+        return json.dumps({"error": "dirname must be a folder path, without quotes or line "
+                                    "breaks"})
     try:
-        _layout()._send_command("ContentTypeDirectory", [name, dirname])
+        _layout()._send_command("ContentTypeDirectory", [name, _quoted_folder(dirname)])
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"error": str(exc)})
     time.sleep(0.3)
@@ -6591,8 +6596,22 @@ def lw_set_content_type_directory(content_type: str, dirname: str) -> str:
     if not isinstance(directories, dict):
         return json.dumps({"sent": "ContentTypeDirectory %s %s" % (name, dirname),
                            "read_back_error": state})
+    now = directories.get(name)
+    if not now or not _same_path(now, dirname):
+        return json.dumps({"error": "%s did not take the folder: it reads %r" % (name, now),
+                           "content_type": name, "now": now})
     return json.dumps({"sent": "ContentTypeDirectory %s %s" % (name, dirname),
-                       "content_type": name, "now": directories.get(name)})
+                       "content_type": name, "now": now})
+
+
+def _quoted_folder(dirname):
+    """A folder as ContentTypeDirectory takes it after the type name. LightWave
+    splits the command at spaces, so one with spaces goes in quotes, where a
+    final backslash would escape the closing quote unless it is doubled."""
+    if " " not in dirname:
+        return dirname
+    trailing = len(dirname) - len(dirname.rstrip("\\"))
+    return '"%s%s"' % (dirname, "\\" * trailing)
 
 
 def _triple(value, low=None, high=None):

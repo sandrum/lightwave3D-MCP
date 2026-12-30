@@ -3659,6 +3659,15 @@ Scenes folder - LightWave's docs say it follows Scenes), Animations,
 and Output (tried "Output" and "Renders", with existing and new
 folders) - all silent, no dialog.
 
+A folder with a space must be quoted: unquoted, it is cut at the first space,
+and the tool used to report the cut value without complaint. The test folders
+above had no spaces. Confirmed live on a folder setting:
+
+- `"D:\a b\c"`, `"sub folder"` and network paths arrive whole, without quotes.
+- A final backslash escapes the closing quote (`"D:\a b\"` read back ending in
+  a quote), so it is doubled.
+- The read-back must now match what was asked, or the tool returns an error.
+
 Image Cache was tried with `ImageCacheDirectory <dir>` and then
 `ContentTypeDirectory ImageCache <dir>`. Neither read back as changed -
 but one of them had popped a modal dialog (shown once; its text wasn't
@@ -4537,7 +4546,8 @@ LWS).
   `ExportLWO2`, `SaveTransformed` (LWO) and `SaveWavefrontObj`,
   `SaveTransformedWavefrontObj` (OBJ). Each wrote a valid file.
   OBJ paths with spaces fail (the command splits on spaces, so the tool
-  refuses them); LWO paths with spaces work.
+  refuses them); LWO paths with spaces work. Quoting the OBJ path does not
+  help: nothing is written.
 - OBJ options: `OBJExportScale <n>` (2 doubled every coordinate, 1 restored
   them; the stub declares no argument so it is sent with `_send_command`, not
   as a method call). The 11 `OBJ*` toggles take no argument and cannot be

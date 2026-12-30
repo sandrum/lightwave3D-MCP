@@ -201,6 +201,31 @@ def test_unsettable_content_types_are_refused(server, fake_layout, fake_query, c
     assert fake_layout.calls == []
 
 
+@pytest.mark.parametrize("folder,sent", [
+    (r"D:\My Projects\Scenes", '"D:\\My Projects\\Scenes"'),
+    ("D:\\My Projects\\", '"D:\\My Projects\\\\"'),      # the last backslash is doubled
+    (r"sub folder", '"sub folder"'),
+    ("D:\\NoSpaces\\", "D:\\NoSpaces\\"),
+])
+def test_a_folder_with_spaces_is_quoted(server, fake_layout, fake_query, folder, sent):
+    fake_query.replies["get_content_directories"] = {"result": {"directories": {"Scenes": folder}}}
+    result = reply(server.lw_set_content_type_directory("Scenes", folder))
+    assert fake_layout.calls == ["ContentTypeDirectory Scenes " + sent]
+    assert result["now"] == folder
+
+
+def test_a_folder_that_reads_back_differently_is_an_error(server, fake_layout, fake_query):
+    fake_query.replies["get_content_directories"] = {"result": {"directories": {"Scenes": "D:/My"}}}
+    result = reply(server.lw_set_content_type_directory("Scenes", "D:/My Projects"))
+    assert "did not take" in result["error"] and result["now"] == "D:/My"
+
+
+@pytest.mark.parametrize("folder", ["", "  ", 'D:/a "b"', "D:/a\nQuit"])
+def test_a_folder_that_cannot_be_sent(server, fake_layout, fake_query, folder):
+    assert "dirname must be" in reply(server.lw_set_content_type_directory("Scenes", folder))["error"]
+    assert fake_layout.calls == []
+
+
 def test_unknown_content_type_is_refused(server, fake_layout, fake_query):
     assert "unknown content type" in reply(server.lw_set_content_type_directory("Bogus", "C:/x"))["error"]
     assert fake_layout.calls == []
