@@ -4036,7 +4036,7 @@ def lw_reset_dynamics() -> str:
 
 
 # Baking (PLAN.md "Baking dynamics"): the channels that are keyed, and the most
-# frames one call reads at about a second each.
+# frames one call reads at up to two seconds each.
 _BAKE_CHANNELS = ("X", "Y", "Z", "H", "P", "B")
 _BAKE_MAX_FRAMES = 600
 
@@ -4125,7 +4125,7 @@ def lw_bake_dynamics(items: list = None, end: int = None, step: int = 1,
     rigid body names (all of them if left out). The simulation is played from
     the scene's first frame to `end` (the last frame if left out) and position
     and rotation are keyed every `step` frames, linear between keys; keys
-    already after `end` stay. Takes about a second per frame read.
+    already after `end` stay. Takes up to two seconds per frame read.
 
     `keep` is what the bodies become:
     - "kinematic": the keys move them and they still push other bodies, and

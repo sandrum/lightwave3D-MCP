@@ -50,7 +50,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_get_dynamics(item=)` | The world's settings and which items take part; with `item`, all of its settings. |
 | `lw_set_dynamics(item, settings)` | Change a body's, field's or constraint's settings, e.g. `{"mass": 5, "bounciness": 0.8}`. Angles in radians. |
 | `lw_set_dynamics_world(gravity=, steps_per_second=, time_scale=, start_time=, enabled=)` | Change the Bullet world. |
-| `lw_bake_dynamics(items=, end=, step=, keep=)` | Turn rigid bodies' simulated motion into keyframes. About a second per frame read. |
+| `lw_bake_dynamics(items=, end=, step=, keep=)` | Turn rigid bodies' simulated motion into keyframes. Up to two seconds per frame read. |
 | `lw_set_constraint_bodies(item, body1=, body2=)` | Choose the bodies a constraint joins. Reloads the scene from an edited copy (written into the Content Directory, then deleted, when the scene uses files from there). |
 | `lw_reset_dynamics()` | Recalculate the simulation if the motion shown looks out of date. |
 | `lw_get_images()` | List the Image Editor's images: name, filename, size, alpha, frames. |
