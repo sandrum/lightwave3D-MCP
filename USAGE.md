@@ -218,6 +218,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | --- | --- |
 | `lw_render_frame(frame=)` | Render a single frame. |
 | `lw_render_scene(auto_frame_advance=)` | Render the full configured frame range. Pass `auto_frame_advance=True` first: with it off, the render stops after frame 0 waiting for a click. |
+| `lw_snapshot(frame=, camera=, width=, timeout_seconds=)` | See the scene: render one frame and get the picture back. Uses the command line renderer on a copy of the scene and its objects, so unsaved changes show and your settings and files are left alone. |
 | `lw_get_render_outputs()` | Read Render Properties > Output: every buffer's save flag, output path, filename, file format and colour space. |
 | `lw_set_render_output(buffer=, output_path=, filename=, file_format=, save=, use_preferences_output=)` | Set where a buffer's render is saved. `lw_render_scene` then writes the files; `lw_render_frame` never saves. |
 | `lw_get_scene_output()` | Read the scene's Multi-Layer output settings and the unpremultiply-alpha flag. |

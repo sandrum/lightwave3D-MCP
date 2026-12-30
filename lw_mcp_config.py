@@ -26,6 +26,8 @@ DEFAULTS = {
     "LW_MCP_LAYOUT_PORT": "9735",
     "LW_MCP_MODELER_PORT": "9736",
     "LW_MCP_EXCHANGE_DIR": "",
+    "LW_MCP_LWSN": "",          # lw_snapshot: empty means find it
+    "LW_MCP_LWSN_CONFIG": "",
 }
 
 

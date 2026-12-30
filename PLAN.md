@@ -4985,3 +4985,31 @@ beyond creating them, envelopes on dynamics settings, baking the motion to
 keyframes, constraints other than the hinge with bodies attached, `lw_undo`
 after these commands, and the FX plug-ins. Angles are stored in radians and
 passed through as they are.
+
+## Snapshot: seeing the scene
+
+`lw_snapshot` returns a rendered picture. Rendering inside Layout was not used:
+it needs output, resolution and frame range changed and put back, and has
+opened dialogs before. `lwsn.exe -3 -c<config> -d<content> <scene> <first>
+<last> 1` renders in its own process instead.
+
+The tool saves a scene copy and a copy of each object (`SaveObjectCopy`, since
+surfaces live in the object file), rewrites the scene copy (`lw_mcp_snapshot`)
+and renders with copies of the configuration files. The rewrite saves only
+`Final_Render`, sends every buffer, legacy output and cache path to the
+temporary folder, and drops the connector's own master plug-ins.
+
+Confirmed live on the test scene:
+
+- A 480x270 frame took about 2.5 s; no dialog, and the scene copy, selection
+  and user configuration folder were the same before and after.
+- An unsaved colour change showed, both through the Principled BSDF's Color
+  input and through `lw_set_surface`. Physics is simulated by the renderer.
+- A second camera chosen by name rendered from its position.
+- Relative object paths under a Content Directory with a space in its name
+  rendered (run directly, since the tool repoints objects to their copies).
+
+Not checked: a heavy scene, textures from a real project, scenes with image
+filters that write files of their own, a remote LightWave (refused), and
+whether `SaveObjectCopy` affects Layout's unsaved-object prompt. Bone selection
+is not restored after the object copies.

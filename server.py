@@ -43,20 +43,22 @@ import os
 import posixpath
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 
 try:
     # mcp 2.x renamed FastMCP to MCPServer; the API used here (constructor
     # name, @tool(), run() over stdio, list_tools()) is the same in both.
-    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver import Image, MCPServer
 except ImportError:  # mcp 1.x
-    from mcp.server.fastmcp import FastMCP as MCPServer
+    from mcp.server.fastmcp import FastMCP as MCPServer, Image
 
 from lwcommandport.layout import Layout
 from lwcommandport.modeler import Modeler
 
 import lw_mcp_config  # shared ports/exchange folder - see .env.example
+import lw_mcp_snapshot  # scene rewriting for lw_snapshot
 
 HOST = lw_mcp_config.HOST
 PORT = lw_mcp_config.LAYOUT_PORT
@@ -8339,6 +8341,139 @@ def lw_get_render_status() -> str:
     switch the display away first (e.g. to "Image Viewer"), reload,
     then switch back."""
     return json.dumps(_query("get_render_status"))
+
+
+def _restore_selection(names):
+    ids = [item_id for item_id, _ in map(_resolve_item_id, names) if item_id]
+    if ids:
+        lw = _layout()
+        lw.SelectItem(ids[0])
+        for item_id in ids[1:]:
+            lw.AddToSelection(item_id)
+
+
+def _copy_scene_objects(text, folder):
+    """Save a copy of every object in the scene, so that a render shows changes
+    that haven't been saved (surfaces live in the object file). Returns
+    ({path in the scene: copy}, None) or (None, reason); the selection is put
+    back."""
+    files = lw_mcp_snapshot.object_files(text)
+    if not files:
+        return {}, None
+    selected = (_query("get_selection").get("result") or {}).get("selected") or []
+    copies = {}
+    try:
+        for number, (item_id, path) in enumerate(files):
+            target = os.path.join(folder, "objects", str(number), ntpath.basename(path))
+            os.makedirs(os.path.dirname(target))
+
+            def action(lw):
+                lw.SelectItem(item_id)
+                time.sleep(0.5)
+                lw.SaveObjectCopy(target)
+
+            if not _write_file(target, False, action).get("written"):
+                return None, ("no copy of %s appeared - a dialog may be open in Layout"
+                              % path)
+            copies[path] = target
+    finally:
+        _restore_selection(selected)
+    return copies, None
+
+
+def _snapshot(folder, renderer, content, frame, camera, width, timeout_seconds):
+    program, config, plugin_configs = renderer
+    source = os.path.join(folder, "source.lws")
+    report = _write_file(source, False, lambda lw: lw.SaveSceneCopy(source))
+    if not report.get("written"):
+        return json.dumps({"error": report.get("warning") or "the scene copy was not written"})
+    with open(source, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    out_dir = os.path.join(folder, "out")
+    os.makedirs(out_dir)
+    # Check the request before asking Layout to save any object.
+    _, _, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera)
+    if why:
+        return json.dumps({"error": why})
+    copies, why = _copy_scene_objects(text, folder)
+    if why:
+        return json.dumps({"error": why})
+    edited, info, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera, copies)
+    if why:
+        return json.dumps({"error": why})
+    scene = os.path.join(folder, "scene.lws")
+    with open(scene, "w", encoding="utf-8") as handle:
+        handle.write(edited)
+    # The renderer gets copies of the configuration, never the user's files.
+    config_dir = os.path.join(folder, "config")
+    os.makedirs(config_dir)
+    for path in [config] + plugin_configs:
+        shutil.copy(path, config_dir)
+    if frame is None:
+        frame = info["current_frame"]
+    del info["current_frame"]
+    started = time.monotonic()
+    done = subprocess.run(
+        [program, "-3", "-c" + os.path.join(config_dir, os.path.basename(config)),
+         "-d" + content, scene, str(frame), str(frame), "1"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        cwd=folder, timeout=timeout_seconds,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    output = done.stdout.decode("utf-8", errors="replace")
+    pictures = sorted(name for name in os.listdir(out_dir)
+                      if name.startswith("snap_") and name.endswith(".png"))
+    if not pictures:
+        return json.dumps({"error": "the renderer wrote no picture (exit code %d)"
+                                    % done.returncode,
+                           "output": output.strip().splitlines()[-12:]})
+    with open(os.path.join(out_dir, pictures[0]), "rb") as handle:
+        data = handle.read()
+    info.update(frame=frame, seconds=round(time.monotonic() - started, 1))
+    warnings = lw_mcp_snapshot.problems(output)
+    if warnings:
+        info["renderer_warnings"] = warnings
+    return [json.dumps({"result": info}), Image(data=data, format="png")]
+
+
+@mcp.tool(structured_output=False)
+def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
+                timeout_seconds: int = 180):
+    """See the scene: render one frame and return the picture. Use it to check
+    what a change actually looks like. `frame` defaults to the current one,
+    `camera` to the current camera (name another to look from elsewhere),
+    `width` is in pixels and the height follows the camera's shape.
+
+    The render happens in LightWave's command line renderer (lwsn) on a copy of
+    the scene and its objects, so unsaved changes show, Layout stays usable and
+    no render setting, output file or configuration of yours is touched. It
+    loads the whole scene each time: seconds for a small scene, much longer for
+    a heavy one (raise `timeout_seconds`). Needs LightWave on this machine; the
+    renderer is found beside the running Layout (or LW_MCP_LWSN and
+    LW_MCP_LWSN_CONFIG)."""
+    if not _host_is_local():
+        return json.dumps({"error": "this renders on this machine, which needs LightWave "
+                                    "on the same machine as the server"})
+    if isinstance(width, bool) or not isinstance(width, int) or not 16 <= width <= 1920:
+        return json.dumps({"error": "width must be a whole number from 16 to 1920"})
+    if not 5 <= timeout_seconds <= 3600:
+        return json.dumps({"error": "timeout_seconds must be from 5 to 3600"})
+    renderer, why = lw_mcp_snapshot.find_renderer()
+    if renderer is None:
+        return json.dumps({"error": why})
+    content = ((_query("get_content_directories").get("result") or {})
+               .get("directories") or {}).get("Content")
+    if not content:
+        return json.dumps({"error": "could not read LightWave's Content Directory"})
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    try:
+        return _snapshot(folder, renderer, content, frame, camera, width, timeout_seconds)
+    except subprocess.TimeoutExpired:
+        return json.dumps({"error": "the render took longer than %d seconds - raise "
+                                    "timeout_seconds or lower the width" % timeout_seconds})
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 @mcp.tool()

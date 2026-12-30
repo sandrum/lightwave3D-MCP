@@ -1,0 +1,205 @@
+"""Helpers for lw_snapshot (PLAN.md "Snapshot"): find LightWave's command line
+renderer, and rewrite a saved copy of the scene so that rendering it writes one
+small picture and nothing else. No LightWave command is sent from here."""
+import glob
+import ntpath
+import os
+import re
+
+import lw_mcp_config
+
+# LoadObjectLayer <layer> <item id> <path>
+OBJECT_LINE = re.compile(r"^(LoadObjectLayer\s+\d+\s+([0-9A-Fa-f]{8})\s+)(.+?)\s*$")
+# Buffer flags (lwbufferset.h)
+_RENDER = 0x01
+_SAVE = 0x02
+_CUSTOM_NAME = 0x04
+_PREF_OUTPUT = 0x08
+
+
+def layout_exe():
+    """The full path of the running Layout.exe, or None."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    psapi, kernel32 = ctypes.WinDLL("psapi"), ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.QueryFullProcessImageNameW.argtypes = (
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
+    pids = (wintypes.DWORD * 8192)()
+    needed = wintypes.DWORD()
+    if not psapi.EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(needed)):
+        return None
+    for pid in pids[:needed.value // ctypes.sizeof(wintypes.DWORD)]:
+        handle = kernel32.OpenProcess(0x1000, False, pid)   # query limited information
+        if not handle:
+            continue
+        try:
+            name = ctypes.create_unicode_buffer(32768)
+            size = wintypes.DWORD(len(name))
+            if (kernel32.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size))
+                    and ntpath.basename(name.value).lower() == "layout.exe"):
+                return name.value
+        finally:
+            kernel32.CloseHandle(handle)
+    return None
+
+
+def find_renderer():
+    """((lwsn.exe, main config, plug-in configs), None) or (None, reason).
+
+    lwsn.exe is taken from beside the running Layout and the configuration from
+    the matching version's folder under the user's .NewTek. LW_MCP_LWSN and
+    LW_MCP_LWSN_CONFIG (the main .CFG file) override them."""
+    settings = lw_mcp_config.load()
+    renderer = os.path.expanduser(os.path.expandvars(settings["LW_MCP_LWSN"]))
+    if not renderer:
+        layout = layout_exe()
+        if not layout:
+            return None, "Layout.exe isn't running on this machine (or set LW_MCP_LWSN)"
+        renderer = os.path.join(os.path.dirname(layout), "lwsn.exe")
+    if not os.path.isfile(renderer):
+        return None, "no command line renderer at %s (set LW_MCP_LWSN)" % renderer
+    config = os.path.expanduser(os.path.expandvars(settings["LW_MCP_LWSN_CONFIG"]))
+    if not config:
+        install = os.path.basename(os.path.dirname(os.path.dirname(renderer)))
+        version = install.rpartition("_")[2]     # LightWave_2019.1.5
+        config = os.path.join(os.path.expanduser("~"), ".NewTek", "LightWave", version,
+                              "LW%s-64.CFG" % version)
+    if not os.path.isfile(config):
+        return None, "no LightWave configuration at %s (set LW_MCP_LWSN_CONFIG)" % config
+    plugins = glob.glob(os.path.join(glob.escape(os.path.dirname(config)), "LWEXT*.CFG"))
+    return (renderer, config, plugins), None
+
+
+def object_files(text):
+    """[(item id, path)] for the first item loaded from each object file."""
+    found = {}
+    for line in text.splitlines():
+        match = OBJECT_LINE.match(line)
+        if match:
+            found.setdefault(match.group(3), match.group(2))
+    return [(item_id, path) for path, item_id in found.items()]
+
+
+def _cameras(lines):
+    """One {name, size line, width, height, multiplier line} per camera, in the
+    order CurrentCamera counts them."""
+    cameras = []
+    for number, line in enumerate(lines):
+        word, _, rest = line.partition(" ")
+        if word == "AddCamera":
+            cameras.append({"name": "Camera"})
+        elif not cameras:
+            continue
+        elif word == "CameraName":
+            cameras[-1]["name"] = rest
+        elif word == "FrameSize":
+            width, height = rest.split()[:2]
+            cameras[-1].update(size_line=number, width=int(width), height=int(height))
+        elif word == "ResolutionMultiplier":
+            cameras[-1]["multiplier_line"] = number
+    return cameras
+
+
+def _redirect_buffers(lines, out_dir):
+    """In the BufferList, save Final_Render as out_dir/snap_###.png and turn
+    saving off for every other buffer. Returns False without a Final_Render."""
+    found = False
+    for number, line in enumerate(lines):
+        if line.strip() != "{ List" or number + 7 >= len(lines):
+            continue
+        values = [value.strip() for value in lines[number + 1:number + 8]]
+        if not values[6].isdigit():
+            continue
+        indent = lines[number + 7][:len(lines[number + 7]) - len(lines[number + 7].lstrip())]
+        flags = int(values[6])
+        lines[number + 5] = indent + '"%s"' % out_dir     # no buffer keeps a path of yours
+        if values[0] == '"Final_Render"':
+            found = True
+            lines[number + 3] = indent + '"LW_PNG24(.png)"'
+            lines[number + 6] = indent + '"snap_%###%"'
+            flags = (flags | _RENDER | _SAVE) & ~(_CUSTOM_NAME | _PREF_OUTPUT)
+        else:
+            flags &= ~_SAVE
+        lines[number + 7] = indent + str(flags)
+    return found
+
+
+def edit_scene(text, out_dir, width, camera=None, objects=None):
+    """(new text, info, None) or (None, None, reason).
+
+    `out_dir` receives the picture and every other file the render writes.
+    `width` sets the picture's width, keeping each camera's shape. `camera`
+    renders through that camera instead of the current one. `objects` maps an
+    object path in the scene to the file to load in its place."""
+    out_dir = out_dir.replace("\\", "/")
+    lines = text.replace("\r\n", "\n").split("\n")
+    if not _redirect_buffers(lines, out_dir):
+        return None, None, "the scene has no Final_Render buffer to save from"
+
+    cameras = _cameras(lines)
+    names = [entry["name"] for entry in cameras]
+    current = next((int(line.split()[1]) for line in lines
+                    if line.startswith("CurrentCamera ")), 0)
+    if camera is not None:
+        if camera not in names:
+            return None, None, "no camera named %s (cameras: %s)" % (camera, ", ".join(names))
+        current = names.index(camera)
+    if not 0 <= current < len(cameras) or "size_line" not in cameras[current]:
+        return None, None, "could not read the camera's frame size from the scene"
+    for entry in cameras:
+        if "size_line" not in entry:
+            continue
+        height = max(1, round(width * entry["height"] / entry["width"]))
+        lines[entry["size_line"]] = "FrameSize %d %d" % (width, height)
+        entry["new_height"] = height
+        if "multiplier_line" in entry:
+            lines[entry["multiplier_line"]] = "ResolutionMultiplier 1.0"
+
+    # Everything else that would write a file goes to out_dir or is turned off.
+    replaced = {
+        "CurrentCamera": str(current), "SaveRGB": "0", "SaveAlpha": "0",
+        "SaveAnimation": "0", "MultiLayerEnabled": "0",
+        "SaveRGBImagesPrefix": out_dir + "/legacy_",
+        "SaveAlphaImagesPrefix": out_dir + "/alpha_",
+        "RadiosityCacheFilePath": out_dir + "/radiosity.cache",
+        "VertCacheDir": out_dir, "GridCacheDir": out_dir, "ImageCacheDir": out_dir,
+    }
+    objects = objects or {}
+    result, skipping = [], False
+    for line in lines:
+        if skipping:
+            skipping = line.rstrip() != "EndPlugin"
+            continue
+        word = line.partition(" ")[0]
+        match = OBJECT_LINE.match(line)
+        if line.startswith("Plugin MasterHandler ") and "mcp" in line.lower():
+            skipping = True     # the connector's own plug-ins stay out of the renderer
+        elif match and match.group(3) in objects:
+            result.append(match.group(1) + objects[match.group(3)].replace("\\", "/"))
+        elif word == "SaveAnimationName":
+            continue
+        elif word in replaced:
+            result.append("%s %s" % (word, replaced[word]))
+        else:
+            result.append(line)
+
+    frame = next((int(float(line.split()[1])) for line in lines
+                  if line.startswith("CurrentFrame ")), 0)
+    info = {"camera": names[current], "width": width,
+            "height": cameras[current]["new_height"], "current_frame": frame}
+    return "\n".join(result), info, None
+
+
+def problems(output, limit=5):
+    """The renderer's lines that look like something went wrong."""
+    wrong = re.compile(r"error|can't|cannot|couldn't|not found|failed|missing|unable", re.I)
+    found = []
+    for line in output.splitlines():
+        if wrong.search(line) and line.strip() not in found:
+            found.append(line.strip())
+    return found[:limit]
