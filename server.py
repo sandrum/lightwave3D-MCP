@@ -9142,12 +9142,18 @@ def lw_get_bounds(items: list = None) -> str:
                      for b in boxed[i + 1:] if _boxes_overlap(a, b)]}})
 
 
-def _snapshot(folder, renderer, content, frame, camera, width, timeout_seconds):
+def _render_copy(folder, renderer, content, frames, camera, width, timeout_seconds):
+    """Render `frames` (first, last, step; None for the current frame) from a
+    copy of the scene. Returns ({frame: path}, info, None) or (None, None,
+    error reply); the pictures are in `folder`."""
+    def failed(why, **more):
+        return None, None, json.dumps(dict({"error": why}, **more))
+
     program, config, plugin_configs = renderer
     source = os.path.join(folder, "source.lws")
     report = _write_file(source, False, lambda lw: lw.SaveSceneCopy(source))
     if not report.get("written"):
-        return json.dumps({"error": report.get("warning") or "the scene copy was not written"})
+        return failed(report.get("warning") or "the scene copy was not written")
     with open(source, encoding="utf-8", errors="replace") as handle:
         text = handle.read()
     out_dir = os.path.join(folder, "out")
@@ -9155,13 +9161,13 @@ def _snapshot(folder, renderer, content, frame, camera, width, timeout_seconds):
     # Check the request before asking Layout to save any object.
     _, _, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera)
     if why:
-        return json.dumps({"error": why})
+        return failed(why)
     copies, why = _copy_scene_objects(text, folder)
     if why:
-        return json.dumps({"error": why})
+        return failed(why)
     edited, info, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera, copies)
     if why:
-        return json.dumps({"error": why})
+        return failed(why)
     scene = os.path.join(folder, "scene.lws")
     with open(scene, "w", encoding="utf-8") as handle:
         handle.write(edited)
@@ -9170,26 +9176,30 @@ def _snapshot(folder, renderer, content, frame, camera, width, timeout_seconds):
     os.makedirs(config_dir)
     for path in [config] + plugin_configs:
         shutil.copy(path, config_dir)
-    if frame is None:
-        frame = info["current_frame"]
-    del info["current_frame"]
+    current = info.pop("current_frame")
+    first, last, step = frames or (current, current, 1)
     started = time.monotonic()
-    done = subprocess.run(
-        [program, "-3", "-c" + os.path.join(config_dir, os.path.basename(config)),
-         "-d" + content, scene, str(frame), str(frame), "1"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        cwd=folder, timeout=timeout_seconds,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        done = subprocess.run(
+            [program, "-3", "-c" + os.path.join(config_dir, os.path.basename(config)),
+             "-d" + content, scene, str(first), str(last), str(step)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            cwd=folder, timeout=timeout_seconds,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        wanted = len(range(first, last + 1, step))
+        return failed("the render took longer than %d seconds%s - raise timeout_seconds or lower "
+                      "the width%s" % (
+                          timeout_seconds,
+                          " (%d of %d frames were done)" % (
+                              len(lw_mcp_snapshot.pictures(out_dir)), wanted) if wanted > 1 else "",
+                          " or the number of frames" if wanted > 1 else ""))
     output = done.stdout.decode("utf-8", errors="replace")
-    pictures = sorted(name for name in os.listdir(out_dir)
-                      if name.startswith("snap_") and name.endswith(".png"))
+    pictures = lw_mcp_snapshot.pictures(out_dir)
     if not pictures:
-        return json.dumps({"error": "the renderer wrote no picture (exit code %d)"
-                                    % done.returncode,
-                           "output": output.strip().splitlines()[-12:]})
-    with open(os.path.join(out_dir, pictures[0]), "rb") as handle:
-        data = handle.read()
-    info.update(frame=frame, seconds=round(time.monotonic() - started, 1))
+        return failed("the renderer wrote no picture (exit code %d)" % done.returncode,
+                      output=output.strip().splitlines()[-12:])
+    info["seconds"] = round(time.monotonic() - started, 1)
     at_rest = sorted({block["name"] for block in _parse_scene_plugins(text)
                       if block["name"] in _FX_DISPLACEMENTS and block["enabled"]})
     if at_rest:
@@ -9199,25 +9209,17 @@ def _snapshot(folder, renderer, content, frame, camera, width, timeout_seconds):
     warnings = lw_mcp_snapshot.problems(output)
     if warnings:
         info["renderer_warnings"] = warnings
-    return [json.dumps({"result": info}), Image(data=data, format="png")]
+    return pictures, info, None
 
 
-@mcp.tool()
-def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
-                timeout_seconds: int = 180):
-    """See the scene: render one frame and return the picture. Use it to check
-    what a change actually looks like. `frame` defaults to the current one,
-    `camera` to the current camera (name another to look from elsewhere),
-    `width` is in pixels and the height follows the camera's shape.
+def _read_bytes(path):
+    with open(path, "rb") as handle:
+        return handle.read()
 
-    The render happens in LightWave's command line renderer (lwsn) on a copy of
-    the scene and its objects, so unsaved changes show, Layout stays usable and
-    no render setting, output file or configuration of yours is touched. It
-    loads the whole scene each time: seconds for a small scene, much longer for
-    a heavy one (raise `timeout_seconds`). Needs LightWave on this machine; the
-    renderer is found beside the running Layout (or LW_MCP_LWSN and
-    LW_MCP_LWSN_CONFIG). Cloth, soft and hard FX deformation is NOT shown (the
-    result says so when the scene has any): use lw_get_bounds for those."""
+
+def _with_renderer(width, timeout_seconds, action):
+    """Check what every offline render needs, then return
+    action(temporary folder, renderer, content directory)."""
     if not _host_is_local():
         return json.dumps({"error": "this renders on this machine, which needs LightWave "
                                     "on the same machine as the server"})
@@ -9234,14 +9236,113 @@ def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
         return json.dumps({"error": "could not read LightWave's Content Directory"})
     folder = tempfile.mkdtemp(prefix="lwmcp_")
     try:
-        return _snapshot(folder, renderer, content, frame, camera, width, timeout_seconds)
-    except subprocess.TimeoutExpired:
-        return json.dumps({"error": "the render took longer than %d seconds - raise "
-                                    "timeout_seconds or lower the width" % timeout_seconds})
+        return action(folder, renderer, content)
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"error": str(exc)})
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+@mcp.tool()
+def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
+                timeout_seconds: int = 180):
+    """See the scene: render one frame and return the picture. Use it to check
+    what a change actually looks like; lw_preview_animation does a range of
+    frames. `frame` defaults to the current one, `camera` to the current camera
+    (name another to look from elsewhere), `width` is in pixels and the height
+    follows the camera's shape.
+
+    The render happens in LightWave's command line renderer (lwsn) on a copy of
+    the scene and its objects, so unsaved changes show, Layout stays usable and
+    no render setting, output file or configuration of yours is touched. It
+    loads the whole scene each time: seconds for a small scene, much longer for
+    a heavy one (raise `timeout_seconds`). Needs LightWave on this machine; the
+    renderer is found beside the running Layout (or LW_MCP_LWSN and
+    LW_MCP_LWSN_CONFIG). Cloth, soft and hard FX deformation is NOT shown (the
+    result says so when the scene has any): use lw_get_bounds for those."""
+    def render(folder, renderer, content):
+        pictures, info, error = _render_copy(
+            folder, renderer, content, None if frame is None else (frame, frame, 1), camera,
+            width, timeout_seconds)
+        if error:
+            return error
+        number, path = next(iter(pictures.items()))
+        info["frame"] = number
+        return [json.dumps({"result": info}), Image(data=_read_bytes(path), format="png")]
+    return _with_renderer(width, timeout_seconds, render)
+
+
+# One page holds every picture, so this bounds its size as well as the wait.
+_PREVIEW_MAX_FRAMES = 300
+# Without a step, the range is thinned to this many intervals (0 to 60 keeps
+# all of its 61 frames).
+_PREVIEW_USUAL_INTERVALS = 60
+# How many of them come back as pictures in the reply.
+_PREVIEW_SHOWN = 5
+
+
+@mcp.tool()
+def lw_preview_animation(filename: str, first: int = None, last: int = None, step: int = None,
+                         camera: str = None, width: int = 480, timeout_seconds: int = 600,
+                         overwrite: bool = False):
+    """See the animation: render a range of frames into one web page that plays
+    them at the scene's speed, with a pause button and a frame slider, and
+    return up to five of the frames, evenly spaced. `filename` is an absolute
+    .html path; the page is complete in itself and opens in any browser.
+
+    `first` and `last` default to the scene's range, both included. `step`
+    renders every nth frame (the speed stays right); left out, it is chosen to
+    give at most 61 pictures. At most 300 at once. `camera` and `width` are as
+    in lw_snapshot, and so is the rest: it renders a copy with LightWave's
+    command line renderer, shows unsaved changes, touches none of your render
+    settings and does NOT show FX deformation. The scene is loaded once, so
+    this is much quicker than a snapshot per frame; try a small `width` or a
+    larger `step` on a heavy scene."""
+    if not str(filename).lower().endswith((".html", ".htm")):
+        return json.dumps({"error": "filename must end in .html"})
+    why = _file_target_error(filename, overwrite)
+    if why:
+        return json.dumps({"error": why})
+    for label, value in (("first", first), ("last", last), ("step", step)):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+            return json.dumps({"error": "%s must be a whole number" % label})
+    if step is not None and step < 1:
+        return json.dumps({"error": "step must be 1 or more"})
+    timing = _timing()
+    if timing is None:
+        return json.dumps({"error": "could not read the scene timing"})
+    first = int(timing["first_frame"]) if first is None else first
+    last = int(timing["last_frame"]) if last is None else last
+    if last < first:
+        return json.dumps({"error": "last (%d) is before first (%d)" % (last, first)})
+    if step is None:
+        step = max(1, -(-(last - first) // _PREVIEW_USUAL_INTERVALS))
+    wanted = range(first, last + 1, step)
+    if len(wanted) > _PREVIEW_MAX_FRAMES:
+        return json.dumps({"error": "that is %d frames; at most %d at once - raise step or "
+                                    "shorten the range" % (len(wanted), _PREVIEW_MAX_FRAMES)})
+
+    def render(folder, renderer, content):
+        pictures, info, error = _render_copy(folder, renderer, content, (first, last, step),
+                                             camera, width, timeout_seconds)
+        if error:
+            return error
+        frames = {number: _read_bytes(path) for number, path in pictures.items()}
+        rate = timing["fps"] / step
+        page = lw_mcp_snapshot.player(frames, rate, os.path.basename(filename), info["width"],
+                                      info["height"])
+        with open(filename, "w", encoding="utf-8") as handle:
+            handle.write(page)
+        shown = lw_mcp_snapshot.spread(list(frames), _PREVIEW_SHOWN)
+        info.update(file=filename, size=os.path.getsize(filename), first=first, last=last,
+                    step=step, frames=len(frames), pictures_per_second=round(rate, 3),
+                    shown=shown)
+        missing = [number for number in wanted if number not in frames]
+        if missing:
+            info["missing_frames"] = missing
+        return [json.dumps({"result": info})] + [Image(data=frames[number], format="png")
+                                                 for number in shown]
+    return _with_renderer(width, timeout_seconds, render)
 
 
 @mcp.tool()

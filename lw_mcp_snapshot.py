@@ -1,7 +1,11 @@
-"""Helpers for lw_snapshot (PLAN.md "Snapshot"): find LightWave's command line
-renderer, and rewrite a saved copy of the scene so that rendering it writes one
-small picture and nothing else. No LightWave command is sent from here."""
+"""Helpers for lw_snapshot and lw_preview_animation (PLAN.md "Snapshot",
+"Animated preview"): find LightWave's command line renderer, rewrite a saved
+copy of the scene so that rendering it writes small pictures and nothing else,
+and build the page that plays them. No LightWave command is sent from here."""
+import base64
 import glob
+import html
+import json
 import ntpath
 import os
 import re
@@ -193,6 +197,73 @@ def edit_scene(text, out_dir, width, camera=None, objects=None):
     info = {"camera": names[current], "width": width,
             "height": cameras[current]["new_height"], "current_frame": frame}
     return "\n".join(result), info, None
+
+
+def pictures(out_dir):
+    """{frame: path} of the pictures a render wrote, in frame order."""
+    found = {}
+    for name in os.listdir(out_dir):
+        match = re.fullmatch(r"snap_(-?\d+)\.png", name)
+        if match:
+            found[int(match.group(1))] = os.path.join(out_dir, name)
+    return dict(sorted(found.items()))
+
+
+def spread(items, count):
+    """Up to `count` of `items`, evenly spaced, with the first and last."""
+    if len(items) <= count:
+        return list(items)
+    return [items[round(i * (len(items) - 1) / (count - 1))] for i in range(count)]
+
+
+_PLAYER = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>@TITLE@</title>
+<style>
+body{margin:0;padding:12px;background:#161616;color:#ddd;font:14px system-ui,sans-serif;text-align:center}
+img{max-width:100%;height:auto}
+.bar{display:flex;gap:10px;align-items:center;max-width:@WIDTH@px;margin:8px auto}
+input{flex:1}
+</style></head><body>
+<img id="view" width="@WIDTH@" height="@HEIGHT@" alt="rendered frame">
+<div class="bar"><button id="play">Pause</button>
+<input id="at" type="range" min="0" value="0" aria-label="frame"><span id="label"></span></div>
+<script>
+const frames=@FRAMES@,rate=@RATE@,pictures=@PICTURES@.map(data=>{
+  const image=new Image();image.src="data:image/png;base64,"+data;return image});
+const view=document.getElementById("view"),at=document.getElementById("at"),
+  play=document.getElementById("play"),label=document.getElementById("label");
+const rest=700,length=frames.length*1000/rate+rest;   // rest on the last frame, then loop
+let index=0,playing=false,start=0;
+at.max=frames.length-1;
+function show(){view.src=pictures[index].src;at.value=index;label.textContent="frame "+frames[index]}
+function run(on){
+  playing=on;play.textContent=on?"Pause":"Play";
+  if(on&&index===frames.length-1){index=0;show()}
+  start=performance.now()-index*1000/rate}
+play.onclick=()=>run(!playing);
+at.oninput=()=>{run(false);index=Number(at.value);show()};
+function tick(){
+  // By the clock, so a slow display skips pictures instead of slowing down.
+  if(playing){
+    const now=(performance.now()-start)%length;
+    const next=Math.min(frames.length-1,Math.floor(now*rate/1000));
+    if(next!==index){index=next;show()}
+  }
+  requestAnimationFrame(tick)}
+show();run(true);requestAnimationFrame(tick);
+</script></body></html>
+"""
+
+
+def player(frames, rate, title, width, height):
+    """A web page, complete in itself, that plays `frames` ({number: png
+    bytes}) at `rate` pictures a second, with a pause button and a slider."""
+    values = {
+        "TITLE": html.escape(title), "WIDTH": str(width), "HEIGHT": str(height),
+        "FRAMES": json.dumps(list(frames)), "RATE": json.dumps(rate),
+        "PICTURES": json.dumps([base64.b64encode(data).decode("ascii")
+                                for data in frames.values()])}
+    return re.sub("@(%s)@" % "|".join(values), lambda match: values[match.group(1)], _PLAYER)
 
 
 def problems(output, limit=5):

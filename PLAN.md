@@ -5210,3 +5210,20 @@ converted too, but has only ever read 0.
 - `cone_angles` ([cone, edge]) in `lw_get_light_properties` and in
   `lw_set_light_properties`' read-back is in degrees, the unit both angles are
   set in. A cone of 40 and an edge of 10 read back as 40 and 10.
+
+## Animated preview
+
+`lw_preview_animation` renders a range of frames the way `lw_snapshot` renders
+one (same scene copy, same renderer) and writes them into one `.html` page with
+a pause button and a frame slider. It returns up to five of the frames.
+
+- `lwsn` takes first, last and step, so the scene is loaded once. The demo
+  scene's 61 frames at 480x360 took about 32 seconds in all; the page was
+  8.5 MB. The limit is 300 frames, since the page holds them all.
+- A frame from a range is byte for byte the snapshot of that frame. Checked on
+  baked blocks and on a rigid box that was not baked.
+- A web page needs no image library or ffmpeg, neither of which is installed.
+- The page plays by the clock. The first version showed one picture per
+  repaint, which became slow motion in a browser that repainted slowly; it now
+  skips pictures instead. Seen in a hidden browser pane only, so how smooth it
+  is on a normal screen was not measured.
