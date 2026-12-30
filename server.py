@@ -9242,8 +9242,19 @@ def lw_set_parent(child: str, parent: str) -> str:
 
 @mcp.tool()
 def lw_set_target(item: str, target: str) -> str:
-    """Set an item's IK/camera/light target (e.g. point a Camera or
-    Light at a Null) - same fix as lw_set_parent. Confirmed live for
+    """Set an item's target and make it aim there (e.g. point a Camera or
+    Light at a Null).
+
+    TargetItem on its own only records the target: the item turns once its
+    H and P channels are on the "targeting" controller, which Layout's own
+    Target Item field sets and the command does not. So this also switches H
+    and P from keyframes to targeting; `aiming` lists the channels that
+    follow the target. A channel on another controller (IK, align to path...)
+    is left alone and listed in `left_alone`. B is never touched. Give names:
+    for an item given by ID (a bone) the controllers can't be read, so only
+    the target is set, and `note` says so.
+
+    The target itself uses the same fix as lw_set_parent. Confirmed live for
     all three categories: targeting by Camera name alone
     (SelectItem("Camera")) applied the target to an unrelated,
     already-current Object instead of the Camera - Cmd History of the
@@ -9255,7 +9266,45 @@ def lw_set_target(item: str, target: str) -> str:
     Confirmed live after the fix: both Camera.target and Light.target
     correctly showed the new target via lw_get_hierarchy. See PLAN.md
     'ParentItem argument format' for the full history."""
-    return _set_reference_item("TargetItem", item, target)
+    reply = json.loads(_set_reference_item("TargetItem", item, target))
+    if "error" in reply:
+        return json.dumps(reply)
+    result = {"item": item, "target": target, "sent": reply["result"]}
+    before = _read_motion(item)
+    if before is None:
+        result["note"] = ("the target is set, but the H and P controllers of this item can't "
+                          "be read, so they were not changed: it turns only if they are on "
+                          "targeting")
+        return json.dumps({"result": result})
+    codes = before["rotation"]["controller_codes"]
+    keyed = [channel for channel, code in zip("HP", codes)
+             if code == _MOTION_CONTROLLER_CODES["keyframes"]]
+    if keyed:
+        try:
+            lw, failure = _select_for_motion(item)
+            if lw is None:
+                return json.dumps({"error": "could not resolve item", "detail": failure})
+            for channel in keyed:
+                lw._send_command(channel + "Controller", [_MOTION_CONTROLLER_CODES["targeting"]])
+        except Exception as exc:  # noqa: BLE001
+            return json.dumps({"error": str(exc)})
+        time.sleep(0.8)
+    after = _read_motion(item) if keyed else before
+    if after is None:
+        return json.dumps({"error": "the target is set, but the controllers could not be read "
+                                    "back", "read": result})
+    codes = after["rotation"]["controller_codes"]
+    result["aiming"] = [channel for channel, code in zip("HP", codes)
+                        if code == _MOTION_CONTROLLER_CODES["targeting"]]
+    left_alone = {channel: name
+                  for channel, code, name in zip("HP", codes, after["rotation"]["controller"])
+                  if code != _MOTION_CONTROLLER_CODES["targeting"]}
+    if left_alone:
+        result["left_alone"] = left_alone
+    if any(channel in left_alone for channel in keyed):
+        return json.dumps({"error": "the target is set, but the item did not take the targeting "
+                                    "controller", "read": result})
+    return json.dumps({"result": result})
 
 
 @mcp.tool()

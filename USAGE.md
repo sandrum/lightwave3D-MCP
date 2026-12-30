@@ -147,7 +147,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | Tool | Description |
 | --- | --- |
 | `lw_set_parent(child, parent)` | Reparent one item to another. |
-| `lw_set_target(item, target)` | Set an item's IK/camera/light target. |
+| `lw_set_target(item, target)` | Set an item's target and aim it there (H and P go to the targeting controller). |
 | `lw_set_goal(item, goal)` | Set an item's IK goal. |
 | `lw_set_pole(item, pole)` | Set an item's IK pole. |
 | `lw_set_ik_options(item, goal_strength=, ik_fk_blending=)` | Set chain-level IK numeric properties. |

@@ -5142,3 +5142,24 @@ Limits:
   same values did not do it again.
 - SoftFX, HardFX, wind and particle settings have no names yet, and particles
   cannot be measured.
+
+## Setting a target did not aim the item
+
+Found building a scene with only the MCP tools: `lw_set_target` reported
+success and the camera kept looking straight ahead.
+
+- `TargetItem` records the target (`lw_get_hierarchy` shows it) but leaves the
+  H and P controllers on keyframes, so nothing turns. Reproduced on a new null,
+  camera and light. The earlier live checks had only looked at the hierarchy.
+- With H and P on targeting all three turned to the target and followed it.
+- Layout's own Target Item field evidently sets them: all 23 targeted items in
+  the scenes on this machine have `HController 1` and `PController 1`, and none
+  has `BController`.
+
+So `lw_set_target` now switches H and P from keyframes to targeting and reads
+them back. Other controllers are left alone and reported. The ring reads motion
+options by name only, so a bone (given by ID) gets its target and nothing else.
+
+Confirmed live: null, keyed camera and point light aimed at [3, 3, 3] read
+heading 45, pitch -35.26; a new target was followed; a keyed bank of 30 stayed;
+a P channel on align to path was left there.

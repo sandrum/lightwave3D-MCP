@@ -179,6 +179,63 @@ def test_a_controller_read_back_that_differs_is_an_error(server, fake_layout, bo
     assert "doesn't match" in reply(server.lw_set_channel_controller("Box", "X", "ik"))["error"]
 
 
+# --- lw_set_target ---------------------------------------------------------
+# TargetItem alone records the target without turning the item (seen live); it
+# turns once H and P are on targeting, as Layout's own Target Item field sets.
+
+def rotation(*controllers):
+    return motion(rotation=part(controller=controllers))
+
+
+@pytest.fixture
+def aimed(box):
+    box.replies["ids"]["Aim"] = "10000004"
+    return box
+
+
+TARGETED = ["SelectItem 10000003", "TargetItem 10000004"]
+
+
+def test_a_target_also_puts_heading_and_pitch_on_targeting(server, fake_layout, aimed):
+    reads(aimed, motion(), rotation("targeting", "targeting", "keyframes"))
+    out = reply(server.lw_set_target("Box", "Aim"))["result"]
+    assert fake_layout.calls == TARGETED + ["SelectItem 10000003", "HController 1", "PController 1"]
+    assert out["aiming"] == ["H", "P"] and "left_alone" not in out
+
+
+def test_channels_already_targeting_are_not_sent_again(server, fake_layout, aimed):
+    reads(aimed, rotation("targeting", "targeting", "keyframes"))
+    out = reply(server.lw_set_target("Box", "Aim"))["result"]
+    assert fake_layout.calls == TARGETED
+    assert out["aiming"] == ["H", "P"]
+
+
+def test_another_controller_is_left_alone(server, fake_layout, aimed):
+    reads(aimed, rotation("keyframes", "align_to_path", "keyframes"),
+          rotation("targeting", "align_to_path", "keyframes"))
+    out = reply(server.lw_set_target("Box", "Aim"))["result"]
+    assert fake_layout.calls == TARGETED + ["SelectItem 10000003", "HController 1"]
+    assert out["aiming"] == ["H"] and out["left_alone"] == {"P": "align_to_path"}
+
+
+def test_a_bone_gets_its_target_but_no_controller_change(server, fake_layout, aimed):
+    # The read finds items by name only, so a bone given by ID can't be checked.
+    out = reply(server.lw_set_target("40000000", "Aim"))["result"]
+    assert fake_layout.calls == ["SelectItem 40000000", "TargetItem 10000004"]
+    assert "were not changed" in out["note"] and "aiming" not in out
+
+
+def test_an_item_that_does_not_take_the_controller_is_an_error(server, fake_layout, aimed):
+    reads(aimed, motion(), motion())
+    out = reply(server.lw_set_target("Box", "Aim"))
+    assert "did not take" in out["error"] and out["read"]["aiming"] == []
+
+
+def test_an_unknown_target_sends_nothing(server, fake_layout, aimed):
+    assert "Ghost" in reply(server.lw_set_target("Box", "Ghost"))["error"]
+    assert fake_layout.calls == []
+
+
 # --- lw_set_channel_stiffness ----------------------------------------------
 
 def test_stiffness_is_sent_when_the_channel_is_on_ik(server, fake_layout, box):
