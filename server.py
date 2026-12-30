@@ -58,6 +58,7 @@ from lwcommandport.layout import Layout
 from lwcommandport.modeler import Modeler
 
 import lw_mcp_config  # shared ports/exchange folder - see .env.example
+import lw_mcp_fx  # FX settings and windows
 import lw_mcp_lwo  # reading object files for lw_get_bounds
 import lw_mcp_snapshot  # scene rewriting for lw_snapshot
 
@@ -3522,6 +3523,204 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
     return json.dumps({"result": {
         "changed": True, "item": item or None, "class": plugin_class, "index": index,
         "name": seen["name"], "lines": after["body"], "warning": warning}})
+
+
+# --- FX: ClothFX, SoftFX, HardFX, ParticleFX (PLAN.md "FX plug-ins") ---------
+
+_FX_DISPLACEMENTS = ("FX_MotionDrive", "FX_Distortion", "FX_Break")
+_FX_WINDOW_GRACE = 3.0
+
+
+def _fx_blocks(text):
+    return [block for block in _parse_scene_plugins(text) if block["name"].startswith("FX_")]
+
+
+def _plugin_class_of(block):
+    return next((plugin_class for plugin_class, names in _SETTINGS_FILE_CLASSES.items()
+                 if block["file_class"] in names), block["file_class"])
+
+
+def _fx_on_item(item):
+    """(the FX plug-in blocks on `item`, None) or (None, error)."""
+    if not item:
+        return None, "item must be the name or ID of the item with the FX plug-in"
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return None, "could not resolve item: %s" % (id_resp,)
+    text, why = _scene_text()
+    if text is None:
+        return None, why
+    blocks = [block for block in _fx_blocks(text)
+              if str(block["item_id"]).upper() == str(item_id).upper()]
+    if not blocks:
+        return None, ("%s has no FX plug-in - lw_apply_plugin adds one (see "
+                      "lw_calculate_fx)" % item)
+    return blocks, None
+
+
+def _wait_for_fx(timeout_seconds):
+    """Wait for an FX calculation to end by watching for its progress window,
+    sending LightWave nothing: a ring read arriving mid-calculation is what
+    crashed Layout. Returns (error or None)."""
+    started = time.monotonic()
+    seen = False
+    while True:
+        titles = lw_mcp_fx.window_titles() or []
+        if lw_mcp_fx.CRASH_WINDOW in titles:
+            return ("LightWave's crash reporter opened during the calculation: restart "
+                    "Layout (it can still answer pings behind that window)")
+        elapsed = time.monotonic() - started
+        if lw_mcp_fx.BUSY_WINDOW in titles:
+            seen = True
+        elif seen or elapsed >= _FX_WINDOW_GRACE:
+            return None
+        if elapsed >= timeout_seconds:
+            return ("still calculating after %d seconds - send LightWave nothing until the "
+                    "'%s' window has closed" % (timeout_seconds, lw_mcp_fx.BUSY_WINDOW))
+        time.sleep(0.25)
+
+
+@mcp.tool()
+def lw_calculate_fx(timeout_seconds: int = 600) -> str:
+    """Calculate the scene's FX simulation (cloth, soft and hard bodies,
+    particles) over the frame range - the panels' Start button. Nothing moves
+    until this has run, and it must be run again after changing a setting.
+
+    Set up with lw_apply_plugin: DisplacementHandler FX_MotionDrive (ClothFX),
+    FX_Distortion (SoftFX) or FX_Break (HardFX) on an object;
+    CustomObjHandler FX_Collision on an object to collide with, FX_Gravity or
+    FX_Wind on a null, FX_Emitter on a null for particles. Then
+    lw_set_fx_settings. Nothing falls without gravity: an FX_Gravity null, or
+    a cloth's own `gravity`. A cloth collides with nothing until its
+    `collision_detect` is set. Read the result with lw_get_bounds at the
+    frames of interest (a cloth that stayed flat did not simulate);
+    lw_snapshot does not show FX deformation.
+
+    It waits for LightWave's progress window to close before sending anything
+    else. Needs LightWave on this machine (Windows)."""
+    if not _host_is_local():
+        return json.dumps({"error": "this watches LightWave's windows, which needs LightWave "
+                                    "on the same machine as the server"})
+    if not 1 <= timeout_seconds <= 3600:
+        return json.dumps({"error": "timeout_seconds must be from 1 to 3600"})
+    titles = lw_mcp_fx.window_titles()
+    if titles is None:
+        return json.dumps({"error": "this needs Windows: the end of a calculation is only "
+                                    "visible from its progress window"})
+    if lw_mcp_fx.CRASH_WINDOW in titles:
+        return json.dumps({"error": "LightWave's crash reporter is open: restart Layout"})
+    if lw_mcp_fx.BUSY_WINDOW in titles:
+        return json.dumps({"error": "a calculation is already running - wait for it"})
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"error": why})
+    blocks = _fx_blocks(text)
+    if not blocks:
+        return json.dumps({"error": "the scene has no FX plug-in to calculate - "
+                                    "lw_apply_plugin adds one"})
+    timing = _timing()
+    if timing is None:
+        return json.dumps({"error": "could not read the scene timing"})
+    started = time.monotonic()
+    try:
+        lw = _layout()
+        lw.GoToFrame(int(timing["first_frame"]))
+        time.sleep(0.9)
+        lw._send_command("Generic_FX_Start", [])
+        problem = _wait_for_fx(timeout_seconds)
+        if problem:
+            return json.dumps({"error": problem})
+        time.sleep(1.0)
+        lw.GoToFrame(int(timing["frame"]))
+        time.sleep(0.9)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    if _query("ping").get("result") != "pong" \
+            or lw_mcp_fx.CRASH_WINDOW in (lw_mcp_fx.window_titles() or []):
+        return json.dumps({"error": "LightWave did not come through the calculation - check "
+                                    "Layout for a crash or a dialog"})
+    sections = _scene_sections(text)
+    return json.dumps({"result": {
+        "plugins": [{"item": _name_for_id(sections, block["item_id"]), "plugin": block["name"]}
+                    for block in blocks],
+        "frames": [int(timing["first_frame"]), int(timing["last_frame"])],
+        "seconds": round(time.monotonic() - started, 1)}})
+
+
+@mcp.tool()
+def lw_get_fx_settings(item: str) -> str:
+    """Read the FX plug-ins on an item with their settings by name, where
+    known: `cloth` (ClothFX), `collision` and `gravity`, as lw_set_fx_settings
+    takes them. Other FX plug-ins are listed without names; read their raw
+    lines with lw_get_plugin_settings. Read from a saved copy of the scene."""
+    blocks, problem = _fx_on_item(item)
+    if problem:
+        return json.dumps({"error": problem})
+    plugins = []
+    for block in blocks:
+        entry = {"plugin": block["name"], "class": _plugin_class_of(block),
+                 "index": block["index"], "enabled": block["enabled"]}
+        kind = lw_mcp_fx.kind_of(block["name"])
+        if kind is None:
+            entry["note"] = "no named settings - lw_get_plugin_settings reads its raw lines"
+        else:
+            try:
+                entry.update(kind=kind, settings=lw_mcp_fx.decode(kind, block["body"]))
+            except ValueError as exc:
+                entry["note"] = str(exc)
+        plugins.append(entry)
+    return json.dumps({"result": {"item": item, "plugins": plugins}})
+
+
+@mcp.tool()
+def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
+    """Change settings of an FX plug-in already on `item` (lw_apply_plugin adds
+    one). Only the settings you name change. Then run lw_calculate_fx.
+
+    kind "cloth" (FX_MotionDrive): weight, spring, viscosity, resistance,
+    sub_structure, hold_structure; gravity [x, y, z] in m/s^2; resolution and
+    collision_offset in metres; compress_stress_percent,
+    stretch_limit_percent, bound_percent, friction_percent,
+    fix_force_percent; `fix` - the points that stay put: the name of a point
+    set or surface of the object, "all" or "none"; `collision_detect` - "all"
+    to collide with FX_Collision objects (it starts as "none"), or a name.
+    kind "collision" (FX_Collision): type (sphere, box, plane, object,
+    object_subdiv, infinite, object_advanced), mode (bounce, stick, erase,
+    event, scatter, attract), radius in metres, bounce_percent,
+    friction_power, fix_power, roughness_percent, probability_percent. `type`
+    object collides with the object's own surface, sphere with `radius`; a
+    bounce_percent of 0 turns collision off.
+    kind "gravity" (FX_Gravity): gravity [x, y, z] in m/s^2 (starts as
+    [0, -1, 0]).
+
+    It writes the way lw_set_plugin_settings does, by loading an edited copy of
+    the scene: read that tool's side effects (the scene's filename changes,
+    undo history is lost)."""
+    problem = lw_mcp_fx.check(kind, settings)
+    if problem:
+        return json.dumps({"error": problem})
+    blocks, problem = _fx_on_item(item)
+    if problem:
+        return json.dumps({"error": problem})
+    plugin = lw_mcp_fx.KINDS[kind]["plugin"]
+    block = next((found for found in blocks if found["name"] == plugin), None)
+    if block is None:
+        return json.dumps({"error": "%s has no %s plug-in" % (item, plugin)})
+    try:
+        lines = lw_mcp_fx.encode(kind, block["body"], settings)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
+    answer = json.loads(lw_set_plugin_settings(_plugin_class_of(block), block["index"],
+                                               lines, item))
+    if "result" not in answer:
+        return json.dumps(answer)
+    changed = answer["result"]["changed"]
+    result = {"changed": changed, "item": item, "kind": kind,
+              "settings": lw_mcp_fx.decode(kind, answer["result"].get("lines", lines))}
+    if changed:
+        result["warning"] = answer["result"]["warning"]
+        result["note"] = "run lw_calculate_fx to see the effect"
+    return json.dumps({"result": result})
 
 
 # --- Compositing (ROADMAP4.md category 10) -----------------------------------
@@ -8884,6 +9083,12 @@ def _snapshot(folder, renderer, content, frame, camera, width, timeout_seconds):
     with open(os.path.join(out_dir, pictures[0]), "rb") as handle:
         data = handle.read()
     info.update(frame=frame, seconds=round(time.monotonic() - started, 1))
+    at_rest = sorted({block["name"] for block in _parse_scene_plugins(text)
+                      if block["name"] in _FX_DISPLACEMENTS and block["enabled"]})
+    if at_rest:
+        info["not_shown"] = ("%s deformation: the calculation is held by Layout and this "
+                             "renderer does not have it, so those objects are drawn at rest - "
+                             "measure them with lw_get_bounds" % ", ".join(at_rest))
     warnings = lw_mcp_snapshot.problems(output)
     if warnings:
         info["renderer_warnings"] = warnings
@@ -8904,7 +9109,8 @@ def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
     loads the whole scene each time: seconds for a small scene, much longer for
     a heavy one (raise `timeout_seconds`). Needs LightWave on this machine; the
     renderer is found beside the running Layout (or LW_MCP_LWSN and
-    LW_MCP_LWSN_CONFIG)."""
+    LW_MCP_LWSN_CONFIG). Cloth, soft and hard FX deformation is NOT shown (the
+    result says so when the scene has any): use lw_get_bounds for those."""
     if not _host_is_local():
         return json.dumps({"error": "this renders on this machine, which needs LightWave "
                                     "on the same machine as the server"})

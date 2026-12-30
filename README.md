@@ -68,6 +68,7 @@ and why.
 - `lw_mcp_config.py` — shared settings (host, ports, exchange folder) read by `server.py` and every LightWave-side script, from `.env` if present. Not a plug-in; don't load it into LightWave.
 - `lw_mcp_snapshot.py` — used by `server.py` for `lw_snapshot`: finds LightWave's command line renderer and rewrites a scene copy for it. Not a plug-in.
 - `lw_mcp_lwo.py` — used by `server.py` for `lw_get_bounds`: reads object files. Not a plug-in.
+- `lw_mcp_fx.py` — used by `server.py` for the FX tools: which number in a plug-in block is which setting. Not a plug-in.
 - `.env.example` — documented template for `.env` (see [GETTING_STARTED.md](GETTING_STARTED.md#configuration-optional)).
 - `server.py` — MCP server Claude Desktop launches. Layout writes/reads, animation, render/camera automation, hierarchy queries, and Modeler writes all work; Modeler reads do not (see above).
 - `tests/` — offline test suite (no LightWave needed), run on every push by GitHub Actions; see Tests below.

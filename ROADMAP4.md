@@ -65,9 +65,10 @@ Cmd History check.
 
 - **Dynamics**: Bullet is done (`lw_set_dynamics_body`, `lw_get_dynamics`,
   `lw_set_dynamics`, `lw_set_dynamics_world`, `lw_reset_dynamics`, PLAN.md
-  "Dynamics"), `lw_set_constraint_bodies` and `lw_bake_dynamics`. Open: the
-  older FX plug-ins (ClothFX, HardFX, SoftFX, ParticleFX),
-  which are untouched.
+  "Dynamics"), `lw_set_constraint_bodies` and `lw_bake_dynamics`. FX: cloth,
+  collision and gravity are done (`lw_calculate_fx`, `lw_get_fx_settings`,
+  `lw_set_fx_settings`, PLAN.md "FX plug-ins"). Open: named settings for
+  SoftFX, HardFX, wind and particles, and showing FX deformation in snapshots.
 - **#4 UI freeze**: only worth chasing if it happens again.
 - **`RenderMode(renderintegrator)`**: nothing in the UI to check it against.
 - **Reconstruction filter**: read-only. It's a per-buffer setting that
@@ -367,11 +368,12 @@ Without Modeler reads, a result can only be checked by saving the
 The first pass is done: render output, dialog handling, item management,
 animation, object, light and camera properties, and plug-ins. Next, by value:
 
-1. **The FX plug-ins** (ClothFX, HardFX, SoftFX, ParticleFX).
-2. **Light nodes and projection images** (category 5).
-3. **`Mirror`, the `Replace*` commands, layer renames and enable/disable from
+1. **Light nodes and projection images** (category 5).
+2. **`Mirror`, the `Replace*` commands, layer renames and enable/disable from
    selection** (category 2).
-4. **`RenderSelected`, render presets and buffer sets** (category 1).
+3. **`RenderSelected`, render presets and buffer sets** (category 1).
 
-Smaller or less certain: keying scene-wide envelopes, and audio and loading
-from another scene (category 8). Modeler stays paused.
+Smaller or less certain: keying scene-wide envelopes, audio and loading from
+another scene (category 8), and the rest of the FX plug-ins (SoftFX, HardFX,
+wind and particle settings, and FX deformation in snapshots). Modeler stays
+paused.

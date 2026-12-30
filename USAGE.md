@@ -53,6 +53,9 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_bake_dynamics(items=, end=, step=, keep=)` | Turn rigid bodies' simulated motion into keyframes. Up to two seconds per frame read. |
 | `lw_set_constraint_bodies(item, body1=, body2=)` | Choose the bodies a constraint joins. Reloads the scene from an edited copy (written into the Content Directory, then deleted, when the scene uses files from there). |
 | `lw_reset_dynamics()` | Recalculate the simulation if the motion shown looks out of date. |
+| `lw_calculate_fx(timeout_seconds=)` | Run the cloth, soft, hard and particle FX over the frame range, and wait for it. Windows, on the LightWave machine. |
+| `lw_get_fx_settings(item)` | The FX plug-ins on an item, with named settings for cloth, collision and gravity. |
+| `lw_set_fx_settings(item, kind, settings)` | Change those settings, e.g. `("flag", "cloth", {"fix": "pin"})`. Reloads the scene like `lw_set_plugin_settings`. |
 | `lw_get_images()` | List the Image Editor's images: name, filename, size, alpha, frames. |
 | `lw_get_compositing()` | Read the Compositing panel: background, foreground and alpha images, plus key, fader alpha, dissolve, clip colors and background sync frame (read from a temporary scene copy). |
 | `lw_load_image(filename)` | Add an image to the Image Editor (LoadClip); an image already in the list is not loaded twice. |

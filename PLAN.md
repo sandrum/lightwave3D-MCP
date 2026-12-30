@@ -4927,8 +4927,8 @@ same name are not told apart.
 ## Dynamics (ROADMAP4.md open item)
 
 LightWave 2019.1.5 ships Bullet (`animate/Dynamics.p`) and the older FX
-plug-ins (ClothFX, HardFX, SoftFX, ParticleFX). Only Bullet has been looked
-at. It registers its menu actions as generic plug-ins, so the Command Port can
+plug-ins (ClothFX, HardFX, SoftFX, ParticleFX; for those see "FX plug-ins").
+Bullet registers its menu actions as generic plug-ins, so the Command Port can
 run them:
 
 - `Generic_DynamicsMake<Kind>` makes the selected items a body: Rigid, Static,
@@ -5089,3 +5089,46 @@ its parent's coordinates) and a box held by a hinge; 41 frames took about 70 s:
 
 Not tried: several hundred frames, bodies with a moved pivot, and bodies that
 hit each other.
+
+## FX plug-ins
+
+`lw_apply_plugin` adds them without a dialog: `FX_MotionDrive` (ClothFX),
+`FX_Distortion` (SoftFX) and `FX_Break` (HardFX) as displacements;
+`FX_Collision`, `FX_Gravity`, `FX_Wind` and `FX_Emitter` as custom objects.
+`Generic_FX_Start`, the panels' Start button, calculates over the scene's frame
+range and needs no dialog.
+
+The saved blocks have no field names. `lw_mcp_fx.py` maps cloth, collision and
+gravity: each setting was changed in the panel and the saved scene compared, or
+written into the scene and read off the panel. The panel's tabs and menus take
+only real mouse clicks, and text set in its fields in the background shows but
+is not applied.
+
+Confirmed live:
+
+- A cloth drapes over a ball once `collision_detect` is set (it starts as
+  none); with `type` object it rests on the surface, with sphere on `radius`.
+- A `bounce_percent` of 0 lets the cloth fall straight through.
+- `fix` by point set holds those points; by surface name, the whole surface.
+- Gravity from an `FX_Gravity` null or from the cloth's own setting moves a
+  cloth the same way.
+- The collision types and modes are saved as their menu position.
+
+Waiting for a calculation:
+
+- It opens a "Dynamics Calculating" window that closes when done. A ring ping
+  sent about a second in was followed by Layout crashing at frame 51 of 121.
+  The same settings calculated to the end with nothing sent, so
+  `lw_calculate_fx` only watches the windows until that one has gone.
+- After the crash the ring still answered "pong" behind the crash reporter, so
+  the tool looks for that window too.
+
+Limits:
+
+- `lwsn` does not have Layout's calculation: `lw_snapshot` draws deformed
+  objects at rest and says so. `lw_get_bounds` measures them.
+- Once, after adding soft and hard body sheets, both cloths stayed flat through
+  a calculation. Changing one cloth's settings and recalculating cured it; the
+  same values did not do it again.
+- SoftFX, HardFX, wind and particle settings have no names yet, and particles
+  cannot be measured.
