@@ -67,8 +67,12 @@ Cmd History check.
   `lw_set_dynamics`, `lw_set_dynamics_world`, `lw_reset_dynamics`, PLAN.md
   "Dynamics"), `lw_set_constraint_bodies` and `lw_bake_dynamics`. FX: cloth,
   collision and gravity are done (`lw_calculate_fx`, `lw_get_fx_settings`,
-  `lw_set_fx_settings`, PLAN.md "FX plug-ins"). Open: named settings for
-  SoftFX, HardFX, wind and particles, and showing FX deformation in snapshots.
+  `lw_set_fx_settings`, PLAN.md "FX plug-ins"), and snapshots show the
+  shapes (PLAN.md "FX shapes in snapshots"). Open: named settings for SoftFX,
+  HardFX, wind and particles.
+- **Bug, open**: the scene reload behind `lw_set_plugin_settings` and
+  `lw_set_fx_settings` drops surface changes that were not saved to the object
+  file. Seen live: an unsaved colour envelope was gone after it.
 - **#4 UI freeze**: only worth chasing if it happens again.
 - **`RenderMode(renderintegrator)`**: nothing in the UI to check it against.
 - **Reconstruction filter**: read-only. It's a per-buffer setting that
@@ -375,5 +379,4 @@ animation, object, light and camera properties, and plug-ins. Next, by value:
 
 Smaller or less certain: keying scene-wide envelopes, audio and loading from
 another scene (category 8), and the rest of the FX plug-ins (SoftFX, HardFX,
-wind and particle settings, and FX deformation in snapshots). Modeler stays
-paused.
+wind and particle settings). Modeler stays paused.

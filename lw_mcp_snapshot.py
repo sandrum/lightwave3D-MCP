@@ -9,6 +9,7 @@ import json
 import ntpath
 import os
 import re
+import struct
 
 import lw_mcp_config
 
@@ -197,6 +198,93 @@ def edit_scene(text, out_dir, width, camera=None, objects=None):
     info = {"camera": names[current], "width": width,
             "height": cameras[current]["new_height"], "current_frame": frame}
     return "\n".join(result), info, None
+
+
+def point_cache(times, shapes):
+    """An MDD file: where every point is at each of `times` (seconds, rising).
+    `shapes` has one [(x, y, z), ...] per time."""
+    parts = [struct.pack(">ii", len(times), len(shapes[0])),
+             struct.pack(">%df" % len(times), *times)]
+    for shape in shapes:
+        parts.append(struct.pack(">%df" % (3 * len(shape)),
+                                 *[value for point in shape for value in point]))
+    return b"".join(parts)
+
+
+# LightWave's own MDD reader with its default flags, which put the points at
+# the file's positions in the world, whatever the item's motion or parent.
+_CACHE_BLOCK = """version 1
+{ MDReader
+  { Filename
+    "%s"
+  }
+  { Flags
+    1
+    1
+    0
+    0
+    0
+    0
+    1
+    { VariantParameter
+      3
+      0
+      { ParameterValue
+        0
+        0
+      }
+    }
+    { VariantParameter
+      3
+      0
+      { ParameterValue
+        1
+        0
+      }
+    }
+  }
+  { AlembicPath
+    ""
+  }
+  { ZUpAxis
+    0
+  }
+}"""
+
+
+def use_point_caches(text, blocks, caches, meshes):
+    """The scene with items drawn from point caches. `caches` maps (item id,
+    line of the plug-in block to replace) to an MDD file; `blocks` is the
+    scene's plug-in blocks. `meshes` maps an item id to the (layer, object
+    file) to load for it instead, where the cache is of another mesh. The cache holds the finished shape, so everything
+    else that deforms those items is switched off."""
+    lines = text.splitlines()
+    for number, line in enumerate(lines):
+        match = OBJECT_LINE.match(line)
+        if match and match.group(2) in meshes:
+            layer, path = meshes[match.group(2)]
+            lines[number] = "LoadObjectLayer %d %s %s" % (layer, match.group(2),
+                                                          path.replace("\\", "/"))
+    items = {item_id for item_id, _ in caches}
+    for block in reversed(blocks):          # from the end, so line numbers stay right
+        if (block["item_id"] not in items
+                or block["file_class"] not in ("DisplacementHandler", "MeshDeformerHandler")):
+            continue
+        first = block["first_line"]
+        end = first + len(block["body"])
+        path = caches.get((block["item_id"], first))
+        after = end + 1
+        while after < len(lines) and lines[after].startswith(("PluginEnabled ",
+                                                              "PluginUserDescLn")):
+            after += 1
+        extras = [line for line in lines[end + 1:after] if not line.startswith("PluginEnabled ")]
+        if path is None:
+            lines[end + 1:after] = ["PluginEnabled 0"] + extras
+        else:
+            lines[first - 1:after] = (
+                ["Plugin DisplacementHandler %d MD_Plug" % block["index"]]
+                + (_CACHE_BLOCK % path.replace("\\", "/")).split("\n") + ["EndPlugin"])
+    return "\n".join(lines) + "\n"
 
 
 def pictures(out_dir):

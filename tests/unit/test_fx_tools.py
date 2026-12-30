@@ -231,6 +231,17 @@ def test_a_change_is_written_through_the_settings_writer(server, layout, monkeyp
     assert "lw_calculate_fx" in out["note"]
 
 
+@pytest.mark.parametrize("percent,warned", [(10, True), (99, True), (100, False), (200, False)])
+def test_a_low_bounce_is_warned_about(server, layout, monkeypatch, percent, warned):
+    layout.text = scene(("CustomObjHandler", "FX_Collision", COLLISION))
+    monkeypatch.setattr(server, "lw_set_plugin_settings",
+                        lambda plugin_class, index, lines, item="": json.dumps(
+                            {"result": {"changed": True, "lines": lines, "warning": "reloaded"}}))
+    out = json.loads(server.lw_set_fx_settings("sheet", "collision",
+                                               {"bounce_percent": percent}))["result"]
+    assert ("sinks into" in out.get("bounce_warning", "")) is warned
+
+
 def test_a_missing_plugin_of_that_kind(server, layout):
     out = json.loads(server.lw_set_fx_settings("sheet", "gravity", {"gravity": [0, 0, 0]}))
     assert "no FX_Gravity" in out["error"]

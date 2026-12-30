@@ -25,6 +25,18 @@ def points(data):
     return found
 
 
+def layer_sizes(data):
+    """{layer number: how many points it has}, numbered from 1 as in a scene
+    file's LoadObjectLayer line."""
+    sizes, current = {}, 1
+    for tag, body in chunks(data):
+        if tag == b"LAYR":
+            current = struct.unpack_from(">H", body)[0] + 1
+        elif tag == b"PNTS":
+            sizes[current] = sizes.get(current, 0) + len(body) // 12
+    return sizes
+
+
 def bounds(found):
     """(lowest corner, highest corner) of some points."""
     return ([min(point[axis] for point in found) for axis in range(3)],

@@ -55,7 +55,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_reset_dynamics()` | Recalculate the simulation if the motion shown looks out of date. |
 | `lw_calculate_fx(timeout_seconds=)` | Run the cloth, soft, hard and particle FX over the frame range, and wait for it. Windows, on the LightWave machine. |
 | `lw_get_fx_settings(item)` | The FX plug-ins on an item, with named settings for cloth, collision and gravity. |
-| `lw_set_fx_settings(item, kind, settings)` | Change those settings, e.g. `("flag", "cloth", {"fix": "pin"})`. Reloads the scene like `lw_set_plugin_settings`. |
+| `lw_set_fx_settings(item, kind, settings)` | Change those settings, e.g. `("flag", "cloth", {"fix": "pin"})`. Reloads the scene like `lw_set_plugin_settings`. Keep a collision's `bounce_percent` at 100 or more (it starts at 200): below that cloth sinks into the object. |
 | `lw_get_images()` | List the Image Editor's images: name, filename, size, alpha, frames. |
 | `lw_get_compositing()` | Read the Compositing panel: background, foreground and alpha images, plus key, fader alpha, dissolve, clip colors and background sync frame (read from a temporary scene copy). |
 | `lw_load_image(filename)` | Add an image to the Image Editor (LoadClip); an image already in the list is not loaded twice. |
@@ -222,7 +222,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | --- | --- |
 | `lw_render_frame(frame=)` | Render a single frame. |
 | `lw_render_scene(auto_frame_advance=)` | Render the full configured frame range. Pass `auto_frame_advance=True` first: with it off, the render stops after frame 0 waiting for a click. |
-| `lw_snapshot(frame=, camera=, width=, timeout_seconds=)` | See the scene: render one frame and get the picture back. Uses the command line renderer on a copy of the scene and its objects, so unsaved changes show and your settings and files are left alone. |
+| `lw_snapshot(frame=, camera=, width=, timeout_seconds=)` | See the scene: render one frame and get the picture back. Uses the command line renderer on a copy of the scene and its objects, so unsaved changes show and your settings and files are left alone. Calculated cloth, soft and hard FX show in the shape Layout has them in. |
 | `lw_preview_animation(filename, first=, last=, step=, camera=, width=, timeout_seconds=, overwrite=)` | See the animation: render a range of frames into one `.html` page that plays them at the scene's speed, with pause and a frame slider, and get up to five of the frames back. |
 | `lw_create_object(filename, kind=, size=, sides=, color=, points=, polygons=)` | Make a box, plane, sphere, cylinder, cone or custom mesh, save it as an object file and load it. |
 | `lw_get_bounds(items=)` | Each object's size and position in the world (bounding box) at the current frame, and which boxes overlap. |

@@ -166,13 +166,6 @@ def test_the_picture_comes_back_with_what_it_shows(server, flow):
     assert image.type == "image" and base64.b64decode(image.data) == PNG
 
 
-def test_fx_deformation_is_reported_as_not_shown(server, flow, monkeypatch):
-    monkeypatch.setitem(globals(), "SCENE", SCENE + "Plugin MeshDeformerHandler 1 FX_MotionDrive\n"
-                        "ver 3\nEndPlugin\n")
-    info = json.loads(server.lw_snapshot()[0])["result"]
-    assert "FX_MotionDrive" in info["not_shown"] and "lw_get_bounds" in info["not_shown"]
-
-
 def test_the_renderer_gets_copies_and_the_selection_is_put_back(server, flow):
     server.lw_snapshot(frame=30)
     command, scene, config_arg, kwargs = flow.runs[0]

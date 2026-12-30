@@ -5136,8 +5136,8 @@ Waiting for a calculation:
 
 Limits:
 
-- `lwsn` does not have Layout's calculation: `lw_snapshot` draws deformed
-  objects at rest and says so. `lw_get_bounds` measures them.
+- `lwsn` does not have Layout's calculation, so `lw_snapshot` takes the shapes
+  from Layout ("FX shapes in snapshots").
 - Once, after adding soft and hard body sheets, both cloths stayed flat through
   a calculation. Changing one cloth's settings and recalculating cured it; the
   same values did not do it again.
@@ -5227,3 +5227,42 @@ a pause button and a frame slider. It returns up to five of the frames.
   repaint, which became slow motion in a browser that repainted slowly; it now
   skips pictures instead. Seen in a hidden browser pane only, so how smooth it
   is on a normal screen was not measured.
+
+## FX shapes in snapshots
+
+The command line renderer can't calculate cloth, soft or hard FX, so
+`lw_snapshot` and `lw_preview_animation` take the finished shapes from Layout.
+
+- For each such object, Layout goes to every frame needed and exports it with
+  `SaveTransformed` (world positions, every deformation included): 61 frames of
+  a 625 point cloth took 2.7 seconds. The playhead and selection go back.
+- The shapes become one MDD point cache. In the scene copy the FX block is
+  replaced by LightWave's own reader, `MD_Plug`, with its default flags. Those
+  put points at the file's world positions whatever the item's motion: an item
+  moved, turned and scaled differed from the reference picture in 46 of 230,400
+  colour values. Flipping four of the seven flags broke it.
+- The item's other deformers are switched off, since the shape has them already.
+- A subdivided object exports as finished polygons (5329 points for 625), so the
+  renderer loads that exported mesh for that one item.
+- What can't be drawn this way is listed in `not_shown`.
+- A scene file has an object's bones before its mesh plug-ins, so the plug-ins
+  of a boned object were taken for its last bone's (FX and plug-in settings
+  too). In 400 scenes on this machine, every plug-in after a bone was a mesh
+  one; they now go to the object.
+
+Confirmed live: a cloth over a ball, a subdivided cloth under a moved, turned
+and scaled parent, and a soft body on a character with bones. HardFX uses the
+same route and was not tried. Particles are not drawn.
+
+`bounce_percent` of a collision object is also how firmly it holds things out.
+A cloth with a 0.02 m offset on a ball whose top is at 0.90 m came to rest at:
+
+| bounce | top of the cloth |
+| --- | --- |
+| 10% | fell through ball and floor |
+| 50% | 0.889, the ball pokes out |
+| 75% | 0.912 |
+| 100% | 0.917 |
+| 200% (the plug-in's start) | 0.920 |
+
+So `lw_set_fx_settings` warns below 100.

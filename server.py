@@ -3191,6 +3191,11 @@ _SETTINGS_FILE_CLASSES = {
 }
 _ITEM_SECTION = re.compile(r"^(?:Add\w+\s+|LoadObjectLayer\s+\d+\s+)([0-9A-Fa-f]{8})\b")
 _PLUGIN_START = re.compile(r"^Plugin (\S+) (\d+)(?: (.*))?$")
+# An object's bones are saved before its mesh plug-ins, so one of these after an
+# AddBone line belongs to the object.
+_MESH_PLUGIN_CLASSES = ("DisplacementHandler", "MeshDeformerHandler", "MeshModifierHandler",
+                        "PrimitiveHandler", "CustomObjHandler", "ObjReplacementHandler",
+                        "ExtRendererHandler")
 
 
 def _parse_scene_plugins(text):
@@ -3200,7 +3205,7 @@ def _parse_scene_plugins(text):
     (PluginEnabled 0 after EndPlugin) and description (PluginUserDescLn)."""
     lines = text.splitlines()
     blocks = []
-    item_id = None
+    item_id = owner = None
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -3213,7 +3218,8 @@ def _parse_scene_plugins(text):
                 body.append(lines[i])
                 i += 1
             block = {"file_class": start.group(1), "index": int(start.group(2)),
-                     "name": start.group(3) or "", "item_id": item_id, "body": body,
+                     "name": start.group(3) or "", "body": body,
+                     "item_id": owner if start.group(1) in _MESH_PLUGIN_CLASSES else item_id,
                      "first_line": body_start, "enabled": True, "description": None}
             for extra in lines[i + 1:i + 4]:
                 if extra.startswith("PluginEnabled "):
@@ -3227,6 +3233,8 @@ def _parse_scene_plugins(text):
             section = _ITEM_SECTION.match(line)
             if section:
                 item_id = section.group(1)
+                if not line.startswith("AddBone "):
+                    owner = item_id
         i += 1
     return blocks
 
@@ -3574,6 +3582,9 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
 # --- FX: ClothFX, SoftFX, HardFX, ParticleFX (PLAN.md "FX plug-ins") ---------
 
 _FX_DISPLACEMENTS = ("FX_MotionDrive", "FX_Distortion", "FX_Break")
+# A cloth on a ball sank into it at a collision bounce of 50% and rested on it
+# at 100%; the plug-in starts at 200%.
+_FIRM_BOUNCE = 100
 _FX_WINDOW_GRACE = 3.0
 
 
@@ -3639,8 +3650,8 @@ def lw_calculate_fx(timeout_seconds: int = 600) -> str:
     lw_set_fx_settings. Nothing falls without gravity: an FX_Gravity null, or
     a cloth's own `gravity`. A cloth collides with nothing until its
     `collision_detect` is set. Read the result with lw_get_bounds at the
-    frames of interest (a cloth that stayed flat did not simulate);
-    lw_snapshot does not show FX deformation.
+    frames of interest (a cloth that stayed flat did not simulate), or look
+    with lw_snapshot or lw_preview_animation.
 
     It waits for LightWave's progress window to close before sending anything
     else. Needs LightWave on this machine (Windows)."""
@@ -3734,8 +3745,9 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
     object_subdiv, infinite, object_advanced), mode (bounce, stick, erase,
     event, scatter, attract), radius in metres, bounce_percent,
     friction_power, fix_power, roughness_percent, probability_percent. `type`
-    object collides with the object's own surface, sphere with `radius`; a
-    bounce_percent of 0 turns collision off.
+    object collides with the object's own surface, sphere with `radius`.
+    bounce_percent is also how firmly things are held out: it starts at 200;
+    below 100 cloth sinks into the object, and at 10 falls through it.
     kind "gravity" (FX_Gravity): gravity [x, y, z] in m/s^2 (starts as
     [0, -1, 0]).
 
@@ -3766,6 +3778,10 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
     if changed:
         result["warning"] = answer["result"]["warning"]
         result["note"] = "run lw_calculate_fx to see the effect"
+    if kind == "collision" and result["settings"]["bounce_percent"] < _FIRM_BOUNCE:
+        result["bounce_warning"] = (
+            "bounce_percent is also how firmly things are held out: below %d cloth sinks into "
+            "the object, and at 10 or less it falls through" % _FIRM_BOUNCE)
     return json.dumps({"result": result})
 
 
@@ -9142,6 +9158,96 @@ def lw_get_bounds(items: list = None) -> str:
                      for b in boxed[i + 1:] if _boxes_overlap(a, b)]}})
 
 
+def _exported_points(path, deadline):
+    """The points of an object file LightWave is writing, once it is complete;
+    None if that hasn't happened by `deadline`."""
+    while True:
+        try:
+            data = _read_bytes(path)
+            if len(data) >= 12 and len(data) >= int.from_bytes(data[4:8], "big") + 8:
+                return lw_mcp_lwo.points(data)
+        except OSError:
+            pass
+        if time.monotonic() > deadline:
+            return None
+        time.sleep(0.01)
+
+
+# Longest wait for Layout to write one object at one frame.
+_SHAPE_SECONDS = 30
+
+
+def _fx_shapes(text, folder, copies, frames, timeout_seconds):
+    """Take the shape of every FX-deformed object from Layout at each of
+    `frames`, since the renderer can't calculate it. Returns (caches, meshes,
+    names shown, {name: why it can't be shown}, None), the first two as
+    lw_mcp_snapshot.use_point_caches takes them, or (None, None, None, None,
+    reason). The playhead and selection are put back."""
+    wanted = {}
+    for block in _parse_scene_plugins(text):
+        if block["name"] in _FX_DISPLACEMENTS and block["enabled"] and block["item_id"]:
+            wanted.setdefault(block["item_id"], block["first_line"])
+    if not wanted:
+        return {}, {}, [], {}, None
+    timing = _timing()
+    if timing is None:
+        return None, None, None, None, "could not read the scene timing"
+    loaded = {}
+    for line in text.splitlines():
+        match = lw_mcp_snapshot.OBJECT_LINE.match(line)
+        if match:
+            loaded[match.group(2)] = (int(line.split()[1]), copies.get(match.group(3)))
+    sections = _scene_sections(text)
+    selected = (_query("get_selection").get("result") or {}).get("selected") or []
+    deadline = time.monotonic() + timeout_seconds
+    caches, meshes, shown, skipped = {}, {}, [], {}
+    lw = _layout()
+    try:
+        for number, (item_id, first_line) in enumerate(wanted.items()):
+            name = _name_for_id(sections, item_id)
+            if item_id not in loaded:
+                skipped[name] = "it has no geometry of its own"
+                continue
+            lw.SelectItem(item_id)
+            time.sleep(0.5)
+            shapes = []
+            for frame in frames:
+                path = os.path.join(folder, "shape_%d_%d.lwo" % (number, frame))
+                lw.GoToFrame(frame)
+                lw.SaveTransformed(path)
+                points = _exported_points(path, min(deadline, time.monotonic() + _SHAPE_SECONDS))
+                if points is None:
+                    return None, None, None, None, (
+                        "Layout did not export %s at frame %d in time - a dialog may be open, "
+                        "or raise timeout_seconds" % (name, frame))
+                if shapes:
+                    os.remove(path)         # the first one may be needed as the mesh
+                else:
+                    mesh = path
+                shapes.append(points)
+            if not shapes[0] or len({len(shape) for shape in shapes}) > 1:
+                skipped[name] = "Layout exports it with no points, or a changing number"
+                continue
+            layer, copy = loaded[item_id]
+            if not copy or lw_mcp_lwo.layer_sizes(_read_bytes(copy)).get(layer) != len(shapes[0]):
+                # A subdivided object is exported as the finished polygons.
+                sizes = lw_mcp_lwo.layer_sizes(_read_bytes(mesh))
+                if len(sizes) != 1:
+                    skipped[name] = "Layout exports it in more than one layer"
+                    continue
+                meshes[item_id] = (next(iter(sizes)), mesh)
+            cache = os.path.join(folder, "shape_%d.mdd" % number)
+            with open(cache, "wb") as handle:
+                handle.write(lw_mcp_snapshot.point_cache(
+                    [frame / timing["fps"] for frame in frames], shapes))
+            caches[(item_id, first_line)] = cache
+            shown.append(name)
+    finally:
+        lw.GoToFrame(int(timing["frame"]))
+        _restore_selection(selected)
+    return caches, meshes, shown, skipped, None
+
+
 def _render_copy(folder, renderer, content, frames, camera, width, timeout_seconds):
     """Render `frames` (first, last, step; None for the current frame) from a
     copy of the scene. Returns ({frame: path}, info, None) or (None, None,
@@ -9159,12 +9265,21 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
     out_dir = os.path.join(folder, "out")
     os.makedirs(out_dir)
     # Check the request before asking Layout to save any object.
-    _, _, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera)
+    _, info, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera)
     if why:
         return failed(why)
     copies, why = _copy_scene_objects(text, folder)
     if why:
         return failed(why)
+    current = info["current_frame"]
+    first, last, step = frames or (current, current, 1)
+    caches, meshes, shaped, skipped, why = _fx_shapes(
+        text, folder, copies, range(first, last + 1, step), timeout_seconds)
+    if why:
+        return failed(why)
+    if caches:
+        text = lw_mcp_snapshot.use_point_caches(text, _parse_scene_plugins(text), caches,
+                                                meshes)
     edited, info, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera, copies)
     if why:
         return failed(why)
@@ -9176,8 +9291,7 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
     os.makedirs(config_dir)
     for path in [config] + plugin_configs:
         shutil.copy(path, config_dir)
-    current = info.pop("current_frame")
-    first, last, step = frames or (current, current, 1)
+    del info["current_frame"]
     started = time.monotonic()
     try:
         done = subprocess.run(
@@ -9200,12 +9314,11 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
         return failed("the renderer wrote no picture (exit code %d)" % done.returncode,
                       output=output.strip().splitlines()[-12:])
     info["seconds"] = round(time.monotonic() - started, 1)
-    at_rest = sorted({block["name"] for block in _parse_scene_plugins(text)
-                      if block["name"] in _FX_DISPLACEMENTS and block["enabled"]})
-    if at_rest:
-        info["not_shown"] = ("%s deformation: the calculation is held by Layout and this "
-                             "renderer does not have it, so those objects are drawn at rest - "
-                             "measure them with lw_get_bounds" % ", ".join(at_rest))
+    if shaped:
+        info["fx_shapes"] = shaped
+    if skipped:
+        info["not_shown"] = ("FX deformation of %s - drawn at rest, measure with lw_get_bounds"
+                             % "; ".join("%s (%s)" % pair for pair in skipped.items()))
     warnings = lw_mcp_snapshot.problems(output)
     if warnings:
         info["renderer_warnings"] = warnings
@@ -9258,8 +9371,12 @@ def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
     loads the whole scene each time: seconds for a small scene, much longer for
     a heavy one (raise `timeout_seconds`). Needs LightWave on this machine; the
     renderer is found beside the running Layout (or LW_MCP_LWSN and
-    LW_MCP_LWSN_CONFIG). Cloth, soft and hard FX deformation is NOT shown (the
-    result says so when the scene has any): use lw_get_bounds for those."""
+    LW_MCP_LWSN_CONFIG).
+
+    Cloth, soft and hard FX objects are drawn in the shape Layout has them in,
+    as last calculated (run lw_calculate_fx first, or they are flat);
+    `fx_shapes` lists them. The playhead moves while their shapes are read and
+    is put back. Any that can't be drawn that way are in `not_shown`."""
     def render(folder, renderer, content):
         pictures, info, error = _render_copy(
             folder, renderer, content, None if frame is None else (frame, frame, 1), camera,
@@ -9294,8 +9411,8 @@ def lw_preview_animation(filename: str, first: int = None, last: int = None, ste
     renders every nth frame (the speed stays right); left out, it is chosen to
     give at most 61 pictures. At most 300 at once. `camera` and `width` are as
     in lw_snapshot, and so is the rest: it renders a copy with LightWave's
-    command line renderer, shows unsaved changes, touches none of your render
-    settings and does NOT show FX deformation. The scene is loaded once, so
+    command line renderer, shows unsaved changes and calculated FX shapes, and
+    touches none of your render settings. The scene is loaded once, so
     this is much quicker than a snapshot per frame; try a small `width` or a
     larger `step` on a heavy scene."""
     if not str(filename).lower().endswith((".html", ".htm")):
