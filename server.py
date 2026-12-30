@@ -3270,14 +3270,20 @@ def _same_path(a, b):
     return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
 
 
+def _content_directory():
+    """LightWave's Content Directory, or None when it can't be read."""
+    content = ((_query("get_content_directories").get("result") or {})
+               .get("directories") or {}).get("Content")
+    return content if content and os.path.isabs(content) else None
+
+
 def _load_edited_scene(path):
     """Load `path` over the current scene without dialogs and wait until the
     scene reports that file. The Content Directory is pointed at the file's
     folder for the load and put back afterwards (even on failure). Returns
     an error string or None."""
-    content = ((_query("get_content_directories").get("result") or {})
-               .get("directories") or {}).get("Content")
-    if not content or not os.path.isabs(content):
+    content = _content_directory()
+    if content is None:
         return ("could not read LightWave's Content Directory, so it could not be put back "
                 "afterwards")
     lw = _layout()
@@ -3322,14 +3328,10 @@ def _is_full_path(name):
     return bool(re.match(r"^([A-Za-z]:|[\\/])", name))
 
 
-def _files_a_reload_would_miss(text):
-    """The files the scene takes from inside the Content Directory. Loading an
-    edited copy points the Content Directory at a temporary folder, where they
+def _files_from_content(text, content):
+    """The files the scene takes from inside the Content Directory `content`.
+    A copy loaded from anywhere else moves the Content Directory, and they
     would not be found."""
-    content = ((_query("get_content_directories").get("result") or {})
-               .get("directories") or {}).get("Content")
-    if not content or not os.path.isabs(content):
-        return []   # _load_edited_scene refuses this itself
     found = []
     for line in text.splitlines():
         match = _OBJECT_LINE.match(line)
@@ -3353,35 +3355,68 @@ def _files_a_reload_would_miss(text):
     return found
 
 
+def _delete_file(path):
+    """Delete `path`, waiting a little if something still has it open. True once
+    it is gone."""
+    for _ in range(5):
+        try:
+            os.remove(path)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            time.sleep(1.0)
+    return False
+
+
 def _reload_edited_copy(edit):
     """Save a copy of the scene, rewrite it with edit(text) and load the result
     over the scene. edit returns (new_text, None) to have it loaded, or
-    (None, answer) to stop. Returns None once loaded, otherwise the answer."""
+    (None, answer) to stop. Returns (None, warning) once loaded, otherwise
+    (answer, None).
+
+    Loading a scene moves the Content Directory to its folder, so a scene that
+    uses files from inside it has its edited copy written into the Content
+    Directory itself, and deleted after the load."""
     folder = tempfile.mkdtemp(prefix="lwmcp_")
     try:
         source = os.path.join(folder, "source.lws")
         report = _write_file(source, False, lambda lw: lw.SaveSceneCopy(source))
         if not report.get("written"):
-            return {"error": report.get("warning") or "the scene copy was not written"}
-        with open(source, encoding="utf-8", errors="replace", newline="") as handle:
+            return {"error": report.get("warning") or "the scene copy was not written"}, None
+        # surrogateescape: a real project's names may not be UTF-8, and every
+        # byte that isn't edited has to come through unchanged.
+        with open(source, encoding="utf-8", errors="surrogateescape", newline="") as handle:
             text = handle.read()
         new_text, answer = edit(text)
         if new_text is None:
-            return answer
-        missed = _files_a_reload_would_miss(text)
-        if missed:
-            return {"error": "nothing was loaded: this change reloads the scene with the Content "
-                             "Directory moved to a temporary folder, and the scene uses %d "
-                             "file(s) from inside it, which would not be found. Make the change "
-                             "in Layout instead" % len(missed), "files": missed[:5]}
-        edited = os.path.join(folder, "scene.lws")
-        with open(edited, "w", encoding="utf-8", newline="") as handle:
-            handle.write(new_text)
+            return answer, None
+        content = _content_directory()
+        inside = content is not None and bool(_files_from_content(text, content))
         try:
+            number, edited = tempfile.mkstemp(prefix="lwmcp_reload_", suffix=".lws",
+                                              dir=content if inside else folder)
+        except OSError as exc:
+            return {"error": "nothing was loaded: could not write the edited scene: %s" % exc}, None
+        try:
+            with open(number, "w", encoding="utf-8", errors="surrogateescape",
+                      newline="") as handle:
+                handle.write(new_text)
             failure = _load_edited_scene(edited)
         except Exception as exc:  # noqa: BLE001
-            return {"error": str(exc)}
-        return {"error": failure} if failure else None
+            failure = str(exc)
+        finally:
+            removed = _delete_file(edited)
+        warning = _RELOADED_WARNING
+        if inside:
+            warning += (". The scene uses files from the Content Directory, so the copy was "
+                        "written there")
+        if not removed:
+            warning += ". The copy could not be deleted, remove it: %s" % edited
+        if failure:
+            left = "" if removed else ". Remove the copy left at %s" % edited
+            return {"error": failure + left}, None
+        return None, warning
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -3406,9 +3441,9 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
         goes to a folder that no longer exists;
       - Layout's undo history is untested after a reload: treat it as lost;
       - unsaved changes are not lost: the copy holds them.
-    Refused when the scene uses files from inside the Content Directory, which
-    the load would not find - so for now this works only on scenes whose
-    objects and images all live outside it.
+    A scene that uses files from inside the Content Directory (a normal saved
+    project) has the copy written into the Content Directory instead, so that
+    it stays put and the files are found; the copy is deleted after the load.
     The block is read back after the load and compared with `lines`; a
     difference is returned as an error. Needs LightWave on this machine."""
     item_id, problem = _settings_target(plugin_class, index, item)
@@ -3444,7 +3479,7 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
             old_lines[start + offset] = line + ending
         return "".join(old_lines), None
 
-    stopped = _reload_edited_copy(edit)
+    stopped, warning = _reload_edited_copy(edit)
     if stopped is not None:
         return json.dumps(stopped)
     verify, why = _scene_text()
@@ -3456,7 +3491,7 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
                            "read_back": after["body"] if after else None})
     return json.dumps({"result": {
         "changed": True, "item": item or None, "class": plugin_class, "index": index,
-        "name": seen["name"], "lines": after["body"], "warning": _RELOADED_WARNING}})
+        "name": seen["name"], "lines": after["body"], "warning": warning}})
 
 
 # --- Compositing (ROADMAP4.md category 10) -----------------------------------
@@ -3817,8 +3852,8 @@ def lw_set_constraint_bodies(item: str, body1: str = None, body2: str = None) ->
     copy of the scene is edited and loaded over the scene (as
     lw_set_plugin_settings does). The scene's filename becomes the temporary
     copy (save with lw_save_scene_as) and undo history should be treated as
-    lost. It is refused when the scene uses files from inside the Content
-    Directory, which the load would not find. Read back after the load."""
+    lost. For a scene that uses files from inside the Content Directory the copy
+    is written there and deleted after the load. Read back after the load."""
     if body1 is None and body2 is None:
         return json.dumps({"error": "give body1, body2 or both"})
     item_id, id_resp = _resolve_item_id(item)
@@ -3875,7 +3910,7 @@ def lw_set_constraint_bodies(item: str, body1: str = None, body2: str = None) ->
                 lines[at] = indent + wanted[key] + ending
         return "".join(lines), None
 
-    stopped = _reload_edited_copy(edit)
+    stopped, warning = _reload_edited_copy(edit)
     if stopped is not None:
         return json.dumps(stopped)
     try:
@@ -3896,7 +3931,7 @@ def lw_set_constraint_bodies(item: str, body1: str = None, body2: str = None) ->
     return json.dumps({"result": {"item": item, "changed": True,
                                   "ParentRigidBody": got["ParentRigidBody"],
                                   "ChildRigidBody": got["ChildRigidBody"],
-                                  "warning": _RELOADED_WARNING}})
+                                  "warning": warning}})
 
 
 @mcp.tool()

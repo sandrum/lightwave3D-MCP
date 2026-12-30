@@ -4970,15 +4970,24 @@ Confirmed live on a hinge: detached, the box fell; attached again, it stayed
 4 m up; the scene then matched the starting one apart from number rounding and
 how object paths were written.
 
-**What a scene reload can't do.** `_load_edited_scene` points the Content
-Directory at the copy's temporary folder, so files the scene names relative to
-the real one would not be found. Saved project scenes name them that way
-(`Objects/celica.lwo`). Both this tool and `lw_set_plugin_settings` now refuse
-such a scene, and one with an image from inside the Content Directory. The
-refusal was checked against stand-ins, not provoked live with a real project.
-After a load LightWave writes full paths as `C:folder/file`, with no slash.
-Lifting the limit would mean writing the edited copy inside the Content
-Directory, which has not been tried.
+**Reloads in real projects.** A saved project names its files relative to
+the Content Directory (`Objects/celica.lwo`), and loading a scene from a
+temporary folder moves that setting, so those files would not be found. When a
+scene uses files from inside the Content Directory, `_reload_edited_copy` now
+writes the edited copy (`lwmcp_reload_*.lws`) into the Content Directory
+itself, loads it and deletes it, so the setting never moves. Other scenes still
+use a temporary folder. The copy is read and written so that names which are
+not UTF-8 come through unchanged.
+
+Confirmed live against a throwaway Content Directory with a space in its name,
+for both `lw_set_plugin_settings` and `lw_set_constraint_bodies`: the object
+named `Objects/crate.lwo` and a background image from inside it survived, the
+Content Directory did not move, no dialog appeared and no file was left. An
+image that nothing in the scene uses is dropped by the reload, as it is by
+LightWave's own `LoadScene`. After a load LightWave writes full paths as
+`C:folder/file`, with no slash.
+
+Not tried: a large real project.
 
 Not tried: collisions between several moving bodies, deforming and parts bodies
 beyond creating them, envelopes on dynamics settings, baking the motion to

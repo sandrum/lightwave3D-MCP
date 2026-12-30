@@ -1,6 +1,7 @@
 """Bullet dynamics tools, run against a stand-in that keeps the bodies the way
 Layout did live (PLAN.md "Dynamics") and writes them as scene text."""
 import json
+import os
 
 import pytest
 
@@ -322,10 +323,22 @@ def test_a_bad_attachment_loads_nothing(server, lw, reload, item, bodies, why):
     assert reload == []
 
 
+@pytest.fixture
+def loaded_from(server, reload, monkeypatch):
+    """The paths handed to the loader."""
+    paths, load = [], server._load_edited_scene
+
+    def note(path):
+        paths.append(path)
+        return load(path)
+
+    monkeypatch.setattr(server, "_load_edited_scene", note)
+    return paths
+
+
 @pytest.mark.parametrize("inside", ["object", "image"])
-def test_no_reload_when_the_scene_uses_files_in_the_content_directory(server, lw, reload,
-                                                                      fake_query, tmp_path,
-                                                                      inside):
+def test_a_scene_using_content_files_is_reloaded_from_the_content_directory(
+        server, lw, reload, loaded_from, fake_query, tmp_path, inside):
     # The stand-in's objects are relative paths, as in a real project.
     joint(server, lw)
     fake_query.replies["get_content_directories"] = {"result": {"directories":
@@ -334,16 +347,60 @@ def test_no_reload_when_the_scene_uses_files_in_the_content_directory(server, lw
     fake_query.replies["get_images"] = {"result": {"images": images}}
     if inside == "image":
         lw.text = lambda old=lw.text: old().replace(" Objects/", " C:/elsewhere/")
+    out = reply(server.lw_set_constraint_bodies("two words", "box (1)"))["result"]
+    assert out["changed"] and "written there" in out["warning"]
+    assert os.path.dirname(loaded_from[0]) == str(tmp_path)
+    assert os.listdir(tmp_path) == []               # the copy is gone again
+
+
+def test_a_failed_load_leaves_nothing_in_the_content_directory(server, lw, reload, fake_query,
+                                                               tmp_path, monkeypatch):
+    joint(server, lw)
+    fake_query.replies["get_content_directories"] = {"result": {"directories":
+                                                               {"Content": str(tmp_path)}}}
+    fake_query.replies["get_images"] = {"result": {"images": []}}
+    monkeypatch.setattr(server, "_load_edited_scene", lambda path: "did not load")
     out = reply(server.lw_set_constraint_bodies("two words", "box (1)"))
-    assert "nothing was loaded" in out["error"] and out["files"]
-    assert reload == []
+    assert out["error"] == "did not load" and os.listdir(tmp_path) == []
 
 
-@pytest.mark.parametrize("image,loads", [(None, True), ("inside", False)])
-def test_full_paths_without_the_slash(server, lw, reload, fake_query, tmp_path, image, loads):
+def test_a_copy_that_cannot_be_deleted_is_named(server, lw, reload, loaded_from, fake_query,
+                                                tmp_path, monkeypatch):
+    joint(server, lw)
+    fake_query.replies["get_content_directories"] = {"result": {"directories":
+                                                               {"Content": str(tmp_path)}}}
+    fake_query.replies["get_images"] = {"result": {"images": []}}
+    monkeypatch.setattr(server, "_delete_file", lambda path: False)
+    out = reply(server.lw_set_constraint_bodies("two words", "box (1)"))["result"]
+    assert loaded_from[0] in out["warning"]
+
+
+def test_bytes_that_are_not_utf8_come_through_unchanged(server, lw, reload, fake_query,
+                                                       monkeypatch):
+    joint(server, lw)
+    name = b"caf\xe9.lwo"                            # a Windows-1252 file name
+    text = lw.text()
+
+    def write(path, overwrite, action):
+        with open(path, "wb") as handle:
+            handle.write(text.encode("utf-8") + b"// " + name + b"\n")
+        return {"path": path, "written": True}
+
+    seen = []
+    monkeypatch.setattr(server, "_write_file", write)
+    monkeypatch.setattr(server, "_load_edited_scene",
+                        lambda path: seen.append(open(path, "rb").read()) or "stop here")
+    server.lw_set_constraint_bodies("two words", "box (1)")
+    assert name in seen[0]
+
+
+@pytest.mark.parametrize("image", [None, "inside"])
+def test_full_paths_without_the_slash(server, lw, reload, loaded_from, fake_query, tmp_path,
+                                      image):
     # "C:folder/file" is how LightWave writes a full path after loading a scene.
     joint(server, lw)
     content = tmp_path / "content"
+    content.mkdir()
     fake_query.replies["get_content_directories"] = {"result": {"directories":
                                                                {"Content": str(content)}}}
     short = str(content).replace("\\", "/").replace(":/", ":", 1)
@@ -351,7 +408,18 @@ def test_full_paths_without_the_slash(server, lw, reload, fake_query, tmp_path, 
         {"filename": short + "/Images/a.png"}] if image else []}}
     lw.text = lambda old=lw.text: old().replace(" Objects/", " C:elsewhere/")
     out = reply(server.lw_set_constraint_bodies("two words", "box (1)"))
-    assert bool(reload) is loads and ("result" in out) is loads
+    assert "result" in out
+    assert (os.path.dirname(loaded_from[0]) == str(content)) is bool(image)
+
+
+def test_a_content_directory_that_cannot_be_written_loads_nothing(server, lw, reload, fake_query,
+                                                                  tmp_path):
+    joint(server, lw)
+    fake_query.replies["get_content_directories"] = {"result": {"directories":
+                                                               {"Content": str(tmp_path / "no")}}}
+    fake_query.replies["get_images"] = {"result": {"images": []}}
+    out = reply(server.lw_set_constraint_bodies("two words", "box (1)"))
+    assert "nothing was loaded" in out["error"] and reload == []
 
 
 def test_reset(server, lw):

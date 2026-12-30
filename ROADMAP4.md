@@ -65,9 +65,8 @@ Cmd History check.
 
 - **Dynamics**: Bullet is done (`lw_set_dynamics_body`, `lw_get_dynamics`,
   `lw_set_dynamics`, `lw_set_dynamics_world`, `lw_reset_dynamics`, PLAN.md
-  "Dynamics"), and `lw_set_constraint_bodies`. Open: attaching in scenes that
-  use files from the Content Directory (also limits
-  `lw_set_plugin_settings`), baking to keyframes, and the older FX plug-ins (ClothFX, HardFX, SoftFX, ParticleFX),
+  "Dynamics"), and `lw_set_constraint_bodies`. Open: baking to keyframes, and
+  the older FX plug-ins (ClothFX, HardFX, SoftFX, ParticleFX),
   which are untouched.
 - **#4 UI freeze**: only worth chasing if it happens again.
 - **`RenderMode(renderintegrator)`**: nothing in the UI to check it against.
@@ -368,17 +367,12 @@ Without Modeler reads, a result can only be checked by saving the
 The first pass is done: render output, dialog handling, item management,
 animation, object, light and camera properties, and plug-ins. Next, by value:
 
-1. **Reloads in real projects.** Attaching constraint bodies and writing
-   plug-in settings are refused when a scene uses files from the Content
-   Directory. The idea to try is writing the edited scene copy inside the
-   Content Directory, tested against a throwaway folder first. Using it on a
-   real project writes a temporary file there, so that needs the owner's OK.
-2. **Baking dynamics** to keyframes.
-3. **The FX plug-ins** (ClothFX, HardFX, SoftFX, ParticleFX).
-4. **Light nodes and projection images** (category 5).
-5. **`Mirror`, the `Replace*` commands, layer renames and enable/disable from
+1. **Baking dynamics** to keyframes.
+2. **The FX plug-ins** (ClothFX, HardFX, SoftFX, ParticleFX).
+3. **Light nodes and projection images** (category 5).
+4. **`Mirror`, the `Replace*` commands, layer renames and enable/disable from
    selection** (category 2).
-6. **`RenderSelected`, render presets and buffer sets** (category 1).
+5. **`RenderSelected`, render presets and buffer sets** (category 1).
 
 Smaller or less certain: keying scene-wide envelopes, and audio and loading
 from another scene (category 8). Modeler stays paused.
