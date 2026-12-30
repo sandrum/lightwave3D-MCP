@@ -35,7 +35,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
-| `lw_get_motion_options(item)` | Read an item's per-channel motion options: controller per channel, controller multiplier/offset, limits (which channels, min/max), axis locks, pivot, align-to-path look-ahead and look steps. Rotation in radians. |
+| `lw_get_motion_options(item)` | Read an item's per-channel motion options: controller per channel, controller multiplier/offset, limits (which channels, min/max), axis locks, pivot, align-to-path look-ahead and look steps. Rotation in degrees. |
 | `lw_set_channel_limits(item, channel, minimum=, maximum=, enabled=)` | Set or switch off the limit on one channel (X Y Z H P B SX SY SZ; rotation in degrees). Switches the limit on first, because the native range command is ignored while it is off. |
 | `lw_set_channel_controller(item, channel, controller)` | Choose the controller of one channel: keyframes, targeting, align_to_velocity, ik, align_to_path, pole, same_as_item, or spline (X, Y, Z only). Anything else is refused: the native command stores invalid codes. |
 | `lw_set_channel_stiffness(item, channel, stiffness)` | Joint stiffness of one channel; refused unless its controller is IK. Can't be read back. |
@@ -128,7 +128,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | Tool | Description |
 | --- | --- |
 | `lw_get_item_id(name)` | Resolve an item's name to its plain numeric ID. |
-| `lw_get_transform(name)` | Get an item's position/rotation/scale at the live playhead. |
+| `lw_get_transform(name)` | Get an item's position/rotation (degrees)/scale at the live playhead. |
 | `lw_get_hierarchy()` | Get every item's parent, IK target/goal/pole, and bone chains. |
 | `lw_get_channels(name)` | Get an item's full keyframe/envelope structure. |
 | `lw_get_current_time()` | Get the live playhead's frame and time (seconds). |
@@ -600,10 +600,8 @@ this is distilled from.
   common by-hand animation sequence (select, go to frame, set
   transform, create key) into one call. Confirmed live: two keyframes
   on a Null produce real interpolated motion, not just two writes.
-  Note: `rotation` here is in **degrees** (Layout's UI/command-line
-  convention); the read-side `lw_get_transform` reports rotation in
-  **radians** (the SDK's convention) - a real unit mismatch to be aware
-  of, not a bug.
+  `rotation` is in **degrees**, and `lw_get_transform` and the other read
+  tools report rotations in degrees too (the SDK's radians are converted).
 - `lw_add_to_selection(item)`, `lw_remove_from_selection(item)`
   (ROADMAP2.md item 6) - add/remove one item from a real multi-item
   selection without disturbing the rest. Confirmed live end to end (by

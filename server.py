@@ -1431,8 +1431,8 @@ def lw_set_camera_properties(camera: str, focal_distance: float = None, diaphrag
     aperture_height and the shutter values.
 
     - `focal_distance` (FocalDistance, metres), `diaphragm_sides`
-      (DiaphragmSides), `diaphragm_rotation` (DiaphragmRotation, DEGREES; the
-      read comes back in radians) - these only apply with Depth of Field on
+      (DiaphragmSides), `diaphragm_rotation` (DiaphragmRotation, degrees)
+      - these only apply with Depth of Field on
       (otherwise LightWave raises "This option only applies when Depth of
       Field is turned on" and blocks Layout), so they are refused unless
       depth_of_field is on.
@@ -2476,6 +2476,34 @@ def lw_flush_unused_plugins() -> str:
     return json.dumps({"result": "sent FlushUnusedPlugins"})
 
 
+# The SDK reports rotations in radians; the commands and Layout's own fields use
+# degrees. The ring passes the SDK's numbers through and the tools that compare
+# or bake them work on those, so only what a read tool returns is converted
+# (PLAN.md "Rotations read back in degrees").
+_ROTATION_CHANNELS = ("Rotation.H", "Rotation.P", "Rotation.B")
+
+
+def _degrees(value):
+    """Radians, one number or a list, as degrees. Four decimals: the SDK's
+    numbers are single precision, so 45 arrives as 45.0000013."""
+    if isinstance(value, (list, tuple)):
+        return [_degrees(v) for v in value]
+    return round(math.degrees(value), 4) + 0.0 if _is_number(value) else value
+
+
+def _in_degrees(part, *keys):
+    """A copy of `part` with the angles under `keys` in degrees."""
+    return {k: _degrees(v) if k in keys else v for k, v in part.items()}
+
+
+def _reply_in_degrees(reply, convert):
+    """`reply` as JSON, its result passed through `convert` unless it failed."""
+    result = reply.get("result")
+    if isinstance(result, dict) and "error" not in result:
+        reply = dict(reply, result=convert(result))
+    return json.dumps(reply)
+
+
 @mcp.tool()
 def lw_get_motion_options(item: str) -> str:
     """Read an item's per-channel motion options (LWItemInfo): for position,
@@ -2484,9 +2512,15 @@ def lw_get_motion_options(item: str) -> str:
     pole, same_as_item or spline), `multiplier` and `offset` (the controller transform), `limited`
     (which channels have a limit) with `limit_min` / `limit_max`, and
     `axis_locks`. Also `pivot_position`, `pivot_rotation`, `look_ahead` and
-    `max_look_steps`. Rotation values are radians. Read-only. Confirmed live on a
-    null, and used to read back every write tool below (ROADMAP4 category 3)."""
-    return json.dumps(_name_controllers(_query("get_motion_options", item)))
+    `max_look_steps`. Rotation offsets, limits and pivot are in degrees.
+    Read-only. Confirmed live on a null, and used to read back every write tool
+    below (ROADMAP4 category 3)."""
+    def convert(result):
+        out = _in_degrees(result, "pivot_rotation")
+        if isinstance(out.get("rotation"), dict):
+            out["rotation"] = _in_degrees(out["rotation"], "offset", "limit_min", "limit_max")
+        return dict(out, rotation_unit="degrees")
+    return _reply_in_degrees(_name_controllers(_query("get_motion_options", item)), convert)
 
 
 _MOTION_CHANNELS = {
@@ -2557,7 +2591,7 @@ def lw_set_channel_limits(item: str, channel: str, minimum: float = None,
     native LimitX is a TOGGLE (so the tool reads the state first and only
     toggles when needed), and XLimits min max is silently ignored while the
     limit is off (so the tool switches it on first). Same for H/P/B (the
-    values are degrees going in, radians in the read) and SX/SY/SZ. Refuses
+    values are degrees) and SX/SY/SZ. Refuses
     minimum > maximum. Returns the limit as read back."""
     key, group, index = _motion_channel(channel)
     if key is None:
@@ -3098,8 +3132,7 @@ def lw_set_pivot(item: str, position: list = None, rotation: list = None) -> str
     """Set an item's pivot point: `position` is [x, y, z] (PivotPosition)
     and `rotation` is [heading, pitch, bank] in DEGREES (PivotRotation),
     both in the item's own coordinates. Confirmed live on a null: sending
-    1 2 3 and 10 20 30 read back as the same values (rotation in radians
-    in the read) and put `PivotPosition 1 2 3` / `PivotRotation 10 20 30`
+    1 2 3 and 10 20 30 read back as the same values and put `PivotPosition 1 2 3` / `PivotRotation 10 20 30`
     in the saved scene. The record-from-current-rotation command
     (RecordPivotRotation) is not offered: it changed (10, 20, 30) to
     (20, 40, 60) for reasons that weren't worked out. Returns the pivot
@@ -4734,7 +4767,7 @@ def _read_bones(obj):
     inner = resp.get("result")
     if not isinstance(inner, dict) or "bones" not in inner:
         return None, (inner or resp).get("error", "no answer from the ring")
-    return inner["bones"], None
+    return [_in_degrees(bone, "rest_rotation") for bone in inner["bones"]], None
 
 
 @mcp.tool()
@@ -4742,7 +4775,7 @@ def lw_get_bones(item: str, include_scene_settings: bool = False) -> str:
     """Read every bone of an object (`item` is the object's name) from the
     SDK's LWBoneInfo: name, id (what the bone tools take), parent, `type`
     (z_axis or joint), `strength`, `rest_length`, `rest_position`,
-    `rest_rotation` (radians), `falloff` (an index; the falloff is one
+    `rest_rotation` (degrees), `falloff` (an index; the falloff is one
     setting for the whole object), `limits` [inner, outer], the amounts
     `joint_comp_amounts`, `muscle_flex_amounts`, `muscle_bulge_amounts` (each
     [self, parent]), `twist`, `weight_map`, and `flags`: active,
@@ -4757,7 +4790,7 @@ def lw_get_bones(item: str, include_scene_settings: bool = False) -> str:
     bones, why = _read_bones(item)
     if bones is None:
         return json.dumps({"error": why})
-    result = {"object": item, "bones": bones}
+    result = {"object": item, "rotation_unit": "degrees", "bones": bones}
     if include_scene_settings:
         text, why = _scene_text()
         if text is None:
@@ -4819,7 +4852,8 @@ def lw_add_bone(item: str, name: str, parent_bone: str = "", joint: bool = False
     if len(added) != 1:
         return json.dumps({"error": "expected one new bone, found %d" % len(added),
                            "bones": [b["name"] for b in after]})
-    return json.dumps({"result": {"sent": "%s %s" % (command, name), "bone": added[0]}})
+    return json.dumps({"result": {"sent": "%s %s" % (command, name), "rotation_unit": "degrees",
+                                  "bone": added[0]}})
 
 
 @mcp.tool()
@@ -7242,9 +7276,8 @@ def lw_set_keyframe(name: str, frame: int, position: list = None, rotation: list
     channel type if that's all you want. position and scale are each
     [x, y, z] triples; rotation is [heading, pitch, bank] in degrees,
     matching Layout's UI and command-line convention (confirmed live:
-    values entered here appear in the Motion Options panel unchanged -
-    note this is a different unit than the read-path's lw_get_transform,
-    which reports rotation in radians per the LWItemInfo SDK global).
+    values entered here appear in the Motion Options panel unchanged, and
+    lw_get_transform reads them back in the same unit).
     Uses the native SelectItem/GoToFrame/Position/Rotation/Scale/CreateKey
     commands - all proven-reachable via lw_run_command already.
 
@@ -7459,6 +7492,7 @@ def lw_get_light_info(name: str = "Light") -> str:
 @mcp.tool()
 def lw_get_transform(name: str = "TransformTest") -> str:
     """Get an item's position, rotation, and scale from the live scene.
+    Rotation is [heading, pitch, bank] in degrees, as lw_set_keyframe takes it.
     Uses LWItemInfo().param() - confirmed via NewTek's C SDK docs and
     real-world Python plugin code, NOT the LWChannelInfo/nextGroup path
     that crashed Layout during development (see PLAN.md). Same
@@ -7466,7 +7500,9 @@ def lw_get_transform(name: str = "TransformTest") -> str:
     confirmed live on an animated item: correctly returned the
     interpolated frame-15 position, not the frame-0 default, when
     queried after GoToFrame(15)."""
-    return json.dumps(_query("get_transform", name))
+    return _reply_in_degrees(
+        _query("get_transform", name),
+        lambda result: dict(_in_degrees(result, "rotation"), rotation_unit="degrees"))
 
 
 @mcp.tool()
@@ -7564,6 +7600,9 @@ def lw_get_channels(name: str) -> str:
     """Get an item's real keyframe/envelope structure - which channels
     exist (Position.X, Rotation.H, etc.), and for each, every keyframe's
     frame/time, value, and interpolation shape (ROADMAP2.md item 9).
+    Rotation.H/P/B values are in degrees (those channels say `unit`); other
+    angle settings, such as a light's ConeAngle, stay in radians, which is what
+    lw_set_envelope_key takes.
     Closes the gap lw_get_transform's single-point-in-time evaluation
     always had: that tool only ever reports the value at one instant,
     this reports the actual underlying keyframe data.
@@ -7599,7 +7638,13 @@ def lw_get_channels(name: str) -> str:
     lw_set_keyframe (PLAN.md "Animation and motion, part 2"). This was
     invisible before this tool existed, since lw_get_transform can only
     sample a value, never see whether a real key exists at a given frame."""
-    return json.dumps(_query("get_channels", name))
+    def convert(result):
+        return dict(result, channels=[
+            dict(channel, unit="degrees",
+                 keys=[_in_degrees(key, "value") for key in channel.get("keys", [])])
+            if channel.get("name") in _ROTATION_CHANNELS else channel
+            for channel in result.get("channels", [])])
+    return _reply_in_degrees(_query("get_channels", name), convert)
 
 
 @mcp.tool()
@@ -7979,11 +8024,16 @@ def lw_get_camera_properties(name: str = "Camera") -> str:
     `resolution`, `pixel_aspect`, `film_size`, `fov_angles`,
     `eye_separation`, `region_limits`, `motion_blur_mode`,
     `motion_blur_passes`, `field_rendering`, `noise_sampler`,
-    `antialiasing`, `oversampling`, `diaphragm` [sides, rotation],
+    `antialiasing`, `oversampling`, `diaphragm` [sides, rotation in degrees],
     `convergence_point`, `using_convergence_point`, `convergence_toe_in` and
     the shutter values. Animatable values are read at the playhead; a field
     that fails comes back as `<field>_error`. Read-only. Confirmed live."""
-    return json.dumps(_query("get_camera_properties", name))
+    def convert(result):
+        diaphragm = result.get("diaphragm")
+        if not isinstance(diaphragm, list) or len(diaphragm) != 2:
+            return result
+        return dict(result, diaphragm=[diaphragm[0], _degrees(diaphragm[1])])
+    return _reply_in_degrees(_query("get_camera_properties", name), convert)
 
 
 @mcp.tool()

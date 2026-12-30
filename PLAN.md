@@ -137,6 +137,7 @@ values entered here show unchanged in the Motion Options panel), while
 `lw_get_transform`'s rotation reading is in radians (the `LWItemInfo` SDK
 global's convention). Not a bug, just two different native conventions
 on the write side vs. the read side - noted in both tools' docstrings.
+(Since changed: the read tools convert, see "Rotations read back in degrees".)
 
 ## Modeler read path (ROADMAP.md item 5) — researched, confirmed blocked
 
@@ -5176,3 +5177,24 @@ shrank from 254,705 to 225,323 bytes without the schemas. A new tool needs
 nothing extra: `@mcp.tool()` gets the same default.
 
 Checked here with mcp 2.3.0 over stdio; mcp 1.x is covered by CI only.
+
+## Rotations read back in degrees
+
+Rotations were set in degrees and read back in the SDK's radians. The read
+tools now convert, and say so with `rotation_unit` (or `unit` on a channel):
+`lw_get_transform`, `lw_get_motion_options` (offset, limits, pivot),
+`lw_get_channels` (Rotation.H/P/B), `lw_get_bones` and `lw_add_bone` (rest
+rotation), and the diaphragm rotation in `lw_get_camera_properties`.
+
+- The conversion is in `server.py`; the ring still sends radians, so it needs
+  no reload, and baking and the write tools' checks use its numbers as before.
+- Values are rounded to four decimals: the SDK's are single precision, so 45
+  arrives as 45.0000013.
+- Still radians: angles that are also set in radians (dynamics settings,
+  envelope keys such as ConeAngle), and `cone_angles` and `fov_angles` in the
+  light and camera reads.
+
+Confirmed live on temporary items: a rotation of 10, -20, -780, its keys, a
+-90 to 45 limit, a pivot and a bone's rest rotation of 10, 20, 30, and a
+diaphragm rotation of 20 all read back as set. The controller offset is
+converted too, but has only ever read 0.
