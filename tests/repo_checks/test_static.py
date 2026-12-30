@@ -16,7 +16,7 @@ import pytest
 
 from conftest import ROOT  # noqa: E402 - repo root, defined once
 FILES = ["server.py", "lw_mcp_ring.py", "lw_mcp_config.py", "lw_mcp_render_monitor.py",
-         "lw_mcp_snapshot.py"]
+         "lw_mcp_snapshot.py", "lw_mcp_lwo.py"]
 
 
 def parse(name):

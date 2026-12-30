@@ -58,6 +58,7 @@ from lwcommandport.layout import Layout
 from lwcommandport.modeler import Modeler
 
 import lw_mcp_config  # shared ports/exchange folder - see .env.example
+import lw_mcp_lwo  # reading object files for lw_get_bounds
 import lw_mcp_snapshot  # scene rewriting for lw_snapshot
 
 HOST = lw_mcp_config.HOST
@@ -2786,6 +2787,14 @@ def _name_for_id(sections, item_id):
     for candidate in candidates:
         if str(_resolve_item_id(candidate)[0]).upper() == item_id.upper():
             return candidate
+    # A layer of a multi-layer object is named "file:layer" by Layout, which
+    # the scene text doesn't spell out: ask which listed name has this id.
+    listed = (_query("get_selection").get("result") or {}).get("items") or []
+    for entry in listed:
+        other = str(entry.get("name"))
+        if (other.startswith(name + ":")
+                and str(_resolve_item_id(other)[0]).upper() == item_id.upper()):
+            return other
     return item_id
 
 
@@ -8379,6 +8388,102 @@ def _copy_scene_objects(text, folder):
     finally:
         _restore_selection(selected)
     return copies, None
+
+
+def _boxes_overlap(a, b, tolerance=1e-4):
+    """True when two boxes share volume; merely touching doesn't count."""
+    return all(min(a["max"][i], b["max"][i]) - max(a["min"][i], b["min"][i]) > tolerance
+               for i in range(3))
+
+
+def _measure_objects(folder, wanted):
+    """The world bounding box of each (item id, name) in `wanted`, from a
+    SaveTransformed export of it. Returns (entries, None) or (None, reason);
+    the selection is put back."""
+    selected = (_query("get_selection").get("result") or {}).get("selected") or []
+    entries = []
+    try:
+        for number, (item_id, name) in enumerate(wanted):
+            target = os.path.join(folder, "%d.lwo" % number)
+
+            def action(lw):
+                lw.SelectItem(item_id)
+                time.sleep(0.5)
+                lw.SaveTransformed(target)
+
+            if not _write_file(target, False, action).get("written"):
+                return None, "nothing was exported for %s - a dialog may be open in Layout" % name
+            with open(target, "rb") as handle:
+                found = lw_mcp_lwo.points(handle.read())
+            entry = {"item": name, "points": len(found)}
+            if found:
+                low, high = lw_mcp_lwo.bounds(found)
+                entry.update(
+                    min=[round(v, 4) for v in low], max=[round(v, 4) for v in high],
+                    size=[round(h - l, 4) for l, h in zip(low, high)],
+                    center=[round((l + h) / 2, 4) for l, h in zip(low, high)])
+            else:
+                entry["note"] = ("LightWave exported no points for it (seen with a curve "
+                                 "object), so it could not be measured")
+            entries.append(entry)
+    finally:
+        _restore_selection(selected)
+    return entries, None
+
+
+@mcp.tool()
+def lw_get_bounds(items: list = None) -> str:
+    """How big objects are and where they are: each object's bounding box in
+    WORLD coordinates (metres, Y up) at the current frame - `min`, `max`,
+    `size` [x, y, z] and `center`. Use it to place things next to or on top of
+    each other: an object rests on another when its min y equals the other's
+    max y. `items` are object names or IDs; without it every object with
+    geometry is measured (nulls, lights and cameras have no size).
+
+    Position, rotation, scale, pivot, parents and physics are all included.
+    `overlaps` lists pairs whose boxes share volume; boxes are axis-aligned, so
+    for tilted or hollow shapes a listed pair may not actually intersect. Each
+    layer of an object is its own item. An object with `points` 0 and a `note`
+    could not be measured (curve objects export empty). Takes about a second
+    per object and changes the selection while it works. Needs LightWave on
+    this machine."""
+    if items is not None and (not isinstance(items, list) or not items):
+        return json.dumps({"error": "items must be a non-empty list of object names"})
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"error": why})
+    matches = map(lw_mcp_snapshot.OBJECT_LINE.match, text.splitlines())
+    loaded = [match.group(2) for match in matches if match]
+    sections = _scene_sections(text)
+    if items is None:
+        wanted = [(item_id, _name_for_id(sections, item_id)) for item_id in loaded]
+    else:
+        wanted, by_id = [], {item_id.upper(): item_id for item_id in loaded}
+        for item in items:
+            item_id, id_resp = _resolve_item_id(str(item))
+            if item_id is None:
+                return json.dumps({"error": "could not resolve %s" % item, "detail": id_resp})
+            # Exporting with a light or camera selected opens a dialog, so only
+            # ids the scene loads geometry for are ever selected.
+            if str(item_id).upper() not in by_id:
+                return json.dumps({"error": "%s has no geometry to measure" % item})
+            wanted.append((by_id[str(item_id).upper()], str(item)))
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    try:
+        entries, why = _measure_objects(folder, wanted)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    if why:
+        return json.dumps({"error": why})
+    boxed = [entry for entry in entries if "min" in entry]
+    frame = next((int(float(line.split()[1])) for line in text.splitlines()
+                  if line.startswith("CurrentFrame ")), None)
+    return json.dumps({"result": {
+        "frame": frame, "objects": entries,
+        "overlaps": [[a["item"], b["item"]] for i, a in enumerate(boxed)
+                     for b in boxed[i + 1:] if _boxes_overlap(a, b)]}})
 
 
 def _snapshot(folder, renderer, content, frame, camera, width, timeout_seconds):

@@ -5013,3 +5013,27 @@ Not checked: a heavy scene, textures from a real project, scenes with image
 filters that write files of their own, a remote LightWave (refused), and
 whether `SaveObjectCopy` affects Layout's unsaved-object prompt. Bone selection
 is not restored after the object copies.
+
+## Object size and position
+
+`lw_get_bounds` answers how big an object is and where it sits. LightWave has
+no query for it in the listener, but `SaveTransformed` writes an object with
+its points in world coordinates, so the tool exports each object to a temporary
+folder and measures the file (`lw_mcp_lwo`). Only items the scene loads with
+`LoadObjectLayer` are selected: an object export with a light selected opens a
+dialog.
+
+Confirmed live, each against a value worked out independently:
+
+- A tilted box at y = 4 measured its rotated extents around that centre.
+- Under a parent turned 90 degrees and scaled 2x, and with its own position and
+  scale, the box was exactly where the arithmetic put it.
+- Moving the pivot to the base shifted it by the expected amount.
+- Each layer of a two-layer object exports by itself, with its own movement.
+- A swinging rigid body's measured centre matched its simulated position.
+
+Nine items took 9 s on the test scene, which was unchanged afterwards. A curve
+object exports with no points, so it is reported as unmeasured.
+
+Not checked: bone, morph and displacement deformation, subdivision surfaces,
+and how long a large scene takes.
