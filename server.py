@@ -3707,6 +3707,9 @@ def lw_set_dynamics_body(item: str, kind: str) -> str:
     a constraint (point_to_point, hinge, slider, cone_twist, spring, six_dof)
     or none. Fields and constraints normally go on a null.
 
+    A rigid body's keys at its first frames give it a starting speed: key it at
+    frame 0 and a little further along at frame 1 to throw it.
+
     Change its settings with lw_set_dynamics and the world's with
     lw_set_dynamics_world. To see the result, lw_go_to_frame and
     lw_get_transform give the simulated position. Choose the bodies a
@@ -4030,6 +4033,195 @@ def lw_reset_dynamics() -> str:
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"error": str(exc)})
     return json.dumps({"result": "sent DynamicsReset"})
+
+
+# Baking (PLAN.md "Baking dynamics"): the channels that are keyed, and the most
+# frames one call reads at about a second each.
+_BAKE_CHANNELS = ("X", "Y", "Z", "H", "P", "B")
+_BAKE_MAX_FRAMES = 600
+
+
+def _nearest_angles(angles, previous):
+    """[heading, pitch, bank] in radians for the same orientation as `angles`,
+    chosen closest to `previous`, so a straight line between two baked keys
+    doesn't spin an object the long way round."""
+    heading, pitch, bank = angles
+    best = None
+    # Every orientation has two heading/pitch/bank forms, each good modulo a turn.
+    for form in ((heading, pitch, bank), (heading + math.pi, math.pi - pitch, bank + math.pi)):
+        near = [value + 2 * math.pi * round((old - value) / (2 * math.pi))
+                for value, old in zip(form, previous)]
+        away = sum(abs(value - old) for value, old in zip(near, previous))
+        if best is None or away < best[0] - 1e-9:
+            best = (away, near)
+    return best[1]
+
+
+def _baked_motion(text, samples):
+    """The motion file `text` with linear keys on X Y Z H P B for `samples`,
+    [(seconds, [x, y, z, h, p, b])] in time order. Keys after the last sample
+    stay, as do the other channels."""
+    curves = _parse_motion(text)
+    lines = text.split("\n")
+    # From the last channel up, so the line numbers of the others still hold.
+    for number in reversed(range(len(_BAKE_CHANNELS))):
+        data = curves[_BAKE_CHANNELS[number]]
+        end = data["behaviors"][2]
+        start = end - len(data["keys"]) - 1             # the key count line
+        keys = ["  Key %r %r 3 0 0 0 0 0 0" % (values[number], seconds)
+                for seconds, values in samples]
+        keys += [lines[key["line"]] for key in data["keys"]
+                 if key["time"] > samples[-1][0] + 1e-6]
+        lines[start:end] = ["  %d" % len(keys)] + keys
+    return "\n".join(lines)
+
+
+def _sample_motion(bodies, frames, fps):
+    """Play through `frames` and read where each body in `bodies` ({id: name})
+    is. Returns ({id: [(seconds, values)]}, None) or (None, reason)."""
+    lw = _layout()
+    samples = {item_id: [] for item_id in bodies}
+    previous = {}
+    for frame in frames:
+        lw.GoToFrame(frame)
+        for item_id, name in bodies.items():
+            got = _query("get_transform", name).get("result") or {}
+            at = got.get("evaluated_at_time")
+            if at is None or abs(at - frame / fps) > 0.5 / fps:
+                return None, ("could not read %s at frame %d - is a dialog open in Layout?"
+                              % (name, frame))
+            angles = list(got["rotation"])
+            if item_id in previous:
+                angles = _nearest_angles(angles, previous[item_id])
+            previous[item_id] = angles
+            samples[item_id].append((frame / fps, list(got["position"]) + angles))
+    return samples, None
+
+
+def _write_baked_motion(item_id, samples, folder, number):
+    """Load `samples` into the item's motion and check the saved result.
+    Returns None, or why it failed."""
+    text, why = _motion_text(item_id, folder, "before%d" % number)
+    if text is None:
+        return why
+    edited = _baked_motion(text, samples)
+    path = os.path.join(folder, "baked%d.mot" % number)
+    with open(path, "w", encoding="utf-8", newline="\r\n") as handle:
+        handle.write(edited)
+    _layout().LoadMotion(path)
+    time.sleep(1.2)
+    after, why = _motion_text(item_id, folder, "after%d" % number)
+    if after is None:
+        return why
+    wrong = _curves_differ(_parse_motion(edited), _parse_motion(after))
+    return "these channels read back differently: %s" % ", ".join(wrong) if wrong else None
+
+
+@mcp.tool()
+def lw_bake_dynamics(items: list = None, end: int = None, step: int = 1,
+                     keep: str = "kinematic") -> str:
+    """Turn the motion of rigid bodies into keyframes, so it plays without
+    simulating, can be edited, and renders the same everywhere. `items` are
+    rigid body names (all of them if left out). The simulation is played from
+    the scene's first frame to `end` (the last frame if left out) and position
+    and rotation are keyed every `step` frames, linear between keys; keys
+    already after `end` stay. Takes about a second per frame read.
+
+    `keep` is what the bodies become:
+    - "kinematic": the keys move them and they still push other bodies, and
+      mass, friction and the rest are kept. LightWave plays a kinematic body
+      one physics step (1/180 s by default) behind its keys, which is a couple
+      of centimetres for something falling fast.
+    - "none": removed from the simulation. It plays the keys exactly, and its
+      dynamics settings are gone.
+    Setting a baked body back to rigid simulates again, but its keys give it a
+    slightly different starting speed, so the path won't repeat exactly.
+    `still_moving` in the result means a body had not come to rest at `end`.
+    Deforming and parts bodies can't be baked this way. Needs LightWave on this
+    machine."""
+    keep = str(keep).strip().lower()
+    if keep not in ("kinematic", "none"):
+        return json.dumps({"error": "keep must be kinematic or none"})
+    if isinstance(step, bool) or not isinstance(step, int) or step < 1:
+        return json.dumps({"error": "step must be a whole number from 1"})
+    if end is not None and (isinstance(end, bool) or not isinstance(end, int)):
+        return json.dumps({"error": "end must be a frame number"})
+    if items is not None and (not isinstance(items, list) or not items):
+        return json.dumps({"error": "items must be a non-empty list of rigid body names"})
+    if not _host_is_local():
+        return json.dumps({"error": "this saves motion files and reads them back, which needs "
+                                    "LightWave on the same machine as the server"})
+    timing = _timing()
+    if timing is None or not timing.get("fps"):
+        return json.dumps({"error": "could not read the scene timing"})
+    fps, first = timing["fps"], int(timing["first_frame"])
+    last = int(timing["last_frame"]) if end is None else end
+    if last <= first:
+        return json.dumps({"error": "end must be after the scene's first frame, %d" % first})
+    frames = list(range(first, last, step)) + [last]
+    if len(frames) > _BAKE_MAX_FRAMES:
+        return json.dumps({"error": "that reads %d frames; the most in one call is %d - use a "
+                                    "larger step or an earlier end"
+                                    % (len(frames), _BAKE_MAX_FRAMES)})
+    found, why = _dynamics_scene()
+    if found is None:
+        return json.dumps({"error": why})
+    world, settings, sections = found
+    if world is not None and world.get("Enabled") == ["0"]:
+        return json.dumps({"error": "the dynamics world is turned off, so nothing would move - "
+                                    "see lw_set_dynamics_world"})
+    rigid = {item_id: body for item_id, body in settings.items()
+             if _dynamics_kind(body) == "rigid"}
+    if items is None:
+        bodies = {item_id: _name_for_id(sections, item_id) for item_id in rigid}
+    else:
+        bodies = {}
+        for item in items:
+            item_id, id_resp = _resolve_item_id(str(item))
+            if item_id is None:
+                return json.dumps({"error": "could not resolve %s" % item, "detail": id_resp})
+            if str(item_id).upper() not in rigid:
+                return json.dumps({"error": "%s is not a rigid body" % item})
+            bodies[str(item_id).upper()] = str(item)
+    if not bodies:
+        return json.dumps({"error": "the scene has no rigid bodies to bake"})
+    selected = (_query("get_selection").get("result") or {}).get("selected") or []
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    try:
+        _dynamics_send("Generic_DynamicsReset")
+        samples, why = _sample_motion(bodies, frames, fps)
+        if samples is None:
+            return json.dumps({"error": "nothing was changed: %s" % why})
+        # Every body is read before anything is written, and every key written
+        # before any body leaves the simulation: both change what it computes.
+        written = []
+        for number, (item_id, name) in enumerate(bodies.items()):
+            why = _write_baked_motion(item_id, samples[item_id], folder, number)
+            if why:
+                return json.dumps({"error": "%s was not baked: %s. No body's dynamics was "
+                                            "changed" % (name, why), "keys_written": written})
+            written.append(name)
+        report = []
+        for item_id, name in bodies.items():
+            outcome = json.loads(lw_set_dynamics_body(name, keep))
+            if "error" in outcome:
+                return json.dumps({"error": "keys were written, but %s is still rigid: %s"
+                                            % (name, outcome["error"]), "keys_written": written})
+            moved = [abs(a - b) for a, b in zip(samples[item_id][-1][1], samples[item_id][-2][1])]
+            report.append({"item": name, "keys": len(frames),
+                           "end_position": [round(v, 4) for v in samples[item_id][-1][1][:3]],
+                           "still_moving": max(moved) > 1e-3})
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        try:
+            _layout().GoToFrame(int(round(timing.get("frame") or first)))
+            _restore_selection(selected)
+        except Exception:  # noqa: BLE001 - the outcome above matters more
+            pass
+    return json.dumps({"result": {"frames": [first, last], "step": step, "now": keep,
+                                  "bodies": report}})
 
 
 @mcp.tool()

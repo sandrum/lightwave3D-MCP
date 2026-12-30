@@ -65,8 +65,8 @@ Cmd History check.
 
 - **Dynamics**: Bullet is done (`lw_set_dynamics_body`, `lw_get_dynamics`,
   `lw_set_dynamics`, `lw_set_dynamics_world`, `lw_reset_dynamics`, PLAN.md
-  "Dynamics"), and `lw_set_constraint_bodies`. Open: baking to keyframes, and
-  the older FX plug-ins (ClothFX, HardFX, SoftFX, ParticleFX),
+  "Dynamics"), `lw_set_constraint_bodies` and `lw_bake_dynamics`. Open: the
+  older FX plug-ins (ClothFX, HardFX, SoftFX, ParticleFX),
   which are untouched.
 - **#4 UI freeze**: only worth chasing if it happens again.
 - **`RenderMode(renderintegrator)`**: nothing in the UI to check it against.
@@ -367,12 +367,11 @@ Without Modeler reads, a result can only be checked by saving the
 The first pass is done: render output, dialog handling, item management,
 animation, object, light and camera properties, and plug-ins. Next, by value:
 
-1. **Baking dynamics** to keyframes.
-2. **The FX plug-ins** (ClothFX, HardFX, SoftFX, ParticleFX).
-3. **Light nodes and projection images** (category 5).
-4. **`Mirror`, the `Replace*` commands, layer renames and enable/disable from
+1. **The FX plug-ins** (ClothFX, HardFX, SoftFX, ParticleFX).
+2. **Light nodes and projection images** (category 5).
+3. **`Mirror`, the `Replace*` commands, layer renames and enable/disable from
    selection** (category 2).
-5. **`RenderSelected`, render presets and buffer sets** (category 1).
+4. **`RenderSelected`, render presets and buffer sets** (category 1).
 
 Smaller or less certain: keying scene-wide envelopes, and audio and loading
 from another scene (category 8). Modeler stays paused.

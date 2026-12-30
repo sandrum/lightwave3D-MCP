@@ -5063,3 +5063,29 @@ Confirmed live: all six loaded with no dialog, measured the sizes asked for,
 and rendered with their colours, the curved ones smooth and every face visible.
 No Modeler is involved. Not tried: meshes over 65,279 points (the long index
 form), UV maps, and more than one surface or layer per object.
+
+## Baking dynamics
+
+LightWave's own `bake_motion.ls` opens a requester, so `lw_bake_dynamics` does
+the baking: it plays through the frames, reads each rigid body's position and
+rotation from the listener, and writes linear keys into the item's saved motion,
+loaded back with `LoadMotion` and checked. All bodies are read before anything
+is written, and all keys are written before any body leaves the simulation.
+Rotations are kept continuous, since a heading that wraps would spin the object
+between two keys.
+
+Confirmed live with a tumbling box, a box parented to a turned null (keyed in
+its parent's coordinates) and a box held by a hinge; 41 frames took about 70 s:
+
+- Each key matched the simulated position, and free fall matched the arithmetic.
+- A saved motion holds no plug-in lines, so loading one leaves the dynamics on.
+- Jumping to a frame simulates the same as stepping there, so `step` is safe.
+- A body left kinematic plays one physics step behind its keys (2.5 cm at
+  4.6 m/s). With dynamics removed it plays them exactly.
+- Keys between frames 0 and 1 give a rigid body a starting speed. A baked body
+  set back to rigid therefore lands a few centimetres away from the first run.
+- After a motion is loaded, Layout shows the cached simulation until
+  `DynamicsReset`.
+
+Not tried: several hundred frames, bodies with a moved pivot, and bodies that
+hit each other.
