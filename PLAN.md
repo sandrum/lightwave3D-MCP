@@ -5191,10 +5191,22 @@ rotation), and the diaphragm rotation in `lw_get_camera_properties`.
 - Values are rounded to four decimals: the SDK's are single precision, so 45
   arrives as 45.0000013.
 - Still radians: angles that are also set in radians (dynamics settings,
-  envelope keys such as ConeAngle), and `cone_angles` and `fov_angles` in the
-  light and camera reads.
+  envelope keys such as ConeAngle), and `fov_angles` in the camera read.
+  (`cone_angles` followed later, see "Backdrop warning and cone angles".)
 
 Confirmed live on temporary items: a rotation of 10, -20, -780, its keys, a
 -90 to 45 limit, a pivot and a bone's rest rotation of 10, 20, 30, and a
 diaphragm rotation of 20 all read back as set. The controller offset is
 converted too, but has only ever read 0.
+
+## Backdrop warning and cone angles
+
+- Setting the flat backdrop colour while Gradient Backdrop is on changes
+  nothing visible, and the other way round. `lw_set_backdrop` now reads the
+  checkbox and returns a `warning`; it does not change the checkbox.
+- The checkbox can be read after all: `LWBackdropInfo.type` is 1 with it on and
+  0 with it off. Toggled twice live, it matched `SolidBackdrop` in a saved scene
+  copy each time.
+- `cone_angles` ([cone, edge]) in `lw_get_light_properties` and in
+  `lw_set_light_properties`' read-back is in degrees, the unit both angles are
+  set in. A cone of 40 and an edge of 10 read back as 40 and 10.

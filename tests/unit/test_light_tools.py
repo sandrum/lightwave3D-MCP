@@ -142,3 +142,27 @@ def test_flag_refuses_unknown_names_ids_and_unreadable_lights(server, fake_layou
     lamp.replies["get_light_properties"] = {"result": {"error": "light not found: Lamp"}}
     assert "error" in reply(server.lw_set_light_flag("Lamp", "volumetric", True))
     assert fake_layout.calls == []
+
+
+# --- cone angles are set in degrees, so they read in degrees ------------------
+
+def test_cone_angles_read_in_degrees(server, lamp):
+    lamp.replies["get_light_properties"] = props(shadow_map_angle=0.5)
+    out = reply(server.lw_get_light_properties("Lamp"))["result"]
+    assert out["cone_angles"] == [30, 5] and out["cone_angle_unit"] == "degrees"
+    assert out["shadow_map_angle"] == 0.5 and out["shadow_color"] == [0.0, 0.0, 0.0]
+
+
+def test_the_edge_read_back_gives_both_cone_angles_in_degrees(server, fake_layout, lamp):
+    lamp.replies["get_light_properties"] = [
+        props(), props(cone_angles=[math.radians(30), math.radians(10)])]
+    out = reply(server.lw_set_light_properties("Lamp", edge_angle=10))["result"]
+    assert out["read_back"] == {"edge_angle": 10, "cone_angles": [30, 10]}
+
+
+@pytest.mark.parametrize("answer", [{"error": "timed out"},
+                                    {"result": {"error": "light not found: Lamp"}},
+                                    {"result": {"cone_angles_error": "no"}}])
+def test_a_light_read_without_cone_angles_is_passed_on(server, lamp, answer):
+    lamp.replies["get_light_properties"] = answer
+    assert reply(server.lw_get_light_properties("Lamp")) == answer

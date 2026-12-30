@@ -249,7 +249,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 
 | Tool | Description |
 | --- | --- |
-| `lw_set_backdrop(color=, zenith_color=, sky_color=, ground_color=, nadir_color=)` | Set the flat backdrop color and the four gradient-backdrop stops. |
+| `lw_set_backdrop(color=, zenith_color=, sky_color=, ground_color=, nadir_color=)` | Set the flat backdrop color and the four gradient-backdrop stops; warns when the colour set is not the kind being drawn. |
 | `lw_toggle_gradient_backdrop()` | Flip "Gradient Backdrop". |
 | `lw_toggle_volumetrics()` | Flip the scene's "Enable Volumetrics" (Fog panel gate). |
 | `lw_toggle_volumetric_lights()` | Flip the scene-wide "Enable Volumetric Lights". |
@@ -434,7 +434,7 @@ this is distilled from.
   readable effect.
 - **Light properties** - `lw_get_light_properties`, `lw_set_light_properties`,
   `lw_set_light_flag` (ROADMAP4 category 5), by light NAME. The read is
-  `LWLightInfo`; cone angles come back in radians. `ShadowType` is 0 off / 1
+  `LWLightInfo`; cone angles come back in degrees. `ShadowType` is 0 off / 1
   raytrace (2, shadow map, does nothing in 2019, and the `ShadowMap*`/
   `CacheShadowMap` commands showed no effect). `LightEdgeAngle` and
   `LightConeAngle` are degrees. The eight toggles - `AffectDiffuse`,

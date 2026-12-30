@@ -1218,7 +1218,7 @@ def lw_set_light_properties(light: str, shadow_type: str = None, shadow_color: l
     CacheShadowMap commands showed no effect either, so none are offered.
     `shadow_color` is [r, g, b]. `edge_angle` is in DEGREES (10 read back as
     0.1745 rad) and is only accepted for a spotlight, where a cone has
-    meaning. The read-back `cone_angles` is in radians.
+    meaning. The read-back `cone_angles` [cone, edge] is in degrees too.
 
     Not offered: LightSamples (no readable effect on any light type),
     SaveLight, ProjectionImage, and the buffer-group commands. The stub's
@@ -1293,9 +1293,10 @@ def lw_set_light_properties(light: str, shadow_type: str = None, shadow_color: l
             mismatches.append("shadow_color")
     if "edge_angle" in spec:
         cones = after.get("cone_angles") or []
-        degrees = cones[1] * 180.0 / 3.141592653589793 if len(cones) == 2 else None
+        cones = _degrees(cones)
+        degrees = cones[1] if len(cones) == 2 else None
         read_back["edge_angle"] = degrees
-        read_back["cone_angles_radians"] = cones
+        read_back["cone_angles"] = cones
         if degrees is None or abs(degrees - spec["edge_angle"]) > 1e-3:
             mismatches.append("edge_angle")
     result["read_back"] = read_back
@@ -8043,11 +8044,16 @@ def lw_get_light_properties(name: str) -> str:
     no_caustics, lens_flare, volumetric, no_opengl, fit_cone,
     cache_shadow_map, visible_to_camera, cast_shadows), `intensity`,
     `range`, `falloff`, `quality`, `shadow_color`, `shadow_map_size`,
-    `shadow_map_angle`, `shadow_map_fuzziness`, `cone_angles`,
+    `shadow_map_angle`, `shadow_map_fuzziness`, `cone_angles` ([cone, edge] in
+    degrees, as lw_set_light and lw_set_light_properties take them),
     `nodes_enabled`, `volumetric_samples`, `volumetric_intensity` and
     `projection_image`. Animatable values are read at the playhead; a field
     that fails comes back as `<field>_error`. Read-only. Confirmed live."""
-    return json.dumps(_query("get_light_properties", name))
+    def convert(result):
+        if "cone_angles" not in result:
+            return result
+        return dict(_in_degrees(result, "cone_angles"), cone_angle_unit="degrees")
+    return _reply_in_degrees(_query("get_light_properties", name), convert)
 
 
 @mcp.tool()
@@ -8461,6 +8467,22 @@ def lw_set_object_gi(item: str, mode: str = None, angular_tolerance: float = Non
                        "state": state.get("result", state)})
 
 
+def _backdrop_warning(flat, gradient):
+    """Why colours just set won't show, or None. `flat` and `gradient` say
+    which kind was set; only one kind is drawn, by the Gradient checkbox."""
+    backdrop = (_query("get_render_globals").get("result") or {}).get("backdrop") or {}
+    kind = backdrop.get("type")  # LWBACK_SOLID 0, LWBACK_GRADIENT 1
+    if kind not in (0, 1):
+        return "could not read whether Gradient Backdrop is on, so the colour may not show"
+    if flat and kind == 1:
+        return ("the flat color is set but not visible: Gradient Backdrop is on. "
+                "lw_toggle_gradient_backdrop turns it off")
+    if gradient and kind == 0:
+        return ("the gradient colors are set but not visible: Gradient Backdrop is off. "
+                "lw_toggle_gradient_backdrop turns it on")
+    return None
+
+
 @mcp.tool()
 def lw_set_backdrop(color: list = None, zenith_color: list = None, sky_color: list = None,
                      ground_color: list = None, nadir_color: list = None) -> str:
@@ -8469,7 +8491,8 @@ def lw_set_backdrop(color: list = None, zenith_color: list = None, sky_color: li
     (visible when Gradient Backdrop is off); `zenith_color`/`sky_color`/
     `ground_color`/`nadir_color` are the four gradient stops (visible
     when it's on - see lw_toggle_gradient_backdrop). Each is [r, g, b],
-    0.0-1.0.
+    0.0-1.0. `warning` says so when a colour was set but is not the kind
+    being drawn; the checkbox itself is not changed.
 
     All five confirmed live with zero precondition: `BackdropColor(1, 0,
     0)` showed red; `SkyColor(0, 1, 0)` showed green; with Gradient
@@ -8496,9 +8519,14 @@ def lw_set_backdrop(color: list = None, zenith_color: list = None, sky_color: li
         if nadir_color is not None:
             lw.NadirColor(*nadir_color)
             sent.append("NadirColor")
-        return json.dumps({"result": "set %s" % sent})
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"error": str(exc)})
+    result = {"result": "set %s" % sent}
+    if sent:
+        warning = _backdrop_warning("BackdropColor" in sent, sent != ["BackdropColor"])
+        if warning:
+            result["warning"] = warning
+    return json.dumps(result)
 
 
 @mcp.tool()
@@ -8506,9 +8534,8 @@ def lw_toggle_gradient_backdrop() -> str:
     """Flip the "Gradient Backdrop" checkbox (Effects > Backdrop)
     (ROADMAP3.md item 4). Wraps GradientBackdrop - confirmed live to be
     a real argument-less TOGGLE (Cmd History logged it bare after
-    clicking the real checkbox on and off). No way to read current
-    state back, so this flips rather than sets - same limitation as
-    every other confirmed toggle in this connector.
+    clicking the real checkbox on and off), so this flips rather than sets.
+    The state is lw_get_render_globals' `backdrop` `type`: 1 on, 0 off.
 
     Also found live: `Backdrop()` (no relation to this toggle despite
     the similar name) is NOT a setting at all - opening the Effects >
