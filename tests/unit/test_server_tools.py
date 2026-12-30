@@ -32,6 +32,22 @@ def test_every_tool_function_is_registered_except_the_withdrawn_ones(server):
     assert defined - registered == {"lw_set_fog"}
 
 
+def test_no_tool_advertises_an_output_schema(server):
+    # An output schema means the reply is also sent wrapped and escaped.
+    tools = asyncio.run(server.mcp.list_tools())
+    schemas = [getattr(tool, "output_schema", None) or getattr(tool, "outputSchema", None)
+               for tool in tools]  # mcp 2.x and 1.x spellings
+    assert tools and not any(schemas)
+
+
+def test_a_reply_is_sent_once_as_plain_json(server, fake_layout, fake_query):
+    result = asyncio.run(server.mcp.call_tool(
+        "lw_set_channel_controller", {"item": "Box", "channel": "Q", "controller": 1}))
+    content = getattr(result, "content", result)
+    assert "channel must be" in json.loads(content[0].text)["error"]
+    assert getattr(result, "structured_content", None) is None
+
+
 def test_mtime_of_a_missing_file_is_none(server, tmp_path):
     # The reply file briefly doesn't exist while the plug-in replaces it.
     assert server._mtime(str(tmp_path / "nope.json")) is None

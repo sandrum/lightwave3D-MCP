@@ -69,7 +69,18 @@ MODELER_PORT = lw_mcp_config.MODELER_PORT
 RESPONSE_PATH = lw_mcp_config.exchange_path("_mcp_response.json")
 MODELER_RESPONSE_PATH = lw_mcp_config.exchange_path("_mcp_modeler_response.json")
 
-mcp = MCPServer("lightwave")
+
+class _PlainReplyServer(MCPServer):
+    """Every tool returns its JSON once, as text. With structured output on, a
+    `-> str` tool also sends it wrapped as {"result": "<the JSON, escaped>"},
+    and that copy is what clients show (PLAN.md "Reply format")."""
+
+    def tool(self, *args, **kwargs):
+        kwargs.setdefault("structured_output", False)
+        return super().tool(*args, **kwargs)
+
+
+mcp = _PlainReplyServer("lightwave")
 
 
 # A ring read sent straight after a command can crash Layout (PLAN.md "Crash
@@ -9114,7 +9125,7 @@ def _snapshot(folder, renderer, content, frame, camera, width, timeout_seconds):
     return [json.dumps({"result": info}), Image(data=data, format="png")]
 
 
-@mcp.tool(structured_output=False)
+@mcp.tool()
 def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
                 timeout_seconds: int = 180):
     """See the scene: render one frame and return the picture. Use it to check

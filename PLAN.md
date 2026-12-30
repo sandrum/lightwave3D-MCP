@@ -5163,3 +5163,16 @@ options by name only, so a bone (given by ID) gets its target and nothing else.
 Confirmed live: null, keyed camera and point light aimed at [3, 3, 3] read
 heading 45, pitch -35.26; a new target was followed; a keyed bank of 30 stayed;
 a P channel on align to path was left there.
+
+## Reply format
+
+Every reply reached Claude as JSON escaped inside JSON:
+`{"result":"{\"result\": {\"scene_name\": ...}}"}`. The tools are declared
+`-> str`, so the MCP library gave 196 of the 197 an output schema and sent each
+reply twice: the text, and the same text wrapped as `{"result": "..."}`, which
+is the copy the client showed. `_PlainReplyServer` turns structured output off
+for every tool, so a reply is the tool's own JSON, once. The tool list also
+shrank from 254,705 to 225,323 bytes without the schemas. A new tool needs
+nothing extra: `@mcp.tool()` gets the same default.
+
+Checked here with mcp 2.3.0 over stdio; mcp 1.x is covered by CI only.
