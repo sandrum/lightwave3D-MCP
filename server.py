@@ -3514,6 +3514,35 @@ def _restore_unsaved(text, folder, kept):
     return said
 
 
+_RELOAD_FOLDER = "lwmcp_reload"
+
+
+def _open_reload_copy(content):
+    """Create the file an edited scene is loaded from: in the Content Directory
+    `content`, or in a temporary folder when that is None. Returns (handle
+    number, path).
+
+    Layout lists every scene it loads under Recent Scenes, once per file, so the
+    same few names are used again instead of filling the list. Never the name of
+    the scene that is open, since a load is recognised by the name changing, and
+    never one that exists: after a reload, Save in Layout writes there."""
+    folder = content
+    if folder is None:
+        folder = os.path.join(tempfile.gettempdir(), _RELOAD_FOLDER)
+        os.makedirs(folder, exist_ok=True)
+    current = (_query("get_scene_info", timeout=3.0).get("result") or {}).get("filename")
+    if current:
+        for slot in range(1, 5):
+            path = os.path.join(folder, "lwmcp_reload_%d.lws" % slot)
+            if _same_path(current, path):
+                continue
+            try:
+                return os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR), path
+            except FileExistsError:
+                continue
+    return tempfile.mkstemp(prefix="lwmcp_reload_", suffix=".lws", dir=folder)
+
+
 def _reload_edited_copy(edit):
     """Save a copy of the scene, rewrite it with edit(text) and load the result
     over the scene. edit returns (new_text, None) to have it loaded, or
@@ -3543,8 +3572,7 @@ def _reload_edited_copy(edit):
         content = _content_directory()
         inside = content is not None and bool(_files_from_content(text, content))
         try:
-            number, edited = tempfile.mkstemp(prefix="lwmcp_reload_", suffix=".lws",
-                                              dir=content if inside else folder)
+            number, edited = _open_reload_copy(content if inside else None)
         except OSError as exc:
             return {"error": "nothing was loaded: could not write the edited scene: %s" % exc}, None
         try:
@@ -3556,6 +3584,11 @@ def _reload_edited_copy(edit):
             failure = str(exc)
         finally:
             removed = _delete_file(edited)
+            if not inside:
+                try:
+                    os.rmdir(os.path.dirname(edited))       # only when it is empty
+                except OSError:
+                    pass
         warning = _RELOADED_WARNING
         if inside:
             warning += (". The scene uses files from the Content Directory, so the copy was "

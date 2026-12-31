@@ -5342,3 +5342,23 @@ calling `setFlt` from a separate generic plug-in instead of the ring.
 The ring's `set_surface` command is removed. A ring loaded earlier still has it,
 but nothing sends it. The older notes above that blame "an Undo after
 `lw_set_surface`" probably saw this crash.
+
+## Recent Scenes
+
+Layout adds every scene it loads to Recent Scenes (`RecentSceneFile` lines in its
+config, 32 at most, newest last). The settings tools' reload loaded a randomly
+named copy each time, so 32 changes pushed out all of the user's own entries.
+
+Layout keeps one entry per file and moves it to the end when the file is loaded
+again (checked with two files loaded in turn). So the copies now use fixed names,
+`lwmcp_reload_1.lws` and `_2.lws`: two entries at most, or two more for each
+Content Directory a copy has to be written into. Confirmed live: four FX changes
+added two entries. Two names are needed because a load is recognised by the
+scene's filename changing.
+
+After a reload the open scene is that copy, so Save in Layout writes to its name.
+An existing file is therefore never overwritten: the next free name is used, up
+to `_4`, then a random one. The temporary folder is removed when it is empty.
+
+`SaveSceneCopy` adds no entry. No command was found that loads a scene without
+one or that removes entries.

@@ -72,8 +72,6 @@ Cmd History check.
   HardFX, wind and particles.
 - **Gap**: a surface's smoothing can't be set. The only call for it crashes
   Layout (PLAN.md "lw_set_surface without the crash").
-- **Open**: the scene reloads fill Layout's Recent Scenes list with temporary
-  files.
 - **#4 UI freeze**: only worth chasing if it happens again.
 - **`RenderMode(renderintegrator)`**: nothing in the UI to check it against.
 - **Reconstruction filter**: read-only. It's a per-buffer setting that
