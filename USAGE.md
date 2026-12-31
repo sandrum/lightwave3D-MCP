@@ -128,9 +128,9 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | Tool | Description |
 | --- | --- |
 | `lw_get_item_id(name)` | Resolve an item's name to its plain numeric ID. |
-| `lw_get_transform(name)` | Get an item's position/rotation (degrees)/scale at the live playhead. |
+| `lw_get_transform(name)` | Get the position/rotation (degrees)/scale of an item or a bone (name or id) at the live playhead, and its position in the scene. |
 | `lw_get_hierarchy()` | Get every item's parent, IK target/goal/pole, and bone chains. |
-| `lw_get_channels(name)` | Get an item's full keyframe/envelope structure. |
+| `lw_get_channels(name)` | Get the full keyframe/envelope structure of an item or a bone (name or id). |
 | `lw_get_current_time()` | Get the live playhead's frame and time (seconds). |
 | `lw_probe_channels(name)` | Diagnostic: raw channel-group introspection. |
 
@@ -938,6 +938,9 @@ this is distilled from.
   followed a hand change to Linear), so the former `lw_set_fog` was
   withdrawn rather than left reporting "sent" for changes that never
   happen. See `PLAN.md` "Fog commands have no effect".
+- **Bones by name** - the tools that read or set a transform, keys, curves, envelopes
+  and motion options take a bone's name or its id. If bones of different objects share
+  the name, the answer lists their ids. Other tools take a bone only by id.
 - **Bones extras** (ROADMAP4 category 11) - `lw_get_bones(object)` reads what the bone
   tools set (before this, none of it could be read back); the ids it returns are what
   `lw_set_bone`, `lw_toggle_bone_flag` and `lw_set_bone_deform` take. `lw_add_bone` creates

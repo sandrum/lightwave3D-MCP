@@ -48,7 +48,7 @@ def motion(server, monkeypatch, fake_layout):
     monkeypatch.setattr(server, "_motion_text", lambda item_id, folder, tag: (box.text, None))
     monkeypatch.setattr(server, "_host_is_local", lambda: True)
     monkeypatch.setattr(server, "_timing", lambda: {"fps": 30.0})
-    monkeypatch.setattr(server, "_resolve_item_id", lambda item: ("10000000", {}))
+    monkeypatch.setattr(server, "_resolve_item_id", lambda item, bones=False: ("10000000", {}))
     return box
 
 

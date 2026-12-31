@@ -5362,3 +5362,24 @@ to `_4`, then a random one. The temporary folder is removed when it is empty.
 
 `SaveSceneCopy` adds no entry. No command was found that loads a scene without
 one or that removes entries.
+
+## Reading bones
+
+`lw_get_transform`, `lw_get_channels` and `lw_get_motion_options` answered "item
+not found" for a bone, because the ring's `_find_item` only looks at objects,
+lights and cameras. It stays that way on purpose: the light, camera and object
+readers use it, and what they would do with a bone's id is not known. The reads
+that make sense on a bone use `_find_item_or_bone`, which tries `_find_item`
+first and then every object's bones, by name or id.
+
+- Bones of different objects can share a name (a clone keeps them all). Such a
+  name is refused with the ids.
+- The server takes a bone's name for keys, curves, envelopes and motion options.
+  Other tools refuse it and give the id, so that a command meant for an object
+  isn't sent with a bone selected. An id is taken everywhere, as before.
+- `lw_get_transform` also reports `world_position`, for any item.
+
+Confirmed live on a chain of four bones with keys: the keys, rest pose and
+curves match the saved scene; at a bent frame (three joints at 22 degrees) all
+four world positions matched a separate calculation to 0.000001 m. Setting a key,
+a curve shape, a limit and an IK envelope by name, and deleting a key, read back.

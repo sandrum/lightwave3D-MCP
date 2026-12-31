@@ -94,7 +94,10 @@ def fake_query(server, monkeypatch):
     def _query(command, arg="", timeout=5.0):
         state.asked.append((command, arg))
         if command == "get_item_id":
-            return {"result": {"name": arg, "id": state.replies.get("ids", {}).get(arg)}}
+            result = {"name": arg, "id": state.replies.get("ids", {}).get(arg)}
+            if arg in state.replies.get("bone_of", {}):
+                result["bone_of"] = state.replies["bone_of"][arg]
+            return {"result": result}
         if command in state.replies:
             reply = state.replies[command]
             if isinstance(reply, list):      # successive answers, last one repeats

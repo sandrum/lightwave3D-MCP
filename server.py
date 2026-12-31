@@ -728,7 +728,7 @@ def lw_delete_key(item: str, frame: float) -> str:
     timing = _timing()
     if timing is None or not timing.get("fps"):
         return json.dumps({"error": "could not read the frame rate"})
-    item_id, id_resp = _resolve_item_id(item)
+    item_id, id_resp = _resolve_item_id(item, bones=True)
     if item_id is None:
         return json.dumps({"error": "could not resolve item", "detail": id_resp})
     seconds = float(frame) / timing["fps"]
@@ -2507,7 +2507,8 @@ def _reply_in_degrees(reply, convert):
 
 @mcp.tool()
 def lw_get_motion_options(item: str) -> str:
-    """Read an item's per-channel motion options (LWItemInfo): for position,
+    """Read the per-channel motion options (LWItemInfo) of an item or a bone (its
+    name or id): for position,
     rotation and scale - `controller` (per channel X/Y/Z, H/P/B or
     SX/SY/SZ: keyframes, targeting, align_to_velocity, ik, align_to_path,
     pole, same_as_item or spline), `multiplier` and `offset` (the controller transform), `limited`
@@ -2566,7 +2567,7 @@ def _read_motion(item):
 
 
 def _select_for_motion(item):
-    item_id, id_resp = _resolve_item_id(item)
+    item_id, id_resp = _resolve_item_id(item, bones=True)
     if item_id is None:
         return None, id_resp
     lw = _layout()
@@ -6022,7 +6023,7 @@ def _curve_context(item):
     timing = _timing()
     if timing is None or not timing.get("fps"):
         return None, None, json.dumps({"error": "could not read the frame rate"})
-    item_id, id_resp = _resolve_item_id(item)
+    item_id, id_resp = _resolve_item_id(item, bones=True)
     if item_id is None:
         return None, None, json.dumps({"error": "could not resolve item", "detail": id_resp})
     return item_id, timing["fps"], None
@@ -6030,7 +6031,7 @@ def _curve_context(item):
 
 @mcp.tool()
 def lw_get_curves(item: str, channel: str = None) -> str:
-    """Read an item's animation curves: for each channel (X, Y, Z, H, P, B,
+    """Read the animation curves of an item or a bone (its name or id): for each channel (X, Y, Z, H, P, B,
     SX, SY, SZ - cameras have no scale) the behaviour before the first and
     after the last key, and every key's frame, value (degrees for H/P/B),
     curve `shape` and that shape's settings: tension/continuity/bias (tcb),
@@ -6283,7 +6284,7 @@ def _colour_parts(channel, channels):
 
 
 def _send_envelope_command(command, item, channel):
-    item_id, id_resp = _resolve_item_id(item)
+    item_id, id_resp = _resolve_item_id(item, bones=True)
     if item_id is None:
         return json.dumps({"error": "could not resolve item", "detail": id_resp})
     lw = _layout()
@@ -7401,8 +7402,9 @@ def lw_save_object(name: str, filename: str) -> str:
     it, so saving a copy elsewhere redirects the scene to that copy. See PLAN.md 'Scene file I/O' for the full
     investigation. filename must be an absolute path LightWave's
     process can write to."""
-    id_resp = _query("get_item_id", name)
-    item_id = id_resp.get("result", {}).get("id")
+    item_id, id_resp = _resolve_item_id(name)
+    if item_id is None and "is a bone" in str(id_resp.get("error")):
+        return json.dumps(id_resp)
     lw = _layout()
     try:
         lw.SelectItem(item_id or name)
@@ -7414,7 +7416,8 @@ def lw_save_object(name: str, filename: str) -> str:
 
 @mcp.tool()
 def lw_set_keyframe(name: str, frame: int, position: list = None, rotation: list = None, scale: list = None) -> str:
-    """Create a keyframe for an item at a given frame, optionally setting
+    """Create a keyframe for an item or a bone (its name or id) at a given
+    frame, optionally setting
     its position/rotation/scale first. Wraps the common by-hand animation
     sequence (ROADMAP.md item 4) - select the item, go to the frame, set
     the transform, create the key - into one call instead of chaining
@@ -7438,7 +7441,7 @@ def lw_set_keyframe(name: str, frame: int, position: list = None, rotation: list
     timing = _timing()
     if timing is None or not timing.get("fps"):
         return json.dumps({"error": "could not read the frame rate"})
-    item_id, id_resp = _resolve_item_id(name)
+    item_id, id_resp = _resolve_item_id(name, bones=True)
     if item_id is None:
         return json.dumps({"error": "could not resolve item", "detail": id_resp})
     seconds = float(frame) / timing["fps"]
@@ -7639,7 +7642,11 @@ def lw_get_light_info(name: str = "Light") -> str:
 
 @mcp.tool()
 def lw_get_transform(name: str = "TransformTest") -> str:
-    """Get an item's position, rotation, and scale from the live scene.
+    """Get the position, rotation, and scale of an item or a bone from the live
+    scene. `name` can be a bone's name or its id from lw_get_bones; a name that
+    bones of several objects share is refused with their ids. Position is
+    relative to the parent (for a bone: the parent bone, or the object);
+    `world_position` is where it is in the scene. For the rest pose see lw_get_bones.
     Rotation is [heading, pitch, bank] in degrees, as lw_set_keyframe takes it.
     Uses LWItemInfo().param() - confirmed via NewTek's C SDK docs and
     real-world Python plugin code, NOT the LWChannelInfo/nextGroup path
@@ -7819,8 +7826,8 @@ def lw_probe_channels(name: str = "TransformTest") -> str:
 
 @mcp.tool()
 def lw_get_channels(name: str) -> str:
-    """Get an item's real keyframe/envelope structure - which channels
-    exist (Position.X, Rotation.H, etc.), and for each, every keyframe's
+    """Get the real keyframe/envelope structure of an item, or of a bone (its
+    name or id) - which channels exist (Position.X, Rotation.H, etc.), and for each, every keyframe's
     frame/time, value, and interpolation shape (ROADMAP2.md item 9).
     Rotation.H/P/B values are in degrees (those channels say `unit`); other
     angle settings, such as a light's ConeAngle, stay in radians, which is what
@@ -9667,7 +9674,8 @@ def lw_preview_animation(filename: str, first: int = None, last: int = None, ste
 
 @mcp.tool()
 def lw_get_item_id(name: str) -> str:
-    """Get the plain numeric ID string (e.g. "10000000") LightWave's
+    """Get an item's or a bone's numeric ID; for a bone `bone_of` is its object.
+    It is the plain string (e.g. "10000000") LightWave's
     native item-reference commands (ParentItem, TargetItem, GoalItem,
     PoleItem) actually expect as their argument over the Command Port -
     NOT the item's name, despite their docstrings saying "(itemid)" the
@@ -9683,7 +9691,7 @@ def lw_get_item_id(name: str) -> str:
     return json.dumps(_query("get_item_id", name))
 
 
-def _resolve_item_id(name):
+def _resolve_item_id(name, bones=False):
     """Shared by lw_set_parent/lw_set_target/lw_set_goal/lw_set_pole/
     lw_set_ik_options/lw_toggle_ik_flag - all these native commands
     share the same "wants a numeric ID, not a name" quirk (see
@@ -9691,17 +9699,20 @@ def _resolve_item_id(name):
     resolve-then-select-then-send shape too.
 
     A purely numeric `name` (e.g. "40000000") is passed through as-is
-    rather than looked up by name. Needed for bones (ROADMAP2.md item
-    7): lw_get_item_id/_find_item only searches Objects/Lights/Cameras,
-    never bones (a separate LWI_BONE traversal, see lw_mcp_ring.py's
-    _get_bones), so a bone has no name this resolver can look up at
-    all - the caller must get its ID from lw_get_hierarchy (which
-    reports each bone's "id" field) and pass that numeric string
-    straight through."""
+    rather than looked up by name, which is how every tool can take a bone.
+    A bone's NAME is accepted only with `bones`, for the tools that do the
+    same thing to a bone as to any item; elsewhere the answer names the id, so
+    a command meant for an object never lands on a bone by accident."""
     if name.isdigit():
         return name, {"result": {"name": name, "id": name}}
     id_resp = _query("get_item_id", name)
-    return id_resp.get("result", {}).get("id"), id_resp
+    result = id_resp.get("result") or {}
+    # An id can hold letters (it is hexadecimal), so it may come through here too.
+    by_id = str(result.get("id")).upper() == name.upper()
+    if result.get("bone_of") and not (bones or by_id):
+        return None, {"error": "%s is a bone of %s. To use this tool on it anyway, give its "
+                               "id: %s" % (name, result["bone_of"], result.get("id"))}
+    return result.get("id"), id_resp
 
 
 def _set_reference_item(command, item, reference):

@@ -310,7 +310,7 @@ def test_the_read_tool_asks_the_ring(server, fake_query):
 def sdk_motion(ring, monkeypatch):
     sdk = ring.lwsdk
     for name, value in (("LWITEM_NULL", None), ("LWI_OBJECT", 1), ("LWI_LIGHT", 2), ("LWI_CAMERA", 3),
-                        ("LWIP_POSITION", 10), ("LWIP_ROTATION", 11), ("LWIP_SCALING", 12),
+                        ("LWI_BONE", 4), ("LWIP_POSITION", 10), ("LWIP_ROTATION", 11), ("LWIP_SCALING", 12),
                         ("LWIP_PIVOT", 13), ("LWIP_PIVOT_ROT", 14), ("LWMOTCTL_KEYFRAMES", 0),
                         ("LWMOTCTL_TARGETING", 1), ("LWMOTCTL_ALIGN_TO_VELOCITY", 2),
                         ("LWMOTCTL_IK", 3), ("LWMOTCTL_ALIGN_TO_PATH", 4), ("LWMOTCTL_POLE", 5)):

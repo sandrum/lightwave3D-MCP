@@ -106,6 +106,38 @@ def _find_item(name):
     return None
 
 
+def _find_bone(name):
+    """(bone id, name of its object) for a bone's name or numeric id, or (None,
+    None). Bones of different objects can share a name; that raises, listing the
+    ids, instead of picking one."""
+    ii = lwsdk.LWItemInfo()
+    found = []
+    obj = ii.first(lwsdk.LWI_OBJECT, lwsdk.LWITEM_NULL)
+    while obj != lwsdk.LWITEM_NULL:
+        bone = ii.first(lwsdk.LWI_BONE, obj)
+        count = 0
+        while bone != lwsdk.LWITEM_NULL and count < _MAX_BONES_PER_OBJECT:
+            if lwsdk.itemid_to_str(bone).upper() == name.upper():
+                return bone, ii.name(obj)
+            if ii.name(bone) == name:
+                found.append((bone, ii.name(obj)))
+            bone = ii.next(bone)
+            count += 1
+        obj = ii.next(obj)
+    if len(found) > 1:
+        raise ValueError("%d bones are called %s, use an id: %s" % (
+            len(found), name, ", ".join("%s (in %s)" % (lwsdk.itemid_to_str(bone), owner)
+                                        for bone, owner in found)))
+    return found[0] if found else (None, None)
+
+
+def _find_item_or_bone(name):
+    """_find_item, then the bones. Only for reads that make sense on a bone: the
+    light, camera and object readers must never be handed one."""
+    item = _find_item(name)
+    return _find_bone(name)[0] if item is None else item
+
+
 def _vec_to_list(v):
     """Best-effort conversion of a PCore::Vector SWIG object to a plain
     list, since it isn't JSON-serializable directly. Confirmed live that
@@ -1023,7 +1055,7 @@ def _get_motion_options(name):
     which channels have one), the axis locks, the pivot and the align-to-path
     look-ahead. Each part is read on its own so one failure doesn't hide the
     rest. Rotation values are radians; `degrees` copies are added."""
-    item = _find_item(name)
+    item = _find_item_or_bone(name)
     if item is None:
         return {"error": "item not found: %s" % name}
     ii = lwsdk.LWItemInfo()
@@ -1168,14 +1200,20 @@ def _get_transform(name):
     Python binding is the 3-arg form `item_info.param(item_id, type,
     time)` returning the vector directly (no separate out-parameter,
     matching the pattern already proven for LWCameraInfo/LWLightInfo in
-    this file). Same live-time fix as camera/light info."""
-    target = _find_item(name)
+    this file). Same live-time fix as camera/light info. `name` can also be a
+    bone's name or id."""
+    target = _find_item_or_bone(name)
     if target is None:
         return {"error": "item not found: %s" % name}
     ii = lwsdk.LWItemInfo()
     t = _current_time()
+    try:
+        world = _vec_to_list(ii.param(target, lwsdk.LWIP_W_POSITION, t))
+    except Exception as exc:  # noqa: BLE001
+        world = "error: %s" % exc
     return {
-        "name": name,
+        "name": ii.name(target),
+        "world_position": world,
         "position": _vec_to_list(ii.param(target, lwsdk.LWIP_POSITION, t)),
         "rotation": _vec_to_list(ii.param(target, lwsdk.LWIP_ROTATION, t)),
         "scale": _vec_to_list(ii.param(target, lwsdk.LWIP_SCALING, t)),
@@ -1295,7 +1333,7 @@ def _get_channels(name):
     labels (TCB/Linear/Stepped/etc.) was established this session; do
     not guess at that mapping without live verification against a key
     with a known, UI-set interpolation type."""
-    item = _find_item(name)
+    item = _find_item_or_bone(name)
     if item is None:
         return {"error": "item not found: %s" % name}
     ii = lwsdk.LWItemInfo()
@@ -1643,10 +1681,10 @@ def _get_item_state(name):
 
 
 def _item_envelopes(name):
-    """({channel name: LWEnvelopeID}, None) for an object, light or camera,
-    or (None, error). Includes envelopes added to settings, such as a light's
+    """({channel name: LWEnvelopeID}, None) for an object, light, camera or
+    bone, or (None, error). Includes envelopes added to settings, such as a light's
     Color.R or a camera's ZoomFactor, not just the transform channels."""
-    item = _find_item(name)
+    item = _find_item_or_bone(name)
     if item is None:
         return None, {"error": "item not found: %s" % name}
     ci = lwsdk.LWChannelInfo()
@@ -2507,10 +2545,14 @@ def _get_item_id(name):
     identified as the actual root cause) converts the opaque NodeID
     handle _find_item() already returns into exactly that numeric string
     form. See PLAN.md 'ParentItem argument format' for the Cmd History
-    evidence."""
+    evidence. A bone's answer also has `bone_of`, its object."""
     item = _find_item(name)
     if item is None:
-        return {"error": "item not found: %s" % name}
+        bone, owner = _find_bone(name)
+        if bone is None:
+            return {"error": "item not found: %s" % name}
+        return {"name": lwsdk.LWItemInfo().name(bone), "id": lwsdk.itemid_to_str(bone),
+                "bone_of": owner}
     return {"name": name, "id": lwsdk.itemid_to_str(item)}
 
 
