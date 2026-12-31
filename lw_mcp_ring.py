@@ -39,6 +39,7 @@ itself):
      need this explicit activation step - just loading via Add Plugins is
      not enough to get inst_acquire() called.)
 """
+import ctypes
 import json
 import os
 import re
@@ -1725,6 +1726,69 @@ def _get_item_state(name):
     return {"items": items}
 
 
+_PARTICLE_ALIVE = 1             # LWPST_ALIVE; 0 is dead, 2 is limbo
+
+
+def _particle_buffer(system, flag, kind, parts):
+    """Every particle's value from one of a system's buffers, as a flat list, or
+    None if it has no such buffer. LightWave copies the whole buffer, so it is
+    asked for the number of bytes first."""
+    pf = lwsdk.LWPSysFuncs()
+    buf = pf.getBufID(system, flag)
+    if buf is None:
+        return None
+    count = pf.getPCount(system)
+    try:
+        size = pf.getBufData(buf, 0)
+    except Exception as exc:
+        size = "no (%s)" % exc
+    _log("particles: buffer %s has %s bytes for %s particles" % (flag, size, count))
+    if isinstance(size, str) or size < count * parts * ctypes.sizeof(kind):
+        one, values = (kind * parts)(), []          # one at a time, as LightWave's example does
+        for index in range(count):
+            pf.getParticle(buf, index, ctypes.addressof(one))
+            values.extend(one)
+        return values
+    data = (kind * (size // ctypes.sizeof(kind) + 1))()
+    pf.getBufData(buf, ctypes.addressof(data))
+    return list(data[:count * parts])
+
+
+def _get_particles(name, limit):
+    """The living particles of an object (name or id) at the current frame, at most
+    `limit` of them, evenly picked: `positions` and, if the emitter hands them out,
+    `sizes`."""
+    ii = lwsdk.LWItemInfo()
+    item = ii.first(lwsdk.LWI_OBJECT, lwsdk.LWITEM_NULL)
+    while item != lwsdk.LWITEM_NULL and name not in (ii.name(item), lwsdk.itemid_to_str(item)):
+        item = ii.next(item)
+    if item == lwsdk.LWITEM_NULL:
+        return {"error": "object not found: %s" % name}
+    _log("particles: before getPSys")
+    systems = lwsdk.LWPSysFuncs().getPSys(item)
+    positions, sizes, total = [], [], 0
+    for system in systems or ():
+        count = lwsdk.LWPSysFuncs().getPCount(system)
+        total += count
+        if count < 1:
+            continue
+        where = _particle_buffer(system, lwsdk.LWPSB_POS, ctypes.c_float, 3)
+        if where is None:
+            continue
+        state = _particle_buffer(system, lwsdk.LWPSB_ENB, ctypes.c_ubyte, 1)
+        size = _particle_buffer(system, lwsdk.LWPSB_SIZ, ctypes.c_float, 1)
+        for n in range(count):
+            if state is None or state[n] == _PARTICLE_ALIVE:
+                positions.append([round(v, 5) for v in where[3 * n:3 * n + 3]])
+                sizes.append(None if size is None else round(size[n], 5))
+    alive = len(positions)
+    if alive > limit:
+        picked = [n * alive // limit for n in range(limit)]
+        positions, sizes = [positions[n] for n in picked], [sizes[n] for n in picked]
+    return {"item": name, "frame": lwsdk.LWTimeInfo().frame, "systems": len(systems or ()),
+            "count": total, "alive": alive, "positions": positions, "sizes": sizes}
+
+
 def _item_envelopes(name):
     """({channel name: LWEnvelopeID}, None) for an object, light, camera or
     bone, or (None, error). Includes envelopes added to settings, such as a light's
@@ -2803,6 +2867,9 @@ def _handle_query(text):
             parts_dk = arg.split("|")
             payload = {"result": _delete_node_key(parts_dk[0] or "CONNECTOR", parts_dk[1],
                                                   parts_dk[2], float(parts_dk[3]))}
+        elif command == "get_particles":
+            parts_gp = arg.split("|")
+            payload = {"result": _get_particles(parts_gp[0], int(parts_gp[1]))}
         elif command == "get_item_state":
             payload = {"result": _get_item_state(arg)}
         elif command == "set_envelope_key":

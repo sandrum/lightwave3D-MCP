@@ -294,6 +294,31 @@ def use_point_caches(text, blocks, caches, meshes):
     return "\n".join(lines) + "\n"
 
 
+def ball_cloud(balls, room, ball):
+    """The points of `room` balls: one per (position, radius) in `balls`, and the
+    rest shrunk to nothing. `ball` is the points of one with radius 1."""
+    points = []
+    for n in range(room):
+        (x, y, z), radius = balls[n] if n < len(balls) else ((0.0, 0.0, 0.0), 0.0)
+        points += [(x + a * radius, y + b * radius, z + c * radius) for a, b, c in ball]
+    return points
+
+
+def add_cached_object(text, mesh, cache):
+    """(the scene with one more object, `mesh`, whose points come from the point
+    cache file `cache`; the object's id)."""
+    lines = text.split("\n")
+    number = 0xFFFF
+    while "%08X" % (0x10000000 + number) in text.upper():
+        number -= 1
+    item = "%08X" % (0x10000000 + number)
+    at = next(i for i, line in enumerate(lines) if line.startswith(("AddLight", "AddCamera")))
+    block = (["LoadObjectLayer 1 %s %s" % (item, mesh.replace("\\", "/")),
+              "Plugin DisplacementHandler 1 MD_Plug"]
+             + (_CACHE_BLOCK % cache.replace("\\", "/")).split("\n") + ["EndPlugin"])
+    return "\n".join(lines[:at] + block + lines[at:]), item
+
+
 def pictures(out_dir):
     """{frame: path} of the pictures a render wrote, in frame order."""
     found = {}

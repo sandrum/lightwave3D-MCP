@@ -68,7 +68,8 @@ Cmd History check.
   "Dynamics"), `lw_set_constraint_bodies` and `lw_bake_dynamics`. FX: cloth,
   collision and gravity are done (`lw_calculate_fx`, `lw_get_fx_settings`,
   `lw_set_fx_settings`, PLAN.md "FX plug-ins"), and snapshots show the
-  shapes (PLAN.md "FX shapes in snapshots"). SoftFX, HardFX, wind and particles
+  shapes (PLAN.md "FX shapes in snapshots") and the particles
+  (`lw_get_particles`, PLAN.md "Particles in snapshots"). SoftFX, HardFX, wind and particles
   have named settings too (PLAN.md "Settings of the other FX plug-ins").
 - **Gap**: a surface's smoothing can't be set. The only call for it crashes
   Layout (PLAN.md "lw_set_surface without the crash").

@@ -5140,8 +5140,8 @@ Limits:
 - Once, after adding soft and hard body sheets, both cloths stayed flat through
   a calculation. Changing one cloth's settings and recalculating cured it; the
   same values did not do it again.
-- Particles cannot be measured. The other plug-ins' settings: "Settings of the
-  other FX plug-ins".
+- Particles: "Particles in snapshots". The other plug-ins' settings: "Settings of
+  the other FX plug-ins".
 
 ## Setting a target did not aim the item
 
@@ -5253,7 +5253,7 @@ The command line renderer can't calculate cloth, soft or hard FX, so
 
 Confirmed live: a cloth over a ball, a subdivided cloth under a moved, turned
 and scaled parent, and a soft body on a character with bones. HardFX uses the
-same route and was not tried. Particles are not drawn.
+same route and was not tried. Particles: "Particles in snapshots".
 
 `bounce_percent` of a collision object is also how firmly it holds things out.
 A cloth with a 0.02 m offset on a ball whose top is at 0.90 m came to rest at:
@@ -5405,7 +5405,8 @@ Checked on Layout 2019.1.5:
 - A soft ball whose key stops at 1.8 m swung on to 2.44 m and back.
 - Wind of 3 m/s moved a hard body (`wind_effect` accelerate) 0.74 m in 24 frames
   at resistance 1, 0.01 m at the default 0.01, and not at all at power 0.
-- Particles rose and bent with the wind in the viewport; not measured.
+- Wind of 3 m/s in x carried 31 particles 0.41 m sideways on average within 30
+  frames, the oldest 1.1 m (`lw_get_particles`, emitter resistance 1).
 
 Things to know:
 
@@ -5742,3 +5743,35 @@ Tools: `lw_set_fog`, `lw_set_scene_values`, `lw_get_scene_values`.
 the top; the scene-wide envelopes are in the group `Global`. The crash in "LWChannelInfo
 crash" came from an item ID in place of the parent group. Tried once in the ring, and
 taken out again because the leftovers are not worth keying.
+
+## Particles in snapshots
+
+`lwsn` can't calculate particles, but it can draw them once Layout says where they are.
+The ring command `get_particles <name or id>|<limit>` reads an object's living particles at
+the current frame through `LWPSysFuncs`, the way LightWave's own example does. For every
+frame to be drawn the server goes there, reads each enabled `FX_Emitter`, and writes one
+extra object into the render copy: a ball per particle, moved by a point cache (MD_Plug, as
+for cloth). Balls not in use at a frame are shrunk to nothing. The playhead is put back.
+
+Confirmed live on an emitter null (30 a second, 30 fps):
+
+- Positions are world coordinates. They follow a moved, turned and scaled emitter, with
+  `world_coordinates` on or off, so nothing has to be converted.
+- With velocity (1, 5, 0) and gravity -9.8 the first particle was exactly 1 m along x after
+  a second, and in y within 0.05 m of the free fall formula.
+- A snapshot shows the same arc as Layout's own viewport, compared by eye.
+- An emitter moved without `lw_calculate_fx` gives positions that are near but not right
+  (-1.76 m where a calculation gave -1.98 m).
+- Sizes: the emitter always hands out a size, and it is 1.0 when `output_size` is off. The
+  size is used as the ball's radius only with `output_size` on, which matches the spheres
+  `show_size` draws. Otherwise the balls are 0.7% of the picture's width at their distance.
+
+Limits:
+
+- Plain white balls, whatever the particles are meant to look like (HyperVoxels, sprites).
+- At most 1,000 balls a picture, evenly picked; the reply says so. For an animation the
+  pick changes as the number alive changes, so single balls can seem to jump.
+- Reading takes about a second per frame. A 16 frame preview took 27 s.
+- `FX_Emitter` only. Particles attached with FX_Link or from other plug-ins were not tried.
+
+Tool: `lw_get_particles`.
