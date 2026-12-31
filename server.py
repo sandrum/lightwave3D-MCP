@@ -60,6 +60,7 @@ from lwcommandport.modeler import Modeler
 import lw_mcp_config  # shared ports/exchange folder - see .env.example
 import lw_mcp_fx  # FX settings and windows
 import lw_mcp_lwo  # reading object files for lw_get_bounds
+import lw_mcp_projection  # the picture in a light's node graph
 import lw_mcp_snapshot  # scene rewriting for lw_snapshot
 
 HOST = lw_mcp_config.HOST
@@ -1356,6 +1357,149 @@ def lw_set_light_flag(light: str, flag: str, enabled: bool) -> str:
     if after is not None:
         result["now"] = state(after)
     return json.dumps({"result": result})
+
+
+# Projected pictures (PLAN.md "Light nodes and projected pictures").
+def _light_graph(light_id, folder, text=None):
+    """The text of a light's node graph, after loading `text` into it if given.
+    Raises ValueError. The path has to be quoted, or LightWave writes nothing."""
+    lw = _layout()
+    if text is not None:
+        path = os.path.join(folder, "load.txt")
+        with open(path, "w", encoding="utf-8", newline="\r\n") as handle:
+            handle.write(text)
+        _undo_hazard["ring_write"] = True
+        lw._send_command("LightLoadNodes", [light_id, '"%s"' % path])
+        time.sleep(0.8)
+    path = os.path.join(folder, "save_%d.txt" % len(os.listdir(folder)))
+    lw._send_command("LightSaveNodes", [light_id, '"%s"' % path])
+    deadline = time.monotonic() + 5
+    while True:
+        time.sleep(0.2)
+        try:
+            with open(path, encoding="utf-8", errors="surrogateescape") as handle:
+                found = handle.read()
+            if "{ Connections" in found and found.rstrip().endswith("}"):
+                return found
+        except OSError:
+            pass
+        if time.monotonic() > deadline:
+            raise ValueError("LightWave did not save the light's nodes; a dialog may be open")
+
+
+def _light_for_nodes(light):
+    """(light's ID, its type number, None) or (None, None, error reply)."""
+    if not _host_is_local():
+        return None, None, json.dumps({"error": "this exchanges the light's nodes as a file, "
+                                                "which needs LightWave on the same machine as "
+                                                "the server"})
+    if str(light).isdigit():
+        return None, None, json.dumps({"error": "give the light's name, not an ID"})
+    info = _query("get_light_info", light).get("result") or {}
+    if "type" not in info:
+        return None, None, json.dumps({"error": "could not read light %s" % light,
+                                       "detail": info})
+    row = next((row for row in _hierarchy_rows() or [] if row["name"] == light
+                and row["type"] != "LIGHT"), None)
+    if row:
+        return None, None, json.dumps({"error": "%s is also the name of another item; rename "
+                                                "one first" % light})
+    light_id, id_resp = _resolve_item_id(light)
+    if light_id is None or light_id[0] != "2":
+        return None, None, json.dumps({"error": "%s is not a light" % light, "detail": id_resp})
+    return light_id, info["type"], None
+
+
+@mcp.tool()
+def lw_set_light_projection(light: str, image: str, size: float = 1.0,
+                            repeat: bool = False) -> str:
+    """Make a light project a picture, like a slide projector, a stained-glass
+    window or a gobo (light shaped by leaves, blinds...). `light` is its name,
+    `image` the absolute path of a picture file. It is upright and unmirrored as
+    seen from the light, and moves and turns with it.
+
+    `size` is the picture's width, its height follows from the file. For a spot
+    light 1 means as wide as the cone, and it grows with distance, like a real
+    projector's; the cone cuts the corners off. For distant, point, area and linear
+    lights it is metres and the same at every distance. Outside the picture the
+    light is dark, unless `repeat` tiles it.
+
+    The picture multiplies the light's color, so a white light shows it as it is.
+    Set it again after changing the light's type, since the size means something
+    else then. Calling this again replaces the picture; lw_remove_light_projection takes it
+    off. It is made of light nodes: an Image node wired into the light shader's
+    Illumination Color, switched on with "use_nodes" (LightWave 2019 has no
+    projection image setting any more). For other light nodes give the node tools
+    "light:<name>" as `surface`. lw_snapshot shows the result. Needs LightWave on
+    this machine."""
+    if not _is_number(size) or size <= 0:
+        return json.dumps({"error": "size must be a number above 0"})
+    if not _is_abs_path(str(image)):
+        return json.dumps({"error": "image must be an absolute path"})
+    light_id, kind, error = _light_for_nodes(light)
+    if error:
+        return error
+    loaded = json.loads(lw_load_image(image))
+    if "error" in loaded:
+        return json.dumps(loaded)
+    width, height = loaded["result"]["image"].get("size") or (0, 0)
+    if not width or not height:
+        return json.dumps({"error": "could not read the picture's size"})
+    # A spot light's nodes see its cone as 2 wide at any distance, with Y pointing
+    # down; other lights see metres, with Y up.
+    spot = kind == _LIGHT_TYPES["spot"][1]
+    across = float(size) * (2 if spot else 1)
+    scale = (across, across * height / width * (-1 if spot else 1))
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    try:
+        before = _light_graph(light_id, folder)
+        was = lw_mcp_projection.picture(before)
+        after = _light_graph(light_id, folder, lw_mcp_projection.with_picture(
+            before, str(image), scale, repeat))
+        now = lw_mcp_projection.picture(after)
+    except (OSError, ValueError) as exc:
+        return json.dumps({"error": str(exc)})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    if (not now or not now.get("filename") or not now["scale"]
+            or not _same_path(_full_path(now["filename"]), str(image))
+            or now["repeat"] != bool(repeat)
+            or any(abs(a - b) > 1e-5 * max(1, abs(b)) for a, b in zip(now["scale"], scale))):
+        return json.dumps({"error": "the light's nodes read back differently", "read": now})
+    switch = json.loads(lw_set_light_flag(light, "use_nodes", True))
+    if not switch.get("result", {}).get("now"):
+        return json.dumps({"error": "the picture is set, but the light's nodes could not be "
+                                    "switched on", "detail": switch})
+    result = {"light": light, "image": str(image), "node": now["node"], "repeat": now["repeat"],
+              "size": size, "size_means": "part of the cone's width" if spot else "metres"}
+    if was and was.get("type") != "Image":
+        result["note"] = "%s fed the light's color before and is now unconnected" % was["node"]
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_remove_light_projection(light: str) -> str:
+    """Take the projected picture off a light (lw_set_light_projection), leaving
+    its other nodes alone. `light` is the light's name. The picture stays in the
+    Image Editor. Needs LightWave on this machine."""
+    light_id, _, error = _light_for_nodes(light)
+    if error:
+        return error
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    try:
+        before = _light_graph(light_id, folder)
+        was = lw_mcp_projection.picture(before)
+        edited = lw_mcp_projection.without_picture(before)
+        if edited is None:
+            return json.dumps({"error": "%s projects no picture" % light, "feeding_color": was})
+        now = lw_mcp_projection.picture(_light_graph(light_id, folder, edited))
+    except (OSError, ValueError) as exc:
+        return json.dumps({"error": str(exc)})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    if now is not None:
+        return json.dumps({"error": "the picture is still there", "read": now})
+    return json.dumps({"result": {"light": light, "removed": _full_path(was.get("filename") or "")}})
 
 
 # Camera Properties writes (ROADMAP4 category 6).
@@ -8369,7 +8513,14 @@ def lw_get_surface_nodes(surface: str = "CONNECTOR") -> str:
     Confirmed live: even a "Standard"-material surface that was never
     manually node-edited already has an implicit 3-node graph ("Surface"/
     "Input"/"Standard (1)") - LightWave's nodal architecture underlies
-    every surface, not just ones built by hand in the Node Editor."""
+    every surface, not just ones built by hand in the Node Editor.
+
+    LIGHTS HAVE NODES TOO: this and every other node tool take
+    `surface="light:<light's name>"`. A light starts with "Light Shader" (the
+    root, in place of "Surface") and "Input"; what is wired into the shader's
+    Illumination Color, Luminaire Color (the visible light source) or Volumetric
+    Color takes effect while lw_set_light_flag "use_nodes" is on. To project a
+    picture use lw_set_light_projection."""
     return json.dumps(_query("get_surface_nodes", surface))
 
 
@@ -8458,9 +8609,18 @@ def lw_probe_node_write_sigs() -> str:
     return json.dumps(_query("probe_node_write_sigs"))
 
 
+# LightWave's own node types, by the name it stores (not always the one it shows:
+# "Vec Mul" is shown as Multiply), read from object files it saved.
+_NODE_TYPES = ("Add", "Add Materials", "Bump Layer", "Clamp", "Color", "Conductor", "Crackle",
+               "Crumple", "Dielectric", "Fresnel", "Gradient", "Honeycomb", "Image", "Incidence",
+               "Multiply Material", "NormalMap", "Occlusion", "Principled BSDF", "SSS", "Scalar",
+               "Scalar Layer", "Standard", "Turbulence", "Turbulence2D", "Turbulent Noise",
+               "Vec Add", "Vec Add 4", "Vec Mul", "Vertex Color")
+
+
 @mcp.tool()
 def lw_add_node(surface: str = "CONNECTOR", node_type: str = "Principled BSDF",
-                x: int = 0, y: int = 0) -> str:
+                x: int = 0, y: int = 0, unlisted: bool = False) -> str:
     """Create a new, unconnected node in a surface's node graph (Node
     Editor writing, step 1). Returns the new node's node_name (e.g.
     "Principled BSDF (2)" - one past the highest existing instance) and
@@ -8469,12 +8629,13 @@ def lw_add_node(surface: str = "CONNECTOR", node_type: str = "Principled BSDF",
     origin, where it can overlap other nodes); larger values go left/up,
     roughly a pixel per unit - see lw_move_node for the details.
 
+    `node_type` is one of LightWave's stored type names; a wrong one is refused
+    with the list of known ones (Multiply is "Vec Mul", Constant is a category:
+    use "Color" or "Scalar"). A type that is already in the graph is accepted
+    too. For another one, such as a plug-in's, set `unlisted`, but only with a
+    server_user_name that lw_get_surface_nodes gave for a real node.
+
     **CRITICAL, confirmed live: an invalid `node_type` freezes Layout.**
-    `node_type` must be an exact server_user_name string already
-    confirmed to exist via lw_get_surface_nodes on a real node instance
-    (e.g. "Principled BSDF", "Standard") - NOT a category name from the
-    Node Editor's own "Add Node" browser panel (e.g. "Constant" is a
-    CATEGORY heading there, not a real node type name) and not a guess.
     An unknown type pops a modal "Plug-in Missing: No plug-in of type
     NodeHandler found..." dialog that freezes Layout's main thread until
     a human clicks "No" - the same failure shape as the Content
@@ -8494,6 +8655,14 @@ def lw_add_node(surface: str = "CONNECTOR", node_type: str = "Principled BSDF",
 
     Close and reopen an open Surface Editor to see changes; safest with
     the Node Editor closed. See PLAN.md "Node Editor writing"."""
+    if not unlisted and node_type not in _NODE_TYPES:
+        graph = _query("get_surface_nodes", surface)
+        nodes = (graph.get("result") or {}).get("nodes")
+        if nodes is None:
+            return json.dumps(graph)
+        if node_type not in [node["server_user_name"] for node in nodes]:
+            return json.dumps({"error": "%s is not a known node type, and a wrong one freezes "
+                                        "Layout" % node_type, "known": list(_NODE_TYPES)})
     return json.dumps(_query("add_node", "%s|%s|%d|%d" % (surface, node_type, x, y)))
 
 
@@ -8507,7 +8676,7 @@ def lw_connect_nodes(surface: str = "CONNECTOR", from_node: str = "Principled BS
 
     `from_node`/`to_node` are node_name values from lw_get_surface_nodes
     (e.g. "Principled BSDF (1)"); `to_node="Surface"` is the root output
-    node. `input_name` is an input on `to_node` as listed by
+    node; on a light (`surface="light:<name>"`) that is "Light Shader". `input_name` is an input on `to_node` as listed by
     lw_get_node_inputs (for "Surface": Material, Normal, Bump,
     Displacement, Clip - its OpenGL input can't currently be addressed).
     `output_name` selects an output on `from_node`; empty means its

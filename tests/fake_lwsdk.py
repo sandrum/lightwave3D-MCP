@@ -47,12 +47,17 @@ INPUTS = {
     "Input": [],
     "Standard": ["Color", "Diffuse", "Bump"],
     "Principled BSDF": ["Color", "Roughness", "Metallic", "Normal", "Bump"],
+    # byIndex leaves the last one, Volumetric Color, out like it does for Surface
+    "Light Shader": [None, "Luminaire Color", "Illumination Color"],
+    "Image": ["Opacity"],
 }
 OUTPUTS = {
     "Surface": [],
     "Input": ["Item ID"],
     "Standard": ["Material"],
     "Principled BSDF": ["Material"],
+    "Light Shader": [],
+    "Image": ["Color", "Alpha"],
 }
 
 # --- scene state ----------------------------------------------------------
@@ -68,16 +73,30 @@ class Surface(object):
 
 
 _surfaces = {}
+_lights = []                 # Surface objects too: a light is a graph with a name
+LWI_LIGHT, LWITEM_NULL = "light", None
 
 
 def reset():
     _surfaces.clear()
+    del _lights[:]
 
 
 def add_surface(name, text):
     surface = Surface(name, text)
     _surfaces[name] = surface
     return surface
+
+
+def add_light(name, text):
+    light = Surface(name, text)
+    light.item_id = "2%07d" % len(_lights)
+    _lights.append(light)
+    return light
+
+
+def itemid_to_str(light):
+    return light.item_id
 
 
 def _nodes(surface):
@@ -118,6 +137,26 @@ class LWSurfaceFuncs(object):
         return ("top", surf)
 
 
+class LWItemInfo(object):
+    def first(self, kind, parent):
+        return _lights[0] if _lights else None
+
+    def next(self, light):
+        index = _lights.index(light) + 1
+        return _lights[index] if index < len(_lights) else None
+
+    def name(self, light):
+        return light.name
+
+    def chanGroup(self, light):
+        return ("item", light)
+
+
+class LWLightInfo(object):
+    def nodeEditor(self, light):
+        return light
+
+
 class LWNodeEditorFuncs(object):
     def numberOfNodes(self, editor):
         return len(_nodes(editor))
@@ -154,6 +193,9 @@ class LWNodeInputFuncs(object):
 
     def byIndex(self, node, index):
         return _Socket(node, index, INPUTS[node.server][index])
+
+    def type(self, socket):
+        return 1
 
     def name(self, socket):
         return socket.name
@@ -197,16 +239,21 @@ class LWFileIOFuncs(object):
         pass
 
 
+def _owner(key):
+    return key if isinstance(key, Surface) else _surfaces[key]
+
+
 class LWChannelInfo(object):
     """Groups: ("top", surf) -> ("nodes", surf) -> ("node", surf, node_name);
     channels: ("chan", surf, node_name, channel_name)."""
 
     def nextGroup(self, parent, previous):
+        assert isinstance(parent, tuple), "an item ID here crashes Layout"
         kind, surf = parent[0], parent[1]
-        if kind == "top":
+        if kind in ("top", "item"):
             children = [("nodes", surf)]
         elif kind == "nodes":
-            children = [("node", surf, name) for name in sorted(_surfaces[surf].envelopes)]
+            children = [("node", surf, name) for name in sorted(_owner(surf).envelopes)]
         else:
             children = []
         index = 0 if previous is None else children.index(previous) + 1
@@ -217,7 +264,7 @@ class LWChannelInfo(object):
 
     def nextChannel(self, group, previous):
         surf, node = group[1], group[2]
-        names = sorted(_surfaces[surf].envelopes.get(node, {}))
+        names = sorted(_owner(surf).envelopes.get(node, {}))
         index = 0 if previous is None else names.index(previous[3]) + 1
         return ("chan", surf, node, names[index]) if index < len(names) else None
 
@@ -225,7 +272,7 @@ class LWChannelInfo(object):
         return chan[3]
 
     def channelEnvelope(self, chan):
-        return _surfaces[chan[1]].envelopes[chan[2]][chan[3]]
+        return _owner(chan[1]).envelopes[chan[2]][chan[3]]
 
 
 class LWEnvelopeFuncs(object):

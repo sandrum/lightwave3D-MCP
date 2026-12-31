@@ -1382,6 +1382,61 @@ _MAX_SURFACE_GROUPS = 30
 _MAX_SURFACE_CHANNELS = 60
 
 
+_LIGHT_PREFIX = "light:"
+_LIGHT_ROOT = "Light Shader"
+# byIndex leaves the last input of a root node out (see _input_names).
+_LIGHT_ROOT_INPUTS = ("Luminaire Color", "Illumination Color", "Volumetric Color")
+
+
+def _graph_owner(name):
+    """What a node tool's `surface` argument names: ("surface", id, None), or
+    ("light", id, None) for "light:<name or ID>"; (None, None, error) if neither.
+    A surface that really has such a name wins."""
+    surf_ids = lwsdk.LWSurfaceFuncs().byName(name, None)
+    if surf_ids:
+        return "surface", surf_ids[0], None
+    if not name.startswith(_LIGHT_PREFIX):
+        return None, None, {"error": "surface not found: %s" % name}
+    wanted = name[len(_LIGHT_PREFIX):]
+    ii = lwsdk.LWItemInfo()
+    light = ii.first(lwsdk.LWI_LIGHT, lwsdk.LWITEM_NULL)
+    while light != lwsdk.LWITEM_NULL:
+        if ii.name(light) == wanted or lwsdk.itemid_to_str(light).upper() == wanted.upper():
+            return "light", light, None
+        light = ii.next(light)
+    return None, None, {"error": "light not found: %s" % wanted}
+
+
+def _node_editor(name):
+    """(node editor, None) of a surface or a light, or (None, error)."""
+    kind, owner, error = _graph_owner(name)
+    if error:
+        return None, error
+    if kind == "light":
+        return lwsdk.LWLightInfo().nodeEditor(owner), None
+    return lwsdk.LWSurfaceFuncs().getNodeEditor(owner), None
+
+
+def _find_channel_group(parent, name, depth):
+    """The channel group called `name` up to `depth` levels below `parent`,
+    which must be a group: an item ID here crashes Layout."""
+    ci = lwsdk.LWChannelInfo()
+    group, groups = None, []
+    for _ in range(_MAX_SURFACE_GROUPS):
+        group = ci.nextGroup(parent, group)
+        if group is None:
+            break
+        if ci.groupName(group) == name:
+            return group
+        groups.append(group)
+    if depth > 1:
+        for group in groups:
+            found = _find_channel_group(group, name, depth - 1)
+            if found is not None:
+                return found
+    return None
+
+
 def _get_surface_nodes(surf_name):
     """ROADMAP3.md item 2 - list every node in a surface's node graph
     (e.g. "Surface", "Input", "Standard (1)", "Principled BSDF (1)" for
@@ -1398,12 +1453,9 @@ def _get_surface_nodes(surf_name):
     plain type name (e.g. "Principled BSDF") without that suffix - use
     server_user_name to find a node type regardless of how many
     instances exist, node_name to address one specific instance."""
-    surf_ids = lwsdk.LWSurfaceFuncs().byName(surf_name, None)
-    if not surf_ids:
-        return {"error": "surface not found: %s" % surf_name}
-    surf = surf_ids[0]
-    sf = lwsdk.LWSurfaceFuncs()
-    editor = sf.getNodeEditor(surf)
+    editor, error = _node_editor(surf_name)
+    if error:
+        return error
 
     nef = lwsdk.LWNodeEditorFuncs()
     nf = lwsdk.LWNodeFuncs()
@@ -1439,12 +1491,9 @@ def _get_node_inputs(surf_name, target_node_name):
     machinery ROADMAP2.md item 9 already proved safe. This is a real,
     confirmed limitation, not a placeholder: a parameter with no
     envelope has no value reachable through this connector today."""
-    surf_ids = lwsdk.LWSurfaceFuncs().byName(surf_name, None)
-    if not surf_ids:
-        return {"error": "surface not found: %s" % surf_name}
-    surf = surf_ids[0]
-    sf = lwsdk.LWSurfaceFuncs()
-    editor = sf.getNodeEditor(surf)
+    editor, error = _node_editor(surf_name)
+    if error:
+        return error
     nef = lwsdk.LWNodeEditorFuncs()
     nf = lwsdk.LWNodeFuncs()
 
@@ -1464,6 +1513,10 @@ def _get_node_inputs(surf_name, target_node_name):
     for i in range(min(input_count, _MAX_INPUTS_PER_NODE)):
         inp = nif.byIndex(target_node, i)
         inputs.append({"name": nif.name(inp), "type": nif.type(inp)})
+    if target_node_name == _LIGHT_ROOT:
+        listed = [entry["name"] for entry in inputs]
+        inputs += [{"name": name, "type": None} for name in _LIGHT_ROOT_INPUTS
+                   if name not in listed]
     return {"surface": surf_name, "node": target_node_name, "inputs": inputs}
 
 
@@ -1524,25 +1577,17 @@ def _node_channel_envelopes(surf_name, node_name):
     """{"envelopes": {channel_name: LWEnvelopeID}} for one node's
     enveloped inputs - the channel walk shared by _node_envelopes (read)
     and _set_node_key/_delete_node_key (write)."""
-    surf_ids = lwsdk.LWSurfaceFuncs().byName(surf_name, None)
-    if not surf_ids:
-        return {"error": "surface not found: %s" % surf_name}
-    top_group = lwsdk.LWSurfaceFuncs().chanGrp(surf_ids[0])
+    kind, owner, error = _graph_owner(surf_name)
+    if error:
+        return error
     ci = lwsdk.LWChannelInfo()
-
-    nodes_group = ci.nextGroup(top_group, None)
-    if nodes_group is None:
-        return {"envelopes": {}}
-
-    target_group = None
-    group = None
-    for _ in range(_MAX_SURFACE_GROUPS):
-        group = ci.nextGroup(nodes_group, group)
-        if group is None:
-            break
-        if ci.groupName(group) == node_name:
-            target_group = group
-            break
+    if kind == "light":
+        target_group = _find_channel_group(lwsdk.LWItemInfo().chanGroup(owner), node_name, 3)
+    else:
+        target_group = None
+        nodes_group = ci.nextGroup(lwsdk.LWSurfaceFuncs().chanGrp(owner), None)
+        if nodes_group is not None:
+            target_group = _find_channel_group(nodes_group, node_name, 1)
     if target_group is None:
         return {"envelopes": {}}
 
@@ -1794,10 +1839,9 @@ def _add_node(surf_name, node_type, x=0, y=0):
     name or a guess."""
     if '"' in node_type or "\n" in node_type or not node_type.strip():
         return {"error": "invalid node_type: %r" % node_type}
-    surf_ids = lwsdk.LWSurfaceFuncs().byName(surf_name, None)
-    if not surf_ids:
-        return {"error": "surface not found: %s" % surf_name}
-    editor = lwsdk.LWSurfaceFuncs().getNodeEditor(surf_ids[0])
+    editor, error = _node_editor(surf_name)
+    if error:
+        return error
     nef = lwsdk.LWNodeEditorFuncs()
     nf = lwsdk.LWNodeFuncs()
 
@@ -1878,6 +1922,8 @@ def _input_names(nif, node):
         name = nif.name(nif.byIndex(node, i))
         if name:
             names.append(name)
+    if lwsdk.LWNodeFuncs().nodeName(node) == _LIGHT_ROOT:
+        names += [name for name in _LIGHT_ROOT_INPUTS if name not in names]
     return names
 
 
@@ -1925,10 +1971,9 @@ def _transfer_node_graph(surf_name, name, mode, direction):
         return {"error": "a bare file name is required"}
     if mode not in ("binary", "ascii"):
         return {"error": "mode must be binary or ascii"}
-    surf_ids = lwsdk.LWSurfaceFuncs().byName(surf_name, None)
-    if not surf_ids:
-        return {"error": "surface not found: %s" % surf_name}
-    editor = lwsdk.LWSurfaceFuncs().getNodeEditor(surf_ids[0])
+    editor, error = _node_editor(surf_name)
+    if error:
+        return error
     path = lw_mcp_config.exchange_path(name)
     iomode = lwsdk.LWIO_BINARY if mode == "binary" else lwsdk.LWIO_ASCII
     fio = lwsdk.LWFileIOFuncs()
@@ -2027,10 +2072,9 @@ def _rewire_nodes(surf_name, to_node_name, input_name, from_node_name, output_na
     names = [surf_name, to_node_name, input_name, from_node_name or "", output_name or ""]
     if any('"' in n or "\n" in n for n in names):
         return {"error": "names may not contain quotes or newlines"}
-    surf_ids = lwsdk.LWSurfaceFuncs().byName(surf_name, None)
-    if not surf_ids:
-        return {"error": "surface not found: %s" % surf_name}
-    editor = lwsdk.LWSurfaceFuncs().getNodeEditor(surf_ids[0])
+    editor, error = _node_editor(surf_name)
+    if error:
+        return error
     nef = lwsdk.LWNodeEditorFuncs()
     nf = lwsdk.LWNodeFuncs()
 
@@ -2091,7 +2135,7 @@ def _rewire_nodes(surf_name, to_node_name, input_name, from_node_name, output_na
     return result
 
 
-_UNREMOVABLE_NODES = ("Surface", "Input")
+_UNREMOVABLE_NODES = ("Surface", "Input", _LIGHT_ROOT)
 
 
 def _node_block_span(lines, node_name):
@@ -2151,10 +2195,9 @@ def _move_node(surf_name, node_name, x, y):
     coordinates LightWave actually has."""
     if '"' in node_name or "\n" in node_name or not node_name:
         return {"error": "invalid node name: %r" % node_name}
-    surf_ids = lwsdk.LWSurfaceFuncs().byName(surf_name, None)
-    if not surf_ids:
-        return {"error": "surface not found: %s" % surf_name}
-    editor = lwsdk.LWSurfaceFuncs().getNodeEditor(surf_ids[0])
+    editor, error = _node_editor(surf_name)
+    if error:
+        return error
     nef = lwsdk.LWNodeEditorFuncs()
     nf = lwsdk.LWNodeFuncs()
     if _find_node(nef, nf, editor, node_name) is None:
@@ -2196,11 +2239,10 @@ def _remove_node(surf_name, node_name):
     if '"' in node_name or "\n" in node_name or not node_name:
         return {"error": "invalid node name: %r" % node_name}
     if node_name in _UNREMOVABLE_NODES:
-        return {"error": "%s is built into every surface and can't be removed" % node_name}
-    surf_ids = lwsdk.LWSurfaceFuncs().byName(surf_name, None)
-    if not surf_ids:
-        return {"error": "surface not found: %s" % surf_name}
-    editor = lwsdk.LWSurfaceFuncs().getNodeEditor(surf_ids[0])
+        return {"error": "%s is built in and can't be removed" % node_name}
+    editor, error = _node_editor(surf_name)
+    if error:
+        return error
     nef = lwsdk.LWNodeEditorFuncs()
     nf = lwsdk.LWNodeFuncs()
     if _find_node(nef, nf, editor, node_name) is None:
@@ -2303,10 +2345,9 @@ def _get_node_values(surf_name, node_name):
     LWNodeInputFuncs.evaluate_* can't give outside a render - by saving
     the graph as ASCII and parsing the node's block (see _node_attrs).
     Read-only: nothing is loaded back."""
-    surf_ids = lwsdk.LWSurfaceFuncs().byName(surf_name, None)
-    if not surf_ids:
-        return {"error": "surface not found: %s" % surf_name}
-    editor = lwsdk.LWSurfaceFuncs().getNodeEditor(surf_ids[0])
+    editor, error = _node_editor(surf_name)
+    if error:
+        return error
     nef = lwsdk.LWNodeEditorFuncs()
     nf = lwsdk.LWNodeFuncs()
     if _find_node(nef, nf, editor, node_name) is None:
@@ -2352,10 +2393,9 @@ def _set_node_input(surf_name, node_name, input_name, values):
     Re-saves afterwards and reports the value LightWave actually holds,
     plus a warning when a wire feeds the input (the wire then decides
     the input, not this value)."""
-    surf_ids = lwsdk.LWSurfaceFuncs().byName(surf_name, None)
-    if not surf_ids:
-        return {"error": "surface not found: %s" % surf_name}
-    editor = lwsdk.LWSurfaceFuncs().getNodeEditor(surf_ids[0])
+    editor, error = _node_editor(surf_name)
+    if error:
+        return error
     nef = lwsdk.LWNodeEditorFuncs()
     nf = lwsdk.LWNodeFuncs()
     if _find_node(nef, nf, editor, node_name) is None:

@@ -125,7 +125,7 @@ def test_remove_unwired_node_keeps_other_wires(ring, surface):
 
 @pytest.mark.parametrize("node", ["Surface", "Input"])
 def test_built_in_nodes_cannot_be_removed(ring, surface, node):
-    assert "built into every surface" in ring._remove_node("CONNECTOR", node)["error"]
+    assert "is built in" in ring._remove_node("CONNECTOR", node)["error"]
     assert surface.loads == 0
 
 
