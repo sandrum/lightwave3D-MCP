@@ -177,12 +177,12 @@ def find(name, scene, content):
 
 
 def pictures(data):
-    """The still images an object file names."""
+    """The still images an object file names, and the first tile of UDIM sets."""
     names, new = [], data[8:12] == b"LWO3"
     for tag, body in lw_mcp_lwo.chunks(data):
         if tag != b"CLIP" and not (tag == b"FORM" and body[:4] == b"CLIP"):
             continue
-        at = body.find(b"STIL")
+        at = max(body.find(b"STIL"), body.find(b"UDIM") if new else -1)
         if at < 0:
             continue
         start = at + (12 if new else 6)

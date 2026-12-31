@@ -82,6 +82,13 @@ def own_content_record(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(server_module, "CONTENT_RECORD_PATH", str(path))
 
 
+@pytest.fixture(autouse=True)
+def no_open_windows(monkeypatch):
+    """No test sees the windows of a Layout that is really running."""
+    import lw_mcp_fx
+    monkeypatch.setattr(lw_mcp_fx, "window_titles", lambda: [])
+
+
 @pytest.fixture
 def fake_layout(server, monkeypatch):
     layout = FakeLayout()

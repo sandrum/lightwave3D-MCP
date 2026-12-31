@@ -178,6 +178,84 @@ def test_particles_of_a_light_name_the_light(server, fake_layout, fake_query, mo
     assert reply(server.lw_get_particles("Key"))["error"] == "Key is not an object"
 
 
+@pytest.mark.parametrize("text, wanted", [
+    ("10000000", True), ("1000001a", True), ("400C0002", True), ("box", False), ("5", False),
+    ("1000001", False), ("9000001a", False), ("1000001a ", False)])
+def test_ids_are_hexadecimal(server, text, wanted):
+    assert server._is_id(text) is wanted
+
+
+def test_the_eleventh_object_can_be_given_by_id(server, fake_layout, fake_query):
+    assert server._resolve_item_id("1000000a")[0] == "1000000a"
+    assert fake_query.asked == []
+    assert "not an ID" in reply(server.lw_get_lens_flare("2000000b"))["error"]
+
+
+class Loading:
+    """Layout during a load: the new name is there at once, the items come one by one."""
+
+    def __init__(self, path, counts, titles):
+        self.path, self.counts, self.titles, self.asked = path, list(counts), list(titles), 0
+
+    def query(self, command, arg="", timeout=5.0):
+        self.asked += 1
+        count = self.counts.pop(0) if len(self.counts) > 1 else self.counts[0]
+        return {"result": {"filename": self.path, "items": ["x"] * count}}
+
+    def window_titles(self):
+        return [self.titles.pop(0)] if self.titles else []
+
+
+@pytest.fixture
+def loading(server, monkeypatch, tmp_path):
+    path = str(tmp_path / "a.lws")
+    with open(path, "w") as handle:
+        handle.write(FULL % "a.lwo")                       # three items
+    monkeypatch.setattr(server.time, "sleep", lambda seconds: None)
+
+    def start(counts, titles=()):
+        layout = Loading(path, counts, titles)
+        monkeypatch.setattr(server, "_query", layout.query)
+        monkeypatch.setattr(server.lw_mcp_fx, "window_titles", layout.window_titles)
+        return layout, server._wait_until_loaded(path, 5)
+    return start
+
+
+def test_a_load_is_over_when_every_item_is_there(loading):
+    layout, why = loading([1, 2, 3])
+    assert why is None and layout.asked == 3
+
+
+def test_the_loading_window_is_waited_out_however_long(loading):
+    layout, why = loading([3], ["Loading Scene"] * 200)
+    assert why is None and layout.asked == 1
+
+
+def test_a_scene_that_stays_short_of_items_counts_as_loaded(loading):
+    layout, why = loading([1, 2])
+    assert why is None and layout.asked == 4
+
+
+def test_a_question_during_the_load_is_reported(loading):
+    _, why = loading([1], ["Loading Scene", "File Not Found"])
+    assert "File Not Found" in why and "No to All" in why
+
+
+def test_a_load_that_never_starts(server, loading):
+    layout, why = loading([3], [])
+    assert why is None
+    layout.path = "C:/other.lws"
+    assert "did not load" in server._wait_until_loaded("C:/gone.lws", 3)
+
+
+def test_udim_pictures_count_as_pictures():
+    name = b"Textures/neck.1001.png\0\0"
+    clip = b"CLIP    " + b"\0\0\0\4\0\0\0\1" + lw_mcp_lwo._chunk(
+        b"FORM", b"\0\0\0\x20" + b"UDIM    " + struct.pack(">I", len(name)) + name)
+    body = b"LWO3" + lw_mcp_lwo._chunk(b"FORM", clip)
+    assert scenefile.pictures(b"FORM" + struct.pack(">I", len(body)) + body) == ["Textures/neck.1001.png"]
+
+
 def test_relative_names():
     assert scenefile.is_relative("Objects/a.lwo")
     assert not any(scenefile.is_relative(name) for name in ("C:a/b.lwo", "C:/a.lwo", "/a.lwo", "\\\\pc\\a"))

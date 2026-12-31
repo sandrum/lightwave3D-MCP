@@ -428,7 +428,7 @@ def lw_set_light_type(light: str, light_type: str) -> str:
         return json.dumps({"error": str(exc)})
     time.sleep(0.7)
     result = {"sent": command, "id": item_id, "expected_type": expected}
-    if not light.isdigit():
+    if not _is_id(light):
         info = _query("get_light_info", light)
         result["type"] = info.get("result", {}).get("type")
     return json.dumps({"result": result})
@@ -770,7 +770,7 @@ def lw_delete_key(item: str, frame: float) -> str:
         return json.dumps({"error": str(exc)})
     time.sleep(0.8)
     result = {"sent": "DeleteKey %s (frame %s)" % (seconds, frame), "id": item_id}
-    if not item.isdigit():
+    if not _is_id(item):
         chans = _query("get_channels", item)
         if "result" in chans:
             keyed = set()
@@ -857,7 +857,7 @@ def lw_offset_item(item: str, position: list = None, rotation: list = None,
         return json.dumps({"error": str(exc)})
     time.sleep(0.8)
     result = {"id": item_id, "keyed_at_frame": timing["frame"]}
-    if not item.isdigit():
+    if not _is_id(item):
         now = _query("get_transform", item)
         if "result" in now:
             data = now["result"]
@@ -917,7 +917,7 @@ def lw_load_motion(item: str, filename: str) -> str:
         return json.dumps({"error": str(exc)})
     time.sleep(1.2)
     result = {"sent": "LoadMotion %s" % filename, "id": item_id}
-    if not item.isdigit():
+    if not _is_id(item):
         frames = _channel_key_frames(item)
         if frames is not None:
             result["frames_with_keys"] = frames
@@ -1001,7 +1001,7 @@ def lw_set_object_properties(item: str, dissolve: float = None, fog_level: float
     BumpDisplacementOrder, DisplacementMapOrder, SubdivisionOrder and
     PolygonSize. SubPatchUV doesn't exist in 2019.1.5 ("Unknown
     command")."""
-    if item.isdigit():
+    if _is_id(item):
         return json.dumps({"error": "give the object's name, not an ID"})
     spec = {}
     checks = (
@@ -1184,7 +1184,7 @@ def lw_set_object_flag(item: str, flag: str, enabled: bool) -> str:
     key = str(flag).lower()
     if key not in _OBJECT_FLAG_COMMANDS:
         return json.dumps({"error": "flag must be one of: " + ", ".join(_OBJECT_FLAG_COMMANDS)})
-    if item.isdigit():
+    if _is_id(item):
         return json.dumps({"error": "give the object's name, not an ID"})
     command, group, field = _OBJECT_FLAG_COMMANDS[key]
     before = _object_properties(item)
@@ -1253,7 +1253,7 @@ def lw_set_light_properties(light: str, shadow_type: str = None, shadow_color: l
     SaveLight, ProjectionImage, and the buffer-group commands. The stub's
     DoubleSidedAreaLights and AffectCaustics don't exist in 2019.1.5
     ("Unknown command")."""
-    if light.isdigit():
+    if _is_id(light):
         return json.dumps({"error": "give the light's name, not an ID"})
     spec = {}
     if shadow_type is not None:
@@ -1352,7 +1352,7 @@ def lw_set_light_flag(light: str, flag: str, enabled: bool) -> str:
     key = str(flag).lower()
     if key not in _LIGHT_FLAG_COMMANDS:
         return json.dumps({"error": "flag must be one of: " + ", ".join(_LIGHT_FLAG_COMMANDS)})
-    if light.isdigit():
+    if _is_id(light):
         return json.dumps({"error": "give the light's name, not an ID"})
     command, group, field, inverted = _LIGHT_FLAG_COMMANDS[key]
 
@@ -1420,7 +1420,7 @@ def _light_for_nodes(light):
         return None, None, json.dumps({"error": "this exchanges the light's nodes as a file, "
                                                 "which needs LightWave on the same machine as "
                                                 "the server"})
-    if str(light).isdigit():
+    if _is_id(light):
         return None, None, json.dumps({"error": "give the light's name, not an ID"})
     info = _query("get_light_info", light).get("result") or {}
     if "type" not in info:
@@ -1636,7 +1636,7 @@ def lw_set_camera_properties(camera: str, focal_distance: float = None, diaphrag
 
     Not offered, no readable effect: NoiseSampler, EnhancedAA, SoftFilter,
     StereoTrackedEye, OverscanMode on its own."""
-    if camera.isdigit():
+    if _is_id(camera):
         return json.dumps({"error": "give the camera's name, not an ID"})
     given = {"focal_distance": focal_distance, "diaphragm_sides": diaphragm_sides,
              "diaphragm_rotation": diaphragm_rotation, "pixel_aspect": pixel_aspect,
@@ -1778,7 +1778,7 @@ def lw_set_camera_flag(camera: str, flag: str, enabled: bool) -> str:
     key = str(flag).lower()
     if key not in _CAMERA_FLAG_COMMANDS:
         return json.dumps({"error": "flag must be one of: " + ", ".join(sorted(_CAMERA_FLAG_COMMANDS))})
-    if camera.isdigit():
+    if _is_id(camera):
         return json.dumps({"error": "give the camera's name, not an ID"})
     command, how, read = _CAMERA_FLAG_COMMANDS[key]
     before = _camera_properties(camera)
@@ -2184,7 +2184,7 @@ def lw_export_object(item: str, filename: str, format: str = "lwo_copy", overwri
     if key not in _OBJECT_EXPORTS:
         return json.dumps({"error": "format must be one of: " + ", ".join(_OBJECT_EXPORTS)})
     command, with_id, magic = _OBJECT_EXPORTS[key]
-    if str(item).isdigit():
+    if _is_id(item):
         return json.dumps({"error": "give the object's name, not an ID"})
     error = _file_target_error(filename, overwrite, no_spaces=with_id)
     if error:
@@ -3578,6 +3578,41 @@ def _mend_content_directory():
         _content_guard["busy"] = False
 
 
+_LONGEST_LOAD = 600
+
+
+def _wait_until_loaded(path, seconds):
+    """None once the scene `path` is open with everything in it, otherwise why not.
+    Layout reports the new scene's name long before its items are there, and answers
+    while it loads; its "Loading Scene" window shows until the end. The time only runs
+    out while that window is not there."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            expected = len(lw_mcp_scenefile.items(handle.read()))
+    except OSError:
+        expected = 0
+    before, idle, busy = None, 0, 0
+    while idle < seconds and busy < _LONGEST_LOAD:
+        time.sleep(0.5)
+        titles = lw_mcp_fx.window_titles() or []
+        question = next((title for title in titles if title in _LOAD_QUESTIONS), None)
+        if question:
+            return ("LightWave is waiting in its %s window. Answer it there (%s); the load then "
+                    "goes on" % (question, _LOAD_QUESTIONS[question]))
+        if "Loading Scene" in titles:
+            busy += 0.5
+            continue
+        idle += 0.5
+        info = _query("get_scene_info", timeout=3.0).get("result") or {}
+        if _same_path(info.get("filename") or "", path):
+            count = len(info.get("items") or [])
+            # Fewer than the file has, but no longer growing: loaded all the same.
+            if count >= expected or before == (count, True):
+                return None
+            before = (count, before is not None and before[0] == count)
+    return "LightWave did not load the scene within %d seconds" % (idle + busy)
+
+
 def _load_edited_scene(path, folder=None, keep=False, seconds=20):
     """Load `path` over the current scene without dialogs and wait until the
     scene reports that file. The Content Directory is pointed at `folder` (the
@@ -3602,13 +3637,7 @@ def _load_edited_scene(path, folder=None, keep=False, seconds=20):
         lw.AutoConfirm(1)
         time.sleep(0.5)
         lw.LoadScene(path)
-        loaded = False
-        for _ in range(max(1, int(seconds))):
-            time.sleep(1.0)
-            info = _query("get_scene_info", timeout=3.0).get("result") or {}
-            if _same_path(info.get("filename") or "", path):
-                loaded = True
-                break
+        failure = _wait_until_loaded(path, seconds)
     finally:
         try:
             lw.AutoConfirm(0)
@@ -3621,8 +3650,8 @@ def _load_edited_scene(path, folder=None, keep=False, seconds=20):
     if moves:
         _mend_content_directory()
         away = (_content_record() or {}).get("away", False)
-    if not loaded:
-        return ("LightWave did not load the scene within %d seconds" % seconds
+    if failure:
+        return (failure
                 + (". It doesn't answer either, so its Content Directory may still be on a "
                    "temporary folder. The next tool that reads from LightWave puts it back to %s"
                    % content if away else ""))
@@ -3691,29 +3720,69 @@ def _delete_file(path):
 _KEPT_GRAPH_FILE = "_mcp_kept_graph.bin"
 
 
-def _kept_graph(name, direction, path):
-    """Export the node graph of the surface `name` to `path`, or import it from
-    there. Binary, which keeps the envelopes. True when it worked."""
+def _binary_graph(name, data=None):
+    """Export the node graph of the surface `name` as LightWave's binary, which keeps the
+    envelopes, or import `data` into it. Returns the bytes, or None when it failed."""
     exchange = lw_mcp_config.exchange_path(_KEPT_GRAPH_FILE)
+    direction = "export" if data is None else "import"
     try:
-        if direction == "import":
-            shutil.copyfile(path, exchange)
+        if data is not None:
+            with open(exchange, "wb") as handle:
+                handle.write(data)
         result = _query("%s_node_graph" % direction, "%s|%s|binary" % (name, _KEPT_GRAPH_FILE),
                         timeout=10.0).get("result")
         if not isinstance(result, dict) or "error" in result:
-            return False
-        if direction == "export":
-            shutil.copyfile(exchange, path)
-        return True
+            return None
+        return _read_bytes(exchange) if data is None else data
+    except OSError:
+        return None
     finally:
         _delete_file(exchange)
+
+
+_LAYER_PICTURE = re.compile(r'\{ Image\s+(?:\}|\{ Clip\s+\{ \w+\s+"([^"]*)")')
+
+
+def _whole_graph(name):
+    """{"binary", "text"} of a surface's node graph, or None."""
+    binary = _binary_graph(name)
+    text = None if binary is None else _node_graph(name, "export")[0]
+    return None if text is None else {"binary": binary, "text": text}
+
+
+def _same_graph(a, b):
+    """Compared by what they hold: the numbers of the pictures don't matter, their names
+    do. The text rounds its numbers and leaves envelopes out, so the rest is compared in
+    the binary."""
+    def held(graph):
+        binary = graph["binary"]
+        blank = lw_mcp_lwo.with_picture_numbers(binary, [0] * len(lw_mcp_lwo.picture_numbers(binary)))
+        return blank, _LAYER_PICTURE.findall(graph["text"])
+    return a is not None and b is not None and held(a) == held(b)
+
+
+def _put_graph_back(name, kept):
+    """Load a kept node graph into its surface again. True when it is all there. Pictures
+    of texture layers have other numbers after a load, and only the text has their names:
+    it is loaded first to learn the numbers, then the exact binary with those."""
+    numbers = lw_mcp_lwo.picture_numbers(kept["binary"])
+    if any(numbers):
+        if _node_graph(name, "import", kept["text"])[1]:
+            return False
+        now = _binary_graph(name)
+        if now is None or len(lw_mcp_lwo.picture_numbers(now)) != len(numbers):
+            return False
+        numbers = lw_mcp_lwo.picture_numbers(now)
+    if _binary_graph(name, lw_mcp_lwo.with_picture_numbers(kept["binary"], numbers)) is None:
+        return False
+    return _same_graph(kept, _whole_graph(name))
 
 
 def _keep_unsaved(text, folder):
     """Before a reload, which reads every object from its file again and so
     drops surface changes that were never saved: copy each object as it is now
     and export its surfaces' node graphs. Returns ((copies, graphs), None) or
-    (None, reason); graphs is {surface: (object path, file)}. A surface name
+    (None, reason); graphs is {surface: (object path, graph)}. A surface name
     used by several objects can't be told apart by the ring, so it has none."""
     copies, why = _copy_scene_objects(text, os.path.join(folder, "before"))
     if why:
@@ -3723,10 +3792,10 @@ def _keep_unsaved(text, folder):
         for name in lw_mcp_lwo.surface_names(_read_bytes(copy)):
             owners.setdefault(name, []).append(path)
     graphs = {}
-    for number, (name, paths) in enumerate(owners.items()):
-        target = os.path.join(folder, "graph_%d.bin" % number)
-        if len(paths) == 1 and "|" not in name and _kept_graph(name, "export", target):
-            graphs[name] = (paths[0], target)
+    for name, paths in owners.items():
+        graph = _whole_graph(name) if len(paths) == 1 and "|" not in name else None
+        if graph:
+            graphs[name] = (paths[0], graph)
     return (copies, graphs), None
 
 
@@ -3742,33 +3811,43 @@ def _save_kept(copies, paths):
 
 
 def _restore_unsaved(text, folder, kept):
-    """After a reload: find the objects that differ from their copies, load
-    their node graphs back and check again. Returns a sentence for the reply,
+    """After a reload: find the objects that differ from their copies, load the
+    node graphs that changed back and check again. Returns a sentence for the reply,
     empty when nothing had been lost. What can't be put back is kept in a folder
-    the sentence names."""
+    the sentence names. Graphs that are as they were are left alone: loading one is
+    never without risk."""
     copies, graphs = kept
-
-    def changed(label, only=None):
-        now, why = _copy_scene_objects(text, os.path.join(folder, label), only)
+    left = list(copies)
+    back = []
+    try:
+        now, why = _copy_scene_objects(text, os.path.join(folder, "after"))
         if why:
             raise OSError(why)
-        return [path for path in now if _read_bytes(now[path]) != _read_bytes(copies[path])]
-
-    lost = list(copies)
-    try:
-        lost = left = changed("after")
-        if not lost:
-            return ""
+        differ = [path for path in now if _read_bytes(now[path]) != _read_bytes(copies[path])]
+        checked, touched, failed = {}, [], set()
         for name, (path, graph) in graphs.items():
-            if path in lost:
-                _kept_graph(name, "import", graph)
-        time.sleep(1.0)
-        left = changed("restored", lost)
+            if path not in differ:
+                continue
+            checked.setdefault(path, []).append(name)
+            if not _same_graph(graph, _whole_graph(name)):
+                touched.append(path)
+                if not _put_graph_back(name, graph):
+                    failed.add(path)
+        if touched:
+            time.sleep(1.0)
+            again, why = _copy_scene_objects(text, os.path.join(folder, "restored"),
+                                             sorted(set(touched)))
+            if why:
+                raise OSError(why)
+            now.update(again)
+        left = [path for path in differ
+                if path in failed or not lw_mcp_lwo.same_besides_graphs(
+                    _read_bytes(copies[path]), _read_bytes(now[path]), checked.get(path, []))]
+        back = [path for path in differ if path in touched and path not in left]
     except Exception:  # noqa: BLE001 - whatever failed, the copies must survive
-        left = lost
+        pass
     names = lambda paths: ", ".join(ntpath.basename(path) for path in paths)  # noqa: E731
     said = ""
-    back = [path for path in lost if path not in left]
     if back:
         said = (". Unsaved surface changes in %s were put back; they are still not saved to the "
                 "object file" % names(back))
@@ -4549,7 +4628,7 @@ def lw_set_dynamics(item: str, settings: dict) -> str:
     if current is None:
         return json.dumps({"error": "%s is not a dynamics item - use lw_set_dynamics_body first"
                                     % item})
-    name = _name_for_id(sections, item_id) if item.isdigit() else item
+    name = _name_for_id(sections, item_id) if _is_id(item) else item
     if '"' in name or name.lower() == "world":
         return json.dumps({"error": "the plug-in can't address an item named %s - rename it" % name})
     short_names = {str(given).replace("_", "").lower() for given in settings}
@@ -5365,7 +5444,7 @@ def lw_set_bone_flag(item: str, flag: str, enabled: bool) -> str:
         return json.dumps({"error": "flag must be one of: " + ", ".join(sorted(_BONE_FLAG_COMMANDS))})
     if not isinstance(enabled, bool):
         return json.dumps({"error": "enabled must be true or false"})
-    if not str(item).isdigit():
+    if not _is_id(item):
         return json.dumps({"error": "item must be a bone id (a number from lw_get_bones)"})
     obj, why = _bone_object(item)
     if obj is None:
@@ -5478,7 +5557,7 @@ def lw_set_bone_draw_as_joint(item: str, enabled: bool) -> str:
     when it differs and reads it back. Needs LightWave on this machine."""
     if not isinstance(enabled, bool):
         return json.dumps({"error": "enabled must be true or false"})
-    if not str(item).isdigit():
+    if not _is_id(item):
         return json.dumps({"error": "item must be a bone id (a number from lw_get_bones)"})
     obj, why = _bone_object(item)
     if obj is None:
@@ -5854,7 +5933,7 @@ def _parse_flare(block):
 
 def _read_flare(light):
     """(settings, None) or (None, reason)."""
-    if str(light).isdigit():
+    if _is_id(light):
         return None, "give the light's name, not an ID"
     text, why = _scene_text()
     if text is None:
@@ -5899,7 +5978,7 @@ def lw_get_lens_flare(light: str) -> str:
     out: ring, random-streak, nominal-distance and distortion values are
     written only while their switch is on; `elements` is None until one
     element has been edited."""
-    if str(light).isdigit():
+    if _is_id(light):
         return json.dumps({"error": "give the light's name, not an ID"})
     text, why = _scene_text()
     if text is None:
@@ -11677,7 +11756,8 @@ def _particle_object(read, folder, frames):
     return mesh, cache, note
 
 
-def _render_copy(folder, renderer, content, frames, camera, width, timeout_seconds, only=None):
+def _render_copy(folder, renderer, content, frames, camera, width, timeout_seconds, only=None,
+                 quick=False):
     """Render `frames` (first, last, step; None for the current frame) from a
     copy of the scene. Returns ({frame: path}, info, None) or (None, None,
     error reply); the pictures are in `folder`."""
@@ -11691,6 +11771,8 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
         return failed(report.get("warning") or "the scene copy was not written")
     with open(source, encoding="utf-8", errors="replace") as handle:
         text = handle.read()
+    if quick:
+        text = lw_mcp_snapshot.draft(text)
     out_dir = os.path.join(folder, "out")
     os.makedirs(out_dir)
     # Check the request before asking Layout to save any object.
@@ -11727,6 +11809,8 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
         info["particles"] = read["alive"]
     if how:
         info["particles_note"] = how
+    if quick:
+        info["quick"] = "no radiosity and few samples: darker and rougher than the real render"
     # The dynamic range limits come from the frame before, at first the current one.
     edited = re.sub(r"(?m)^CurrentFrame .*$", "CurrentFrame %d" % first, edited)
     scene = os.path.join(folder, "scene.lws")
@@ -11748,8 +11832,8 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         wanted = len(range(first, last + 1, step))
-        return failed("the render took longer than %d seconds%s - raise timeout_seconds or lower "
-                      "the width%s" % (
+        return failed("the render took longer than %d seconds%s - raise timeout_seconds, "
+                      "use quick=True or lower the width%s" % (
                           timeout_seconds,
                           " (%d of %d frames were done)" % (
                               len(lw_mcp_snapshot.pictures(out_dir)), wanted) if wanted > 1 else "",
@@ -11804,7 +11888,7 @@ def _with_renderer(width, timeout_seconds, action):
 
 @mcp.tool()
 def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
-                timeout_seconds: int = 180, only: list = None):
+                timeout_seconds: int = 180, only: list = None, quick: bool = False):
     """See the scene: render one frame and return the picture. Use it to check
     what a change actually looks like; lw_preview_animation does a range of
     frames. `frame` defaults to the current one, `camera` to the current camera
@@ -11812,6 +11896,11 @@ def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
     follows the camera's shape. `only` is a list of object names to draw alone:
     the others are left out, their shadows and reflections too. Lights and
     backdrop stay. An object's children are not included unless named.
+
+    The picture is small, but it has the scene's own quality settings. On a heavy
+    scene `quick`=True leaves out radiosity and takes few samples: enough to check
+    places, poses and framing (one scene took 37 seconds instead of 136), not to
+    judge light or materials.
 
     The render happens in LightWave's command line renderer (lwsn) on a copy of
     the scene and its objects, so unsaved changes show, Layout stays usable and
@@ -11841,7 +11930,7 @@ def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
     def render(folder, renderer, content):
         pictures, info, error = _render_copy(
             folder, renderer, content, None if frame is None else (frame, frame, 1), camera,
-            width, timeout_seconds, ids)
+            width, timeout_seconds, ids, quick)
         if error:
             return error
         if only is not None:
@@ -11864,7 +11953,8 @@ _PREVIEW_SHOWN = 5
 @mcp.tool()
 def lw_preview_animation(filename: str, first: int = None, last: int = None, step: int = None,
                          camera: str = None, width: int = 480, timeout_seconds: int = 600,
-                         overwrite: bool = False, only: list = None, sound: bool = True):
+                         overwrite: bool = False, only: list = None, sound: bool = True,
+                         quick: bool = False):
     """See the animation: render a range of frames into one web page that plays
     them at the scene's speed, with a pause button and a frame slider, and
     return up to five of the frames, evenly spaced. `filename` is an absolute
@@ -11876,8 +11966,8 @@ def lw_preview_animation(filename: str, first: int = None, last: int = None, ste
 
     `first` and `last` default to the scene's range, both included. `step`
     renders every nth frame (the speed stays right); left out, it is chosen to
-    give at most 61 pictures. At most 300 at once. `camera`, `width` and `only` are as
-    in lw_snapshot, and so is the rest: it renders a copy with LightWave's
+    give at most 61 pictures. At most 300 at once. `camera`, `width`, `only` and
+    `quick` are as in lw_snapshot, and so is the rest: it renders a copy with LightWave's
     command line renderer, shows unsaved changes and calculated FX shapes, and
     touches none of your render settings. The scene is loaded once, so
     this is much quicker than a snapshot per frame; try a small `width` or a
@@ -11914,7 +12004,7 @@ def lw_preview_animation(filename: str, first: int = None, last: int = None, ste
 
     def render(folder, renderer, content):
         pictures, info, error = _render_copy(folder, renderer, content, (first, last, step),
-                                             camera, width, timeout_seconds, ids)
+                                             camera, width, timeout_seconds, ids, quick)
         if error:
             return error
         frames = {number: _read_bytes(path) for number, path in pictures.items()}
@@ -11957,6 +12047,12 @@ def lw_get_item_id(name: str) -> str:
     return json.dumps(_query("get_item_id", name))
 
 
+def _is_id(text):
+    """True for an item id as LightWave writes it: hexadecimal, 1 to 4 for the kind and
+    seven more digits. The eleventh object of a scene is 1000000a."""
+    return re.match(r"[1-4][0-9A-Fa-f]{7}\Z", str(text)) is not None
+
+
 def _resolve_item_id(name, bones=False):
     """Shared by lw_set_parent/lw_set_target/lw_set_goal/lw_set_pole/
     lw_set_ik_options/lw_toggle_ik_flag - all these native commands
@@ -11964,18 +12060,16 @@ def _resolve_item_id(name, bones=False):
     lw_get_item_id's docstring), so they share this
     resolve-then-select-then-send shape too.
 
-    A purely numeric `name` (e.g. "40000000") is passed through as-is
+    An id as `name` (e.g. "40000000" or "1000001a") is passed through as-is
     rather than looked up by name, which is how every tool can take a bone.
     A bone's NAME is accepted only with `bones`, for the tools that do the
     same thing to a bone as to any item; elsewhere the answer names the id, so
     a command meant for an object never lands on a bone by accident."""
-    if name.isdigit():
+    if _is_id(name):
         return name, {"result": {"name": name, "id": name}}
     id_resp = _query("get_item_id", name)
     result = id_resp.get("result") or {}
-    # An id can hold letters (it is hexadecimal), so it may come through here too.
-    by_id = str(result.get("id")).upper() == name.upper()
-    if result.get("bone_of") and not (bones or by_id):
+    if result.get("bone_of") and not bones:
         return None, {"error": "%s is a bone of %s. To use this tool on it anyway, give its "
                                "id: %s" % (name, result["bone_of"], result.get("id"))}
     return result.get("id"), id_resp

@@ -56,6 +56,12 @@ SCENE = "\n".join(
        "SaveAnimationName D:/project/movie.avi", "MultiLayerEnabled 1", ""])
 
 
+def test_a_draft_leaves_out_radiosity_and_most_samples():
+    text = "MinimumSamples 24\nMaximumSamples 36\nMinimumSamples 1\nMaximumSamples 2\nRadiosityEnable0 1\nRadiosityType 1\n"
+    assert snapshot.draft(text) == (
+        "MinimumSamples 1\nMaximumSamples 4\nMinimumSamples 1\nMaximumSamples 2\nRadiosityEnable0 0\nRadiosityType 1\n")
+
+
 def edit(**kwargs):
     text, info, why = snapshot.edit_scene(kwargs.pop("text", SCENE), "C:\\tmp\\out",
                                           kwargs.pop("width", 480), **kwargs)

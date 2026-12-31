@@ -5283,7 +5283,8 @@ Now, around the reload:
   with the file on disk it always differs: Layout rewrites it.)
 - The surfaces' node graphs are exported before, in binary, which keeps the
   envelopes, and loaded back into the objects that differ. Then those are
-  copied and compared once more.
+  copied and compared once more. (Changed since, see "Trial on a heavy scene": pictures
+  need more than that.)
 - What still differs is reported as CHANGES LOST, with the folder holding the
   copies made before. That includes a surface name used by two objects, since
   the ring finds surfaces by name only.
@@ -5932,3 +5933,32 @@ didn't, and the crash left the user's setting on a test folder until it was put 
 
 After a restart, once the Command Port is on and `lw_mcp_ring.py` was added through Add
 Plugins, `ActivateMaster LW_MCP_Ring4` sent from outside brings the ring up.
+
+## Trial on a heavy scene
+
+Dec 31 2026: a self-contained copy of a real scene with 260 objects, 17 lights, 13 cameras,
+120 bones and 345 MB of object files and pictures.
+
+- **Loading takes 37 seconds**, and Layout reports the new file name long before its items
+  are there. Tools that load a scene went on while it was still loading. They now wait until
+  the "Loading Scene" window is gone and the items are there (`_wait_until_loaded`).
+- **Item IDs are hexadecimal.** The eleventh object is `1000000a`; tools that take an ID only
+  knew digits. Checked live with a key on `1000001a`. The ring's own reads, such as
+  `lw_get_transform`, still take names only.
+- **UDIM pictures** were not among the pictures `lw_load_scene` checks for, so Layout asked
+  for the file. They are now.
+- **Pictures of the scene.** A 480 pixel snapshot took 152 seconds, 102 of them rendering,
+  nearly all for radiosity. `quick=True` in `lw_snapshot` and `lw_preview_animation` leaves
+  that out and takes at most 4 samples: 5 seconds of rendering, 50 to 70 in all, most of it
+  loading the scene. Glow and light are weaker, places and shapes the same.
+- **A reload put wrong pictures on materials.** `lw_set_fog` with two unsaved material changes
+  reloaded the scene and said CHANGES LOST. Both changes were there, but layers without a
+  picture had been given one. The binary node graph has a picture as its number in the scene's
+  list, other after each load, and LightWave loads number 0 as some picture. Now only the
+  surfaces that differ are loaded again: first as text, which has the names, to learn the new
+  numbers, then the exact binary with those (0xFFFF, a number no picture has, for none).
+  Objects are compared by content, as the picture list and a few extra plain settings change
+  with every load. Checked live: both changes back, the pictures of eight surfaces and all 290
+  items as before. The whole call takes 90 seconds, 35 of them loading.
+- **Tests looked at the real window list** and failed while Layout was loading. They no
+  longer do (`no_open_windows` in `tests/conftest.py`).

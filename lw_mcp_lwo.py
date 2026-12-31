@@ -1,6 +1,7 @@
 """Reading LightWave object files (LWO2 and LWO3) for server.py. Not a plug-in;
 nothing here talks to LightWave."""
 import math
+import re
 import struct
 
 
@@ -49,6 +50,51 @@ def surface_names(data):
             continue
         names.append(name.split(b"\0")[0].decode("utf-8", "surrogateescape"))
     return names
+
+
+# A texture layer's picture in a binary node graph: a number in the scene's list.
+_PICTURE = re.compile(rb"IMAG\x00\x02(..)", re.S)
+
+
+def picture_numbers(graph):
+    """The picture numbers in a binary node graph, 0 for a layer without one."""
+    return [int.from_bytes(found, "big") for found in _PICTURE.findall(graph)]
+
+
+def with_picture_numbers(graph, numbers):
+    """The graph with these picture numbers. LightWave loads 0 as some picture, not as
+    none; a number no picture has stays empty."""
+    numbers = iter(numbers)
+    return _PICTURE.sub(lambda _: b"IMAG\0\2" + (next(numbers) or 0xFFFF).to_bytes(2, "big"), graph)
+
+
+def _sorted_out(data):
+    """([geometry and other chunks], {surface: ([its plain settings], [its groups])}).
+    Picture lists are left out: their order and number change with every load."""
+    rest, surfaces = [], {}
+    for tag, body in chunks(data):
+        if tag == b"FORM" and body[:4] == b"SURF":
+            at = 12 + struct.unpack_from(">I", body, 8)[0]
+            name, plain, groups = body[12:at].split(b"\0")[0], [], [body[at:]]
+            while at + 8 <= len(body):
+                kind, size = body[at:at + 4], struct.unpack_from(">I", body, at + 4)[0]
+                if kind != b"FORM":
+                    plain.append(body[at:at + 8 + size])
+                at += 8 + size + (size & 1)
+            surfaces[name.decode("utf-8", "surrogateescape")] = (plain, groups)
+        elif not (tag == b"CLIP" or tag == b"FORM" and body[:4] == b"CLIP"):
+            rest.append((tag, body))
+    return rest, surfaces
+
+
+def same_besides_graphs(before, after, checked):
+    """True when two copies of an object say the same. For the surfaces in `checked`,
+    whose node graphs were compared already, only their other settings count, and
+    LightWave may have written some more of those."""
+    (rest, old), (now, new) = _sorted_out(before), _sorted_out(after)
+    return rest == now and set(old) == set(new) and all(
+        set(old[name][0]) <= set(new[name][0]) if name in checked else old[name] == new[name]
+        for name in old)
 
 
 def bounds(found):

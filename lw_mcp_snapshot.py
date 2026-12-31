@@ -149,6 +149,17 @@ def _redirect_buffers(lines, out_dir):
     return found
 
 
+_DRAFT_SAMPLES = {"MinimumSamples": 1, "MaximumSamples": 4}
+
+
+def draft(text):
+    """The scene without radiosity and with few samples, for a quick look."""
+    def fewer(match):
+        return "%s %d" % (match.group(1), min(int(match.group(2)), _DRAFT_SAMPLES[match.group(1)]))
+    text = re.sub(r"(?m)^(MinimumSamples|MaximumSamples) (\d+)", fewer, text)
+    return re.sub(r"(?m)^(RadiosityEnable\d*|EnableRadiosity) 1\b", r"\1 0", text)
+
+
 def edit_scene(text, out_dir, width, camera=None, objects=None, only=None):
     """(new text, info, None) or (None, None, reason).
 
