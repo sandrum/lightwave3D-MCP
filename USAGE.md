@@ -108,6 +108,9 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_clear_items(kind, object=, auto_confirm=)` | DELETE all objects, lights, cameras, or one object's bones. Always keeps one light and one camera. |
 | `lw_add_item(kind, name=)` | Create a null, camera or light (distant/point/spot/linear/area); reports the names that appeared. |
 | `lw_clone_item(item, count=)` | Clone an object; reports the new names. |
+| `lw_mirror_item(item, axis="x", flip=, children=)` | Make a mirrored copy of an object, light or camera, with its keys, curves and everything parented below it. |
+| `lw_replace_item(item, filename=, layer=, null_name=)` | Swap an object for another file (or one layer of it) or a null; keys, parent, children and ID stay. Unsaved surface changes of the old object are lost unless another item uses its file. |
+| `lw_rename_layer(item, name, layer=)` | Rename a layer of a multi-layer object (one word). Save the object to keep the name. |
 | `lw_rename_item(item, new_name)` | Rename an object, light, camera or bone (bones by numeric ID). |
 | `lw_set_light_type(light, light_type)` | Change a light between distant, point, spot, linear and area. |
 | `lw_get_lens_flare(light)` | Read a light's lens flare settings (switches, intensity, ring, streaks...) and the scene-wide elements and element shape, from a saved scene copy. |

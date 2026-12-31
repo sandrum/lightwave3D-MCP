@@ -4159,9 +4159,8 @@ created". It now counts occurrences; found by running the tool live, and
 covered by a unit test.
 
 Tools: `lw_add_item`, `lw_clone_item`, `lw_rename_item`,
-`lw_set_light_type`. Not done from the category: `Mirror`,
-`ReplaceWithObject`, `ReplaceObjectLayer`, `ReplaceWithNull`,
-`RenameLayer`/`RenameLayerID`, which need real geometry to test.
+`lw_set_light_type`. Mirror, replace and layer renames came later: see
+"Mirroring, replacing and layer names".
 
 
 ## Selection and deleting (ROADMAP4.md category 2, second half)
@@ -5450,3 +5449,42 @@ on the real folder, and none of the 31 folder settings had changed. A real crash
 in the middle of a reload was not repeated.
 
 AutoConfirm is on during a load too, but is not in Layout's config.
+
+## Mirroring, replacing and layer names
+
+The rest of ROADMAP4.md category 2, tested on small objects made for it.
+
+| Command | What it did |
+|---|---|
+| `Mirror` | "Unknown command", in an error window, although its name is in Layout.exe. |
+| `ReplaceWithObject file` | Swapped the geometry; ID, keys and children stayed. With a two-layer file it took layer 1. |
+| `ReplaceObjectLayer n file` | The same for one layer. A layer the file lacks (2, in a file with 1 and 5) DELETED the item without a word; layer 7 of a one-layer file loaded its only layer. |
+| `ReplaceWithNull name` | Turned the object into a null of that name; the rest stayed. |
+| `RenameLayer n name` | Renamed the layer for every item that uses it. "big hat" became "big", quotes included. On a one-layer object: an error window. |
+| `RenameLayerID id n name` | Opened the "Rename Item Layer ID" window, arguments or not. Not wrapped. |
+| `EnableFromSelection`, `DisableFromSelection` | No difference in a saved scene or in the selection, with one object selected. Not wrapped; `lw_set_item_state` sets `active`. |
+
+Error windows appeared with Alert Level 0 too, so the tools check for these cases
+before sending anything.
+
+`lw_mirror_item` clones and then loads a reflected motion file, so it covers every
+key and curve setting. LightWave's own `mirroritem.ls` negates X, H and B on a
+clone, which is the same thing for X without the shape. The reflection used here
+also turns the item's own X around; that makes each axis a change of a few
+channels: x is -X, -H, -B; y is -Y, -P, 180 - B; z is -Z, 180 - H, -B. A negative
+X scale then reverses the shape. Below a flipped item the children need no change.
+Without the flip each child is reflected in X inside its parent.
+
+Checked against points written with `SaveTransformed`, for a lopsided parent and
+child with different keys and a moved, turned pivot, at a key and between two
+keys: the copies were within 0.000001 m of the exact mirror image for x, y and z.
+So was a turned pivot on the mirrored item itself, under a parent. Without the
+flip a symmetric box matched too, unless its pivot was off centre in X: the copy
+is then off by twice that, since the shape itself is not reversed. A light and a
+camera read back at the mirrored position and rotation.
+
+Replacing the only item that uses an object file drops surface changes that were
+not saved to it, and nothing asks: a red wedge was grey after a null and back. With
+a second item on the same file the red stayed.
+
+Not tested: bones, mirrored motion plug-ins and expressions, and IK.

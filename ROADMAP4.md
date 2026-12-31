@@ -106,12 +106,14 @@ render tools don't control yet.
 `SaveBufferSet`, `SaveBufferSetPreset`, `LoadBufferSet`,
 `SyncBufferSet`, `RenderSelected`, `AutoFrameAdvance`.
 
-### 2. Item management and selection - high value (mostly done)
+### 2. Item management and selection - high value (done)
 Done: `lw_add_item`, `lw_clone_item`, `lw_rename_item`,
 `lw_set_light_type`, `lw_select`, `lw_delete_item`, `lw_clear_items` (see
-PLAN.md "Item creation and naming" and "Selection and deleting"). Still
-open: `Mirror`, the `Replace*` commands and layer renames (need real
-geometry) and `EnableFromSelection`/`DisableFromSelection`. Per-item state
+PLAN.md "Item creation and naming" and "Selection and deleting"), and
+`lw_mirror_item`, `lw_replace_item`, `lw_rename_layer` (PLAN.md "Mirroring,
+replacing and layer names"). Dead ends: `Mirror` is an unknown command,
+`RenameLayerID` opens a window, and `EnableFromSelection`/
+`DisableFromSelection` changed nothing that could be read. Per-item state
 (lock, visibility, active, colour, icon scale, expand arrows) is done
 (`lw_get_item_state`, `lw_set_item_state`, PLAN.md "Per-item settings").
 Basic scene editing that currently needs `lw_run_command` and guesswork.
@@ -371,9 +373,7 @@ The first pass is done: render output, dialog handling, item management,
 animation, object, light and camera properties, and plug-ins. Next, by value:
 
 1. **Light nodes and projection images** (category 5).
-2. **`Mirror`, the `Replace*` commands, layer renames and enable/disable from
-   selection** (category 2).
-3. **`RenderSelected`, render presets and buffer sets** (category 1).
+2. **`RenderSelected`, render presets and buffer sets** (category 1).
 
 Smaller or less certain: keying scene-wide envelopes, audio and loading from
 another scene (category 8). Modeler stays paused.

@@ -6383,6 +6383,338 @@ def lw_set_curve(item: str, channels: list, shape: str = None, frames: list = No
                                                for n in names}}})
 
 
+# Mirror, replace, layer names (PLAN.md "Mirroring, replacing and layer names").
+# A reflection also turns the item's own X around, which keeps its front and its
+# top where the reflection puts them. {axis: {channel: (sign, offset)}}
+_MIRRORED = {
+    "x": {"X": (-1, 0.0), "H": (-1, 0.0), "B": (-1, 0.0)},
+    "y": {"Y": (-1, 0.0), "P": (-1, 0.0), "B": (-1, math.pi)},
+    "z": {"Z": (-1, 0.0), "H": (-1, math.pi), "B": (-1, 0.0)},
+}
+
+
+def _mirror_motion(text, axis, flip):
+    """A motion file's text reflected across the plane where `axis` is 0, with
+    every key and curve setting; `flip` also reverses the X scale."""
+    changes = dict(_MIRRORED[axis])
+    if flip:
+        changes["SX"] = (-1, 0.0)
+    lines = text.split("\n")
+    for name, data in _parse_motion(text).items():
+        if name not in changes:
+            continue
+        sign, offset = changes[name]
+        for key in data["keys"]:
+            params = list(key["params"])
+            # The settings that are amounts of the channel's value.
+            for slot in {"hermite": (3, 4), "bezier": (3, 4),
+                         "bezier_2d": (1, 3)}.get(_CURVE_SHAPES.get(key["shape"]), ()):
+                params[slot] *= sign
+            lines[key["line"]] = "  Key %r %r %d %s" % (
+                key["value"] * sign + offset, key["time"], key["shape"],
+                " ".join("%r" % value for value in params))
+    return "\n".join(lines)
+
+
+def _object_line(text, item_id):
+    """(layer, path) of an object in a scene's text, or None (a null)."""
+    for line in text.splitlines():
+        match = re.match(r"LoadObjectLayer\s+(\d+)\s+([0-9A-Fa-f]{8})\s+(.+?)\s*$", line)
+        if match and match.group(2).upper() == str(item_id).upper():
+            return int(match.group(1)), _full_path(match.group(3))
+    return None
+
+
+def _pivot_rotations(text):
+    """{item id: [h, p, b]} for the items with a turned pivot."""
+    found, current = {}, None
+    for line in text.splitlines():
+        match = _ITEM_SECTION.match(line)
+        if match:
+            current = match.group(1).upper()
+        elif current and line.startswith("PivotRotation "):
+            angles = [float(word) for word in line.split()[1:4]]
+            if any(angles):
+                found[current] = angles
+    return found
+
+
+def _new_ids(before, known):
+    """{id: name} of the names that appeared since `before`, leaving out the
+    ids in `known`."""
+    after = _scene_items()
+    if after is None:
+        return {}
+    names = _scene_diff(before, after)["created"]
+    ids = {_resolve_item_id(name)[0]: name for name in names}
+    return {item_id: name for item_id, name in ids.items() if item_id and item_id not in known}
+
+
+def _family(item, item_id):
+    """[(id, name, parent's id)] of the item and all below it, parents first.
+    Raises ValueError when names don't lead to one item each."""
+    rows = _hierarchy_rows()
+    if rows is None:
+        raise ValueError("could not read the scene's hierarchy")
+    digits = {"OBJECT": "1", "LIGHT": "2", "CAMERA": "3"}
+    top = [row["name"] for row in rows if row["name"] == item]
+    if not top:
+        top = [row["name"] for row in rows if _resolve_item_id(row["name"])[0] == item_id]
+    family = [(item_id, top[0] if top else item, None)]
+    for parent_id, parent, _ in family:
+        for row in rows:
+            if row.get("parent") != parent:
+                continue
+            child_id = _resolve_item_id(row["name"])[0]
+            if (not child_id or child_id[0] != digits.get(row.get("type"), child_id[0])
+                    or any(child_id == known for known, _, _ in family)):
+                raise ValueError("the name %s is used by more than one item; rename one first"
+                                 % row["name"])
+            family.append((child_id, row["name"], parent_id))
+    return family
+
+
+@mcp.tool()
+def lw_mirror_item(item: str, axis: str = "x", flip: bool = True, children: bool = True) -> str:
+    """Make a mirrored copy of an object, light or camera: clone it and reflect
+    the copy's position, rotation and all its keys and curves. `axis` is the
+    direction that is reversed: "x" swaps left and right, "y" up and down, "z"
+    front and back. The mirror plane goes through the origin, or for a parented
+    item through its parent's. The original stays as it is.
+
+    `flip` reverses the shape too, by a negative X scale, so that the copy is a
+    true mirror image (a left hand becomes a right hand). With False the copy
+    keeps the original's shape and is only placed and turned in reflection, its
+    pivot landing on the mirrored spot: enough for symmetric things. Lights and cameras are never flipped.
+    `children` copies everything parented below it as well.
+
+    `copies` in the reply maps each original to its copy. LightWave numbers the
+    names, so an original may get a new name too: "arm" becomes "arm (1)" and
+    its copy "arm (2)". Motion that doesn't come from keys (targets, IK,
+    expressions, motion plug-ins) is copied, not mirrored. Selects items and
+    needs LightWave on this machine."""
+    axis = str(axis).strip().lower()
+    if axis not in _MIRRORED:
+        return json.dumps({"error": "axis must be x, y or z"})
+    if not _host_is_local():
+        return json.dumps({"error": "this edits motion files, which needs LightWave on the same "
+                                    "machine as the server"})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    if item_id[0] not in "123":
+        return json.dumps({"error": "only objects, lights and cameras can be mirrored"})
+    flip = bool(flip) and item_id[0] == "1"
+    copies = {}
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    try:
+        family = _family(item, item_id)
+        if not children:
+            family = family[:1]
+        scene, why = _scene_text()
+        if scene is None:
+            return json.dumps({"error": why})
+        pivots = _pivot_rotations(scene)
+        start = _scene_items()
+        # Everything is read before the first clone, which changes names.
+        motions = {}
+        for number, (old_id, _name, _parent) in enumerate(family):
+            motions[old_id], why = _motion_text(old_id, folder, "item_%d" % number)
+            if why:
+                return json.dumps({"error": why})
+        lw = _layout()
+        for number, (old_id, name, parent_id) in enumerate(family):
+            before = _scene_items()
+            lw.SelectItem(old_id)
+            time.sleep(0.5)
+            lw.Clone(1)
+            time.sleep(0.8)
+            made = _new_ids(before, [known for known, _, _ in family] + list(copies.values()))
+            if len(made) != 1:
+                raise ValueError("Clone of %s made %d new items" % (name, len(made)))
+            new_id = copies[old_id] = next(iter(made))
+            # Below a flipped item everything is reversed with it. Otherwise each
+            # child is reflected in its parent, whose own X was reversed.
+            is_top = parent_id is None
+            mirrored = is_top or not flip
+            expected = (_mirror_motion(motions[old_id], axis if is_top else "x", flip and is_top)
+                        if mirrored else motions[old_id])
+            path = os.path.join(folder, "copy_%d.mot" % number)
+            with open(path, "w", encoding="utf-8", newline="\r\n") as handle:
+                handle.write(expected)
+            lw.SelectItem(new_id)
+            time.sleep(0.4)
+            if not is_top:
+                lw.ParentItem(copies[parent_id])
+                time.sleep(0.4)
+            if mirrored and old_id.upper() in pivots:
+                heading, pitch, bank = pivots[old_id.upper()]
+                lw._send_command("PivotRotation", [-heading, pitch, -bank])
+                time.sleep(0.3)
+            # Last: with Parent in Place on, parenting changes the motion.
+            lw.LoadMotion(path)
+            time.sleep(1.0)
+            now, why = _motion_text(new_id, folder, "check_%d" % number)
+            if now is None:
+                raise ValueError(why)
+            wrong = _curves_differ(_parse_motion(expected), _parse_motion(now))
+            if wrong:
+                raise ValueError("%s was cloned, but these channels of the copy read back "
+                                 "differently: %s" % (name, ", ".join(wrong)))
+        names = _new_ids(start, ())
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc), "copies_made": list(copies.values())})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    result = {"axis": axis, "flipped": flip, "copies": [
+        {"original": names.get(old_id, name), "copy": names.get(copies[old_id]),
+         "id": copies[old_id]} for old_id, name, _ in family]}
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_replace_item(item: str, filename: str = None, layer: int = None,
+                    null_name: str = None) -> str:
+    """Swap an object for another one in place: the item keeps its position,
+    keys, parent, children and ID, and gets the new geometry. For example a
+    stand-in for the finished model, or a null for an object.
+
+    Give `filename`, an absolute .lwo path, with `layer` when the file has more
+    than one (its first otherwise), or `null_name` to turn the object into a null
+    of that name. The item is named after the file afterwards, see `name`.
+
+    Surface changes that were not saved to the old object's file are lost, unless
+    another item uses that file: save it first with lw_save_object. There is no
+    question about it. Needs LightWave on this machine."""
+    if (filename is None) == (null_name is None):
+        return json.dumps({"error": "give either filename or null_name"})
+    if null_name is not None:
+        null_name = str(null_name).strip()
+        if not null_name:
+            return json.dumps({"error": "null_name is empty"})
+        if layer is not None:
+            return json.dumps({"error": "layer goes with filename"})
+    if not _host_is_local():
+        return json.dumps({"error": "this checks the result in a saved scene copy, which needs "
+                                    "LightWave on the same machine as the server"})
+    sizes = {}
+    if filename is not None:
+        if not _is_abs_path(filename):
+            return json.dumps({"error": "filename must be an absolute path"})
+        try:
+            sizes = lw_mcp_lwo.layer_sizes(_read_bytes(filename))
+        except (OSError, ValueError) as exc:
+            return json.dumps({"error": "could not read %s: %s" % (filename, exc)})
+        # Asked for a layer the file doesn't have, LightWave deletes the item.
+        if not sizes:
+            return json.dumps({"error": "%s has no layer with points" % filename})
+        if layer is None:
+            layer = min(sizes)
+        elif isinstance(layer, bool) or layer not in sizes:
+            return json.dumps({"error": "the file has no layer %s with points; it has %s"
+                                        % (layer, ", ".join(map(str, sorted(sizes))))})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    if item_id[0] != "1":
+        return json.dumps({"error": "only objects and nulls can be replaced"})
+    before = _scene_items()
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.5)
+        if null_name is not None:
+            lw.ReplaceWithNull(null_name)
+        else:
+            lw.ReplaceObjectLayer(layer, filename)
+        time.sleep(1.0)
+        text, why = _scene_text()
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    if text is None:
+        return json.dumps({"error": "sent, but could not check it: %s" % why})
+    now = _object_line(text, item_id)
+    is_there = any(match and match.group(1).upper() == item_id.upper()
+                   for match in map(_ITEM_SECTION.match, text.splitlines()))
+    if filename is None:
+        done = is_there and now is None
+    else:
+        done = (now is not None and now[0] == layer
+                and ntpath.basename(now[1]).lower() == ntpath.basename(filename).lower())
+    if not done:
+        return json.dumps({"error": "the item was not replaced as asked" if is_there
+                                    else "the item is gone from the scene",
+                           "in_the_scene": now and {"layer": now[0], "filename": now[1]}})
+    after = _scene_items()
+    name = next((name for name in _scene_diff(before or [], after or [])["created"]
+                 if _resolve_item_id(name)[0] == item_id), item)
+    result = {"id": item_id, "name": name}
+    if filename is not None:
+        result.update(filename=filename, layer=layer)
+        if len(sizes) > 1:
+            result["layers_in_file"] = sorted(sizes)
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_rename_layer(item: str, name: str, layer: int = None) -> str:
+    """Rename a layer of a multi-layer object, the part after the colon in names
+    like "robot:arm". `item` is any item from that object file; `layer` is the
+    item's own layer unless given. Every item that uses the layer gets the name.
+
+    The name can't have spaces: LightWave keeps only the first word. An object
+    with one layer has no layer name to change (lw_rename_item renames nulls,
+    lights and cameras). The name lives in the object, so it is only kept once the
+    object is saved with lw_save_object. Needs LightWave on this machine."""
+    name = str(name or "").strip()
+    if not name or re.search(r'[\s":]', name):
+        return json.dumps({"error": "name must be one word without quotes or colons, e.g. "
+                                    "left_arm: LightWave drops everything after a space"})
+    item_id, id_resp = _resolve_item_id(item)
+    if item_id is None:
+        return json.dumps({"error": "could not resolve item", "detail": id_resp})
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"error": why})
+    found = _object_line(text, item_id)
+    if found is None:
+        return json.dumps({"error": "%s is not an object from a file" % item})
+    own, path = found
+    if not _is_full_path(path):
+        path = os.path.join(_content_directory() or "", path)
+    try:
+        sizes = lw_mcp_lwo.layer_sizes(_read_bytes(path))
+    except (OSError, ValueError) as exc:
+        return json.dumps({"error": "could not read the object's file: %s" % exc})
+    layer = own if layer is None else layer
+    if len(sizes) < 2:
+        return json.dumps({"error": "%s has one layer, and LightWave only renames layers of "
+                                    "objects with several" % ntpath.basename(path)})
+    if isinstance(layer, bool) or layer not in sizes:
+        return json.dumps({"error": "the object has no layer %s; it has %s"
+                                    % (layer, ", ".join(map(str, sorted(sizes))))})
+    try:
+        lw = _layout()
+        lw.SelectItem(item_id)
+        time.sleep(0.5)
+        lw.RenameLayer(layer, name)
+        time.sleep(0.8)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    items = _scene_items()
+    if items is None:
+        return json.dumps({"error": "sent, but could not read the names back"})
+    renamed = [shown for shown in items
+               if re.sub(r" \(\d+\)$", "", shown).endswith(":" + name)]
+    result = {"layer": layer, "name": name, "items": renamed,
+              "note": "save the object with lw_save_object to keep the name"}
+    if not renamed:
+        if layer == own:
+            return json.dumps({"error": "the name did not change", "items": items})
+        result["warning"] = "layer %d is not in the scene, so its name can't be checked" % layer
+    return json.dumps({"result": result})
+
+
 # Envelopes on settings (PLAN.md "Envelopes on settings").
 _TRANSFORM_CHANNELS = ("Position.", "Rotation.", "Scale.")
 # Channel names AddEnvelope accepted, by the kind of item (PLAN.md
