@@ -58,6 +58,7 @@ except ImportError:  # mcp 1.x
 from lwcommandport.layout import Layout
 from lwcommandport.modeler import Modeler
 
+import lw_mcp_audio  # WAV files
 import lw_mcp_config  # shared ports/exchange folder - see .env.example
 import lw_mcp_fx  # FX settings and windows
 import lw_mcp_lwo  # reading object files for lw_get_bounds
@@ -8015,6 +8016,99 @@ def _delete_together(ids):
         lw.ClearSelected()
         time.sleep(1.5)
     _run_confirmed(True, action)
+
+
+def _scene_audio():
+    """(path as the scene has it or None, start time, frames per second, None), or
+    (None, None, None, reason)."""
+    text, reason = _scene_text()
+    if text is None:
+        return None, None, None, reason
+    path = re.search(r"^LoadAudio\s+(.+?)\s*$", text, re.M)
+    start = re.search(r"^AudioStartTime\s+(\S+)", text, re.M)
+    return (path.group(1).strip('"') if path else None, float(start.group(1)) if start else 0.0,
+            lw_mcp_scenefile.frames_per_second(text) or 30.0, None)
+
+
+@mcp.tool()
+def lw_load_audio(filename: str) -> str:
+    """Put a sound on the scene's timeline (LoadAudio), replacing the one there.
+    A scene holds one sound; it starts at time 0 and is saved with the scene.
+    Absolute path to a WAV file: 8, 16 or 24 bit, or 32 bit floating point, all
+    confirmed live. Others, and the "extensible" WAVs some programs write, are
+    refused here, because Layout stops at an error window for them.
+
+    To start it later, put silence in front of the sound in the file: there is no
+    command for the start time. See lw_get_audio for timing animation to it."""
+    if not _host_is_local():
+        return json.dumps({"error": "this needs LightWave on the same machine as the MCP server"})
+    if not filename or not _is_abs_path(filename):
+        return json.dumps({"error": "filename must be an absolute path"})
+    filename = os.path.normpath(filename)
+    try:
+        info = lw_mcp_audio.wav_info(filename)
+    except (OSError, ValueError, struct.error) as exc:
+        return json.dumps({"error": "nothing was loaded: %s" % exc})
+    try:
+        _layout()._send_command("LoadAudio", [filename])
+        time.sleep(0.5)
+        path, start, fps, reason = _scene_audio()
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    if reason:
+        return json.dumps({"error": "sent, but the scene could not be read back: %s" % reason})
+    if not path or ntpath.basename(path).lower() != ntpath.basename(filename).lower():
+        return json.dumps({"error": "Layout did not take the sound; check it for an open window"})
+    return json.dumps({"result": {"file": path, "start_seconds": start, "seconds": round(info["seconds"], 3),
+                                  "frames": round(info["seconds"] * fps, 1), "fps": fps}})
+
+
+@mcp.tool()
+def lw_clear_audio() -> str:
+    """Take the sound off the timeline (ClearAudio). The file stays."""
+    try:
+        _layout()._send_command("ClearAudio", [])
+        time.sleep(0.5)
+        path, _start, _fps, reason = _scene_audio()
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    if reason or path:
+        return json.dumps({"error": reason or "the sound is still there: %s" % path})
+    return json.dumps({"result": "no sound in the scene"})
+
+
+@mcp.tool()
+def lw_get_audio(levels: bool = False, max_frames: int = 1800) -> str:
+    """The sound on the scene's timeline: file, start, length in seconds and
+    frames, and `beats`: the frames where a sound starts, for putting keys on.
+    `levels` adds how loud every frame is, 0 to 1 against the loudest one, first
+    frame of the sound first (first channel only). Both cover at most
+    `max_frames` frames."""
+    path, start, fps, reason = _scene_audio()
+    if reason:
+        return json.dumps({"error": reason})
+    if path is None:
+        return json.dumps({"result": None})
+    result = {"file": path, "start_seconds": start, "fps": fps}
+    content = _content_directory()
+    folders = [content] if content else []
+    full = _full_path(path) if _is_full_path(path) else next(
+        (os.path.join(folder, path) for folder in folders if os.path.isfile(os.path.join(folder, path))), path)
+    try:
+        info = lw_mcp_audio.wav_info(full)
+        loud = lw_mcp_audio.loudness(full, info, fps, max(1, int(max_frames)))
+    except (OSError, ValueError, struct.error) as exc:
+        return json.dumps({"result": dict(result, warning="the file could not be read: %s" % exc)})
+    top = max(loud, default=0) or 1.0
+    loud = [round(level / top, 2) for level in loud]
+    first = int(round(start * fps))
+    result.update(seconds=round(info["seconds"], 3), frames=round(info["seconds"] * fps, 1),
+                  first_frame=first, beats=[first + frame for frame in lw_mcp_audio.beats(loud)])
+    if levels:
+        result["levels"] = loud
+    if len(loud) < int(info["seconds"] * fps):
+        result["note"] = "beats and levels cover the first %d frames of the sound" % len(loud)
+    return json.dumps({"result": result})
 
 
 @mcp.tool()

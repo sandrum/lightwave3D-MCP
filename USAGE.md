@@ -34,6 +34,9 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_toggle_obj_export_option(option)` | Flip one OBJ export option (write normals, merge points, ...). |
 | `lw_get_scene_file_items(filename)` | List the objects, lights and cameras in a scene file without opening it, and any files LightWave would not find. |
 | `lw_load_from_scene(filename, items=, kinds=, attended=, timeout_seconds=)` | Add items from another scene to the open one, with motion, bones and settings. Pick by name, id or kind, or take everything. Items bring their children and parents. The open scene's settings and the Content Directory stay as they are. Older scene formats and missing files make Layout ask a question, so those need `attended=true` and someone to click No. |
+| `lw_load_audio(filename)` | Put a WAV file on the timeline, starting at time 0. It is saved with the scene. |
+| `lw_get_audio(levels=, max_frames=)` | The sound's file and length, the frames where sounds start (`beats`, for putting keys on), and optionally how loud every frame is. |
+| `lw_clear_audio()` | Take the sound off the timeline. |
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |

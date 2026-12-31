@@ -253,7 +253,8 @@ Done: `lw_save_scene_copy`, `lw_save_scene_legacy`, `lw_save_scene`,
 done: `LoadFromScene` (interactive; `lw_load_from_scene` uses
 `LoadElementsFromScene` instead, PLAN.md "Loading items from another scene"),
 `SaveAllObjects` (dangerous dialog), `SaveFrozenLwo`/`SaveFrozenWavefrontObj`
-(empty output), `LoadAudio`/`ClearAudio` and `OBJOptions` (not tried).
+(empty output) and `OBJOptions` (not tried). `LoadAudio`/`ClearAudio` are done:
+`lw_load_audio`, `lw_get_audio`, `lw_clear_audio` (PLAN.md "Sound on the timeline").
 Original list:
 `SaveSceneCopy`, `RevertScene`, `LoadFromScene`,
 `LoadElementsFromScene`, `SaveAllObjects`, `SaveObjectCopy`,
@@ -381,5 +382,5 @@ PLAN.md "Values of simple nodes".
 
 Render presets and buffer sets are done (category 1).
 
-What is left is smaller or less certain: keying scene-wide envelopes,
-and audio (category 8). Modeler stays paused.
+What is left is smaller or less certain: keying scene-wide envelopes.
+Modeler stays paused.

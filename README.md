@@ -65,6 +65,7 @@ and why.
 - `lw_mcp_render_monitor.py` — Render Display plug-in (`lwsdk.IFrameBuffer`) providing real render completion signaling for `lw_get_render_status`. Needs Add Plugins plus manual selection as the active Render Display. Working.
 - `lw_enable_modeler_command_port.py` — run once inside Modeler (Add Plugins, then Utilities > Additional). Enables Modeler writes. Working.
 - `lw_mcp_modeler_query.py` — Modeler read-path attempt. Works when invoked from inside Modeler's own UI, but confirmed unreachable over the network - kept for the record, not usable as-is. See `ROADMAP.md` item 5.
+- `lw_mcp_audio.py` — used by `server.py` for the audio tools: reads WAV files. Not a plug-in.
 - `lw_mcp_config.py` — shared settings (host, ports, exchange folder) read by `server.py` and every LightWave-side script, from `.env` if present. Not a plug-in; don't load it into LightWave.
 - `lw_mcp_scenefile.py` — used by `server.py` for `lw_get_scene_file_items` and `lw_load_from_scene`: reads and trims scene files. Not a plug-in.
 - `lw_mcp_snapshot.py` — used by `server.py` for `lw_snapshot` and `lw_preview_animation`: finds LightWave's command line renderer, rewrites a scene copy for it and builds the preview page. Not a plug-in.

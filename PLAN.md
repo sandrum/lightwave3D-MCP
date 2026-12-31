@@ -4565,8 +4565,8 @@ LWS).
   are not offered (and `SaveFrozenLwo <file>` without an id opens a picker).
 - `SaveAllObjects` shows an "Are you sure" dialog that blocks Layout, so it
   is not wrapped.
-- `LoadAudio`, `ClearAudio` and `OBJOptions` (a panel, most likely) were not
-  tried.
+- `OBJOptions` (a panel, most likely) was not tried. `LoadAudio` and
+  `ClearAudio`: see "Sound on the timeline".
 
 **Mistakes made while finding this out (so they are not repeated).** Several
 probes were sent blind and opened dialogs that blocked Layout: a bare
@@ -5663,3 +5663,24 @@ plug-in settings to items that stay behind are not reported.
 
 Found on the way: `ClearAllObjects` in a scene without objects stops at an error window;
 `lw_clear_items` no longer sends it then.
+
+## Sound on the timeline
+
+| Command | Seen live |
+| --- | --- |
+| `LoadAudio <path>` | plain path, spaces are fine; replaces the sound that is there. In quotes: "Can't open preview file" |
+| `ClearAudio` | removes it; harmless when there is none, and while it plays |
+| `PlayAudio` | no window, Layout keeps answering, the current frame stays. Not confirmed by ear, so not wrapped (`lw_run_command` can send it) |
+| `ToggleAudioScrubbing` | shows in neither the scene nor the settings file, so not wrapped |
+
+The scene file holds it as `LoadAudio <path>` and `AudioStartTime <seconds>`, which is how
+it is read back. No command for the start time was found, and loading a scene with another
+one was not tried.
+
+Loaded: WAV with 8, 16 and 24 bits, 32 bit floating point, mono and stereo. The
+"extensible" type (format 0xFFFE, common for 24 bit files) stops Layout at "The specified
+WAVE format is not supported in Direct Sound", so files are checked first.
+
+`beats` are frames at least a quarter of the loudest frame louder than the one before. A
+file with clicks at 0.5, 1.0 and 2.2 seconds gave frames 15, 30 and 66 at 30 frames per
+second. Music with a steady level will show few of them; use `levels` then.
