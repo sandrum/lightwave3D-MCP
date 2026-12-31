@@ -5527,6 +5527,43 @@ as `Vec Mul`) opened "Plug-in Missing"; clicking No did nothing, one core stayed
 and Layout had to be ended. `lw_add_node` now refuses types that aren't in a list
 read from object files LightWave saved, or in the graph already.
 
-Simple nodes (Color, Scalar, Vec Mul, Gradient, Image) give no values yet: they store
-them as `{ VariantParameter }` blocks. Not tested: a picture in the volumetric beam,
+Values of simple nodes came next: "Values of simple nodes". Not tested: a picture in the volumetric beam,
 image sequences.
+
+## Values of simple nodes
+
+Materials (Principled BSDF, Conductor, Dielectric, SSS, Multiply Material) and the
+Add node keep their values in `{ Attributes }`, which the ring plug-in parses. The
+others write them straight into the node's `{ Data }` block. `lw_mcp_nodevalues.py`
+handles that form on the server, so the ring did not change. The server asks the ring
+first and uses this only when the ring found no values.
+
+| In the text | Type | Example |
+|---|---|---|
+| `{ Name { VariantParameter 3 0 { ParameterValue <numbers> <count> } } }` | `vparam`, `vparam3` | FgColor, Scale, Opacity |
+| `Name <number>` or `{ Name <number> }` | `number` | Blending, Axis, UTiling, MipMapStrength |
+| `Name "<text>"` | `text` | UV, ReferenceObject |
+| `{ Image { Clip { Still "<path>" } } }` | `image` | Image, NormalMap |
+| `{ Keys ... }` | `keys` | Gradient |
+
+- **Animation:** `<count>` is 0, or 1 or 3 followed by that many `{ Envelope }` blocks,
+  in the same form as the materials' ones. Taken from a scene file, then loaded and
+  read back. Rendered: an animated FgColor and BgColor on a Crumple node were dark at
+  frame 0 and bright at frame 30.
+- **Key tools:** `lw_set_node_key`, `lw_delete_node_key` and `lw_get_node_channel` go
+  through the channels: `Scalar`, `Color.R`, `Position.X`, `Rotation.H`. An animated
+  FgColor or BgColor did not show up there. `lw_set_node_envelope` and
+  `lw_get_node_values` work for those.
+- **Gradient keys** are a flat list of ShowInput, Name, Position, Color, Alpha, Lock and
+  Mode for each key. The names come from a table in `shadingsys.dll`. Mode is the way
+  to that key from the one before. Measured in renders: 0 spline (it bulges past two equal keys), 1 linear
+  (flat between them), 2 stepped. Keys open for wiring (ShowInput 1) are not
+  replaced, since their wires would be lost.
+- **Rotation is in radians:** a bank of pi/2 turned a left-to-right ramp into a
+  top-to-bottom one.
+- LightWave cuts a fraction off a whole-number setting (Blending 1.5 became 1). The
+  tool reports that as an error with the value held.
+
+Confirmed live on a light and on a surface: Color, Scalar, Crumple, Gradient, Image and
+NormalMap (its picture only through the text). Bump Layer and Scalar Layer hold
+old-style texture layers, which are not read.

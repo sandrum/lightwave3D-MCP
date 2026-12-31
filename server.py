@@ -60,6 +60,7 @@ from lwcommandport.modeler import Modeler
 import lw_mcp_config  # shared ports/exchange folder - see .env.example
 import lw_mcp_fx  # FX settings and windows
 import lw_mcp_lwo  # reading object files for lw_get_bounds
+import lw_mcp_nodevalues  # values of simple nodes in a saved graph
 import lw_mcp_projection  # the picture in a light's node graph
 import lw_mcp_snapshot  # scene rewriting for lw_snapshot
 
@@ -7682,7 +7683,14 @@ def _find_node_input(lines, node, input_name):
         raise ValueError("node not found: %s" % node)
     attr = next(((a, b) for a, b in _attr_blocks(lines, *tag) if named(a, b, input_name)), None)
     if attr is None:
-        raise ValueError("no stored value for input %s on %s" % (input_name, node))
+        simple = lw_mcp_nodevalues.find(lines, node, input_name)
+        if simple is None:
+            raise ValueError("no stored value for input %s on %s" % (input_name, node))
+        if simple["type"] not in lw_mcp_nodevalues.SIZES:
+            raise ValueError("%s on %s is not a value that can have an envelope"
+                             % (input_name, node))
+        return {"kind": simple["type"], "stored": simple["value"], "curves": simple["curves"],
+                "simple": simple}
     block = next(((a, b) for a, b, header in _child_blocks(lines, *attr) if header == "{ Value"), None)
     kind = None
     if block is not None:
@@ -7712,6 +7720,9 @@ def _find_node_input(lines, node, input_name):
 def _with_envelopes(lines, found, curves, stored=None):
     """The graph's lines with one input's envelopes replaced by `curves`
     (none removes them) and, optionally, its stored value rewritten."""
+    if "simple" in found:
+        return lw_mcp_nodevalues.with_numbers(lines, found["simple"], stored or found["stored"],
+                                              curves)
     lines = list(lines)
     if stored is not None:
         first = found["numbers"][0]
@@ -7783,9 +7794,9 @@ def _node_envelope_context(surface, node, input_name):
     return lines, found, timing["fps"], None
 
 
-def _apply_node_graph(surface, node, input_name, before, after):
+def _load_node_graph(surface, after):
     """Load the edited lines, export again and check nothing else moved.
-    Returns (the input as LightWave now holds it, None) or (None, error)."""
+    Returns (the lines LightWave now gives, None) or (None, error)."""
     _, why = _node_graph(surface, "import", "\n".join(after))
     if why:
         return None, why
@@ -7801,6 +7812,15 @@ def _apply_node_graph(surface, node, input_name, before, after):
     if outline(lines) != outline(after):
         return None, ("loaded, but the graph's envelope count or wiring is not what was sent; "
                       "check the surface")
+    return lines, None
+
+
+def _apply_node_graph(surface, node, input_name, before, after):
+    """_load_node_graph, then the input as LightWave now holds it: (input, None)
+    or (None, error)."""
+    lines, why = _load_node_graph(surface, after)
+    if why:
+        return None, why
     try:
         return _find_node_input(lines, node, input_name), None
     except (ValueError, StopIteration, IndexError) as exc:
@@ -7812,7 +7832,8 @@ def lw_set_node_envelope(node: str, input_name: str, keys: list = None,
                          surface: str = "CONNECTOR", pre_behavior: str = None,
                          post_behavior: str = None) -> str:
     """Animate a surface node input - e.g. a Principled BSDF's Color or
-    Roughness. `keys` is a list such as
+    Roughness, or a value with the type vparam or vparam3 on a simple node
+    (Color, Scalar, a texture's Scale...). `keys` is a list such as
     [{"frame": 0, "value": 0.1}, {"frame": 30, "value": 0.8, "shape": "linear"}]
     and REPLACES all the input's keys, adding the envelope if it has none.
     `value` is a number, or [r, g, b] for a colour or other three-part input,
@@ -8791,16 +8812,168 @@ def lw_get_node_values(node: str, surface: str = "CONNECTOR") -> str:
     shape) from the surface's animation channels, the same data
     lw_get_node_channel reads.
 
-    Simple nodes (Color, Scalar, Vec Mul, Gradient, Image) store their values in
-    another form that isn't read yet: they give an empty list.
+    SIMPLE NODES (Color, Scalar, Image, Gradient, the textures...) have more
+    types: "number" (a setting such as Axis or Blending), "text" (a name, such as
+    UV), "image" (a file path, "" for none) and "keys" (a Gradient's colors: a list
+    of {position, color, alpha, shape}). They have no `format`; colors are 0-1 and
+    angles radians. Reading these needs LightWave on this machine.
 
     Works by saving the surface's graph as ASCII and parsing the node's
     block - read-only, nothing is loaded back."""
-    return json.dumps(_query("get_node_values", "%s|%s" % (surface, node)))
+    reply = _query("get_node_values", "%s|%s" % (surface, node))
+    result = reply.get("result")
+    if isinstance(result, dict) and result.get("inputs") == [] and _host_is_local():
+        text, why = _node_graph(surface, "export")
+        try:
+            found = lw_mcp_nodevalues.values(text.split("\n"), node) if text else []
+        except ValueError as exc:
+            found, why = [], str(exc)
+        if why:
+            result["simple_values_error"] = why
+        fps = (_timing() or {}).get("fps") if any(v["curves"] for v in found) else None
+        for value in found:
+            entry = {"name": value["name"], "format": None, "type": value["type"],
+                     "value": _simple_public(value), "enveloped": bool(value["curves"])}
+            if value["curves"]:
+                entry["envelope"] = _simple_curves(value, fps)
+            result["inputs"].append(entry)
+    return json.dumps(reply)
+
+
+# How a gradient gets to a key from the one before it, by the number LightWave
+# stores (measured in renders).
+_GRADIENT_SHAPES = ("spline", "linear", "stepped")
+
+
+def _simple_public(found):
+    value = found["value"]
+    if found["type"] == "keys":
+        return [{"position": key["position"], "color": key["color"], "alpha": key["alpha"],
+                 "shape": _GRADIENT_SHAPES[key["mode"]] if 0 <= key["mode"] < 3 else key["mode"]}
+                for key in value]
+    if found["type"] == "image" and value:
+        return _full_path(value)
+    if found["type"] == "number" and value == int(value):
+        return int(value)
+    return value
+
+
+def _simple_curves(found, fps):
+    """{channel: keys}, with the channel names LightWave uses (Color.R, Rotation.H)."""
+    name, plain = found["name"], found["name"].lower()
+    parts = ("RGB" if "color" in plain else "HPB" if "rotation" in plain else "XYZ")
+    names = [name] if len(found["curves"]) == 1 else ["%s.%s" % (name, part) for part in parts]
+    return {channel: [{"frame": round(key["time"] * fps, 4) if fps else None,
+                       "time_seconds": key["time"], "shape": key["shape"], "value": key["value"]}
+                      for key in curve["keys"]]
+            for channel, curve in zip(names, found["curves"])}
+
+
+def _simple_value(found, value):
+    """`value` in the form lw_mcp_nodevalues writes. Raises ValueError."""
+    kind, name = found["type"], found["name"]
+    if kind in lw_mcp_nodevalues.SIZES:
+        size = lw_mcp_nodevalues.SIZES[kind]
+        parts = value if isinstance(value, list) else [value]
+        if len(parts) != size or not all(_is_number(p) for p in parts):
+            raise ValueError("%s takes %s" % (name, "one number" if size == 1 else "three numbers"))
+        return [float(p) for p in parts]
+    if kind == "number":
+        parts = value if isinstance(value, list) else [value]
+        if len(parts) != 1 or not _is_number(parts[0]):
+            raise ValueError("%s takes one number" % name)
+        return parts[0]
+    if kind in ("text", "image"):
+        if not isinstance(value, str) or re.search(r'["\r\n]', value):
+            raise ValueError("%s takes a text without quotes" % name)
+        if kind == "image" and value and not _is_abs_path(value):
+            raise ValueError("%s takes the absolute path of a picture, or \"\" for none" % name)
+        return value
+    if kind != "keys":
+        raise ValueError("%s has a form this tool doesn't handle" % name)
+    if not isinstance(value, list):
+        raise ValueError("Keys takes a list of {position, color, alpha, shape}")
+    keys = []
+    for key in value:
+        if not isinstance(key, dict) or set(key) - {"position", "color", "alpha", "shape"}:
+            raise ValueError("each gradient key is {position, color, alpha, shape}: %r" % (key,))
+        color = key.get("color")
+        if (not _is_number(key.get("position")) or not isinstance(color, list) or len(color) != 3
+                or not all(_is_number(p) for p in color) or not _is_number(key.get("alpha", 1))
+                or key.get("shape", "linear") not in _GRADIENT_SHAPES):
+            raise ValueError("a gradient key needs a position and a color [r, g, b]; alpha is a "
+                             "number and shape spline, linear or stepped: %r" % (key,))
+        keys.append({"position": key["position"], "color": color, "alpha": key.get("alpha", 1),
+                     "mode": _GRADIENT_SHAPES.index(key.get("shape", "linear"))})
+    return sorted(keys, key=lambda k: k["position"])
+
+
+def _simple_same(kind, sent, held):
+    def close(a, b):
+        return abs(a - b) <= 1e-5 * max(1.0, abs(a))
+    if kind == "keys":
+        return len(sent) == len(held) and all(
+            close(a["position"], b["position"]) and close(a["alpha"], b["alpha"])
+            and a["mode"] == b["mode"] and all(map(close, a["color"], b["color"]))
+            for a, b in zip(sent, held))
+    if kind == "image" and sent and held:
+        return _same_path(sent, _full_path(held))
+    if kind in ("text", "image"):
+        return sent == held
+    if kind == "number":
+        return close(sent, held)
+    return len(sent) == len(held) and all(map(close, sent, held))
+
+
+def _set_simple_input(surface, node, input_name, value):
+    """Set a value of a simple node: a reply, or None if the node has none."""
+    text, why = _node_graph(surface, "export")
+    if text is None:
+        return None
+    lines = text.split("\n")
+    try:
+        every = lw_mcp_nodevalues.values(lines, node)
+        if not every:
+            return None
+        found = lw_mcp_nodevalues.find(lines, node, input_name)
+        if found is None:
+            return {"error": "%s has no value called %s" % (node, input_name),
+                    "available": [entry["name"] for entry in every]}
+        if found["curves"]:
+            return {"error": "%s is animated, so its stored value is overridden - not changed. "
+                             "Use lw_set_node_envelope or lw_remove_node_envelope" % input_name}
+        block = [line.strip() for line in lines[found["block"][0]:found["block"][1]]]
+        if found["type"] == "keys" and "ShowInput 1" in block:
+            return {"error": "this gradient has keys that are open for wiring; replacing them "
+                             "would lose the wires - not changed"}
+        new = _simple_value(found, value)
+        if found["type"] == "image" and new:
+            loaded = json.loads(lw_load_image(new))
+            if "error" in loaded:
+                return loaded
+        lines, why = _load_node_graph(surface, lw_mcp_nodevalues.with_value(lines, found, new))
+        if why:
+            return {"error": why}
+        now = lw_mcp_nodevalues.find(lines, node, found["name"])
+    except ValueError as exc:
+        return {"error": str(exc)}
+    if now is None or now["type"] != found["type"] or not _simple_same(found["type"], new,
+                                                                       now["value"]):
+        return {"error": "loaded, but the value read back is not what was sent",
+                "read": now and _simple_public(now)}
+    result = {"surface": surface, "node": node, "input": found["name"],
+              "before": _simple_public(found), "value": _simple_public(now), "set": True}
+    wires = re.findall(r'NodeName "([^"]*)"\s+InputName "([^"]*)"\s+InputNodeName "([^"]*)"',
+                       "\n".join(lines[lines.index("{ Connections"):]))
+    plain = lw_mcp_nodevalues.plain
+    feeding = next((c for a, b, c in wires if a == node and plain(b) == plain(found["name"])), None)
+    if feeding:
+        result["warning"] = "a wire feeds this input (from %s), so it overrides this value" % feeding
+    return {"result": result}
 
 
 @mcp.tool()
-def lw_set_node_input(node: str, input_name: str, value: float | list[float],
+def lw_set_node_input(node: str, input_name: str, value: Union[float, str, list],
                       surface: str = "CONNECTOR") -> str:
     """Set one input value on a node - e.g. a Principled BSDF's
     Roughness or Color. `node` is a node_name from lw_get_surface_nodes;
@@ -8813,6 +8986,14 @@ def lw_set_node_input(node: str, input_name: str, value: float | list[float],
     for red). The wrong count, or a fraction for an "int" input, is
     refused without changing anything.
 
+    SIMPLE NODES (Color, Scalar, Image, Gradient, the textures...) take what their
+    `type` in lw_get_node_values says: "number" one number, "text" a name, "image"
+    a picture's absolute path (loaded into the Image Editor if needed; "" clears
+    it), and "keys" a Gradient's whole list of [{"position": 0, "color": [1, 0, 0],
+    "alpha": 1, "shape": "linear"}], alpha and shape being optional; `shape` (spline,
+    linear or stepped) is the way to that key from the one before. Names may
+    be written with or without spaces. These need LightWave on this machine.
+
     Same save/rewrite/load route as the other node tools: rewrites that
     input's value line in the saved graph, loads it back, then re-saves
     and reports `before`, the `value` LightWave actually holds, and
@@ -8821,8 +9002,17 @@ def lw_set_node_input(node: str, input_name: str, value: float | list[float],
     listing its keys instead - its stored value is overridden by the
     envelope, so changing it would do nothing. Close and reopen an open
     Surface Editor to see the change."""
-    return json.dumps(_query("set_node_input", "%s|%s|%s|%s"
-                             % (surface, node, input_name, json.dumps(value))))
+    parts = value if isinstance(value, list) else [value]
+    reply = {"result": {"error": "%s on %s doesn't take such a value" % (input_name, node)}}
+    if parts and all(_is_number(part) for part in parts):
+        reply = _query("set_node_input", "%s|%s|%s|%s"
+                       % (surface, node, input_name, json.dumps(value)))
+    held = reply.get("result")
+    if isinstance(held, dict) and "error" in held and _host_is_local():
+        simple = _set_simple_input(surface, node, input_name, value)
+        if simple is not None:
+            return json.dumps(simple)
+    return json.dumps(reply)
 
 
 @mcp.tool()

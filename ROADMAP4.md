@@ -371,10 +371,10 @@ Without Modeler reads, a result can only be checked by saving the
 The first pass is done: render output, dialog handling, item management,
 animation, object, light and camera properties, and plug-ins. Next, by value:
 
-1. **Values of simple nodes** (Color, Scalar, Image, Vec Mul, Gradient):
-   `lw_get_node_values` and `lw_set_node_input` only know the form Principled BSDF
-   uses. The others keep a `{ VariantParameter }` block in the same saved text.
-2. **`RenderSelected`, render presets and buffer sets** (category 1).
+Values of simple nodes (Color, Scalar, Image, Gradient, textures) are done, see
+PLAN.md "Values of simple nodes".
+
+1. **`RenderSelected`, render presets and buffer sets** (category 1).
 
 Smaller or less certain: keying scene-wide envelopes, audio and loading from
 another scene (category 8). Modeler stays paused.

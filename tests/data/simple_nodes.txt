@@ -1,0 +1,414 @@
+{ Root
+  Location 0 0
+  Zoom 1
+  Disabled 1
+}
+Version 1
+{ Nodes
+  Server "Light Shader"
+  { Tag
+    RealName "Light Shader"
+    Name "Light Shader"
+    Coordinates -10 -10
+    Mode 1
+    Selected 0
+    { Data
+    }
+    Preview ""
+    Placement 2
+  }
+  Server "Input"
+  { Tag
+    RealName "Input"
+    Name "Input"
+    Coordinates -30 -10
+    Mode 1
+    Selected 0
+    { Data
+    }
+    Preview "Direction"
+    Placement 1
+  }
+  Server "Conductor"
+  { Tag
+    RealName "Conductor"
+    Name "Conductor (1)"
+    Coordinates 0 0
+    Mode 1
+    Selected 0
+    { Data
+      { Attributes
+        { Metadata
+          Version 1
+          Enumerations 0
+          { AttributeData
+            { Attr
+              Name "Color"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Color"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam3"
+                { Value
+                  3
+                  0.50200000000000000178 0.50200000000000000178 0.50200000000000000178
+                }
+              }
+            }
+            { Attr
+              Name "Specular"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  1
+                }
+              }
+            }
+            { Attr
+              Name "Roughness"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0.10000000000000000555
+                }
+              }
+            }
+            { Attr
+              Name "Anisotropy"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Rotation"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Bump Height"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    Preview "Material"
+  }
+  Server "Crumple"
+  { Tag
+    RealName "Crumple"
+    Name "Crumple (1)"
+    Coordinates 0 0
+    Mode 1
+    Selected 0
+    { Data
+      { BgColor
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            0 0 0
+            0
+          }
+        }
+      }
+      { FgColor
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            0.50199997 0.50199997 0.50199997
+            0
+          }
+        }
+      }
+      { Opacity
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            1
+            0
+          }
+        }
+      }
+      { SmallScale
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            0.75
+            0
+          }
+        }
+      }
+      { Frequencies
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            4
+            0
+          }
+        }
+      }
+      { Scale
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            1 1 1
+            0
+          }
+        }
+      }
+      { Position
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            0 0 0
+            0
+          }
+        }
+      }
+      { Rotation
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            0 0 0
+            0
+          }
+        }
+      }
+      { Falloff
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            0 0 0
+            0
+          }
+        }
+      }
+      FalloffType 0
+      Blending 0
+      WorldCoordinates 0
+      InvertAlpha 0
+      ReferenceObject ""
+      { BumpAmp
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            1
+            0
+          }
+        }
+      }
+    }
+    Preview "Color"
+  }
+  Server "Gradient"
+  { Tag
+    RealName "Gradient"
+    Name "Gradient (1)"
+    Coordinates 0 0
+    Mode 1
+    Selected 0
+    { Data
+      { BgColor
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            0 0 0
+            0
+          }
+        }
+      }
+      { Keys
+      }
+      Blending 0
+      Type 0
+      Start 0
+      End 1
+      Pre 0
+      Post 0
+    }
+    Preview "Color"
+  }
+  Server "NormalMap"
+  { Tag
+    RealName "NormalMap"
+    Name "NormalMap (1)"
+    Coordinates 0 0
+    Mode 1
+    Selected 0
+    { Data
+      PixelBlending 1
+      UseMipmaps 1
+      { MipMapStrength
+        1
+      }
+      InvertX 0
+      InvertY 0
+      InvertZ 0
+      { Image
+      }
+      { BumpAmp
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            1
+            0
+          }
+        }
+      }
+      Mapping 0
+      Axis 2
+      { UTilesD
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            1
+            0
+          }
+        }
+      }
+      { VTilesD
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            1
+            0
+          }
+        }
+      }
+      { Scale
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            1 1 1
+            0
+          }
+        }
+      }
+      { Position
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            0 0 0
+            0
+          }
+        }
+      }
+      { Rotation
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            0 0 0
+            0
+          }
+        }
+      }
+      { Falloff
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            0 0 0
+            0
+          }
+        }
+      }
+      FalloffType 0
+      WorldCoordinates 0
+      ReferenceObject ""
+      UV ""
+      UseTime 0
+      Time 0
+      UTiling 1
+      VTiling 1
+    }
+    Preview "Normal"
+  }
+  Server "Vec Mul"
+  { Tag
+    RealName "Vec Mul"
+    Name "Vec Mul (1)"
+    Coordinates 0 0
+    Mode 1
+    Selected 0
+    { Data
+      { A
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            0 0 0
+            0
+          }
+        }
+      }
+      { B
+        { VariantParameter
+          3
+          0
+          { ParameterValue
+            0 0 0
+            0
+          }
+        }
+      }
+    }
+    Preview "Result"
+  }
+}
+{ Connections
+}
