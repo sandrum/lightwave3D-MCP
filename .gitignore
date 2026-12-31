@@ -10,6 +10,7 @@ __pycache__/
 # files (superseded plugins, kept tracked as historical evidence - see
 # PLAN.md/ROADMAP.md).
 _mcp_response.json
+_mcp_content_directory.json
 _mcp_ring_debug.log
 _mcp_render_status.json
 _mcp_render_debug.log

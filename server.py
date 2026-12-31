@@ -68,6 +68,7 @@ MODELER_PORT = lw_mcp_config.MODELER_PORT
 
 RESPONSE_PATH = lw_mcp_config.exchange_path("_mcp_response.json")
 MODELER_RESPONSE_PATH = lw_mcp_config.exchange_path("_mcp_modeler_response.json")
+CONTENT_RECORD_PATH = lw_mcp_config.exchange_path("_mcp_content_directory.json")
 
 
 class _PlainReplyServer(MCPServer):
@@ -3326,23 +3327,101 @@ def _same_path(a, b):
     return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
 
 
-def _content_directory():
-    """LightWave's Content Directory, or None when it can't be read."""
+def _read_content_directory():
     content = ((_query("get_content_directories").get("result") or {})
                .get("directories") or {}).get("Content")
     return content if content and os.path.isabs(content) else None
 
 
+def _content_directory():
+    """LightWave's Content Directory, or None when it can't be read. Never the
+    temporary folder a crash during a reload left it on."""
+    content = _read_content_directory()
+    record = _content_record()
+    if content and record and _same_path(content, record["moved_to"]):
+        return _mend_content_directory()
+    return content
+
+
+# A scene reload points the Content Directory at a temporary folder for some
+# seconds. When Layout crashes in between, it saves that folder as its setting
+# and starts with it the next time. So the real one is written down first, in a
+# file, since the server may be restarted too.
+_content_guard = {"busy": False}
+_OTHER_SERVER_SECONDS = 60
+
+
+def _content_record():
+    """{content, moved_to, away, pid, at} of the last move, or None. `away`
+    until the Content Directory was seen to be back."""
+    try:
+        with open(CONTENT_RECORD_PATH, encoding="utf-8") as handle:
+            record = json.load(handle)
+        return record if {"content", "moved_to", "away", "pid", "at"} <= set(record) else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _write_content_record(content, moved_to, away):
+    fresh = "%s.%d" % (CONTENT_RECORD_PATH, os.getpid())
+    try:
+        with open(fresh, "w", encoding="utf-8") as handle:
+            json.dump({"content": content, "moved_to": moved_to, "away": away,
+                       "pid": os.getpid(), "at": time.time()}, handle)
+        os.replace(fresh, CONTENT_RECORD_PATH)
+    except OSError:
+        _delete_file(fresh)
+
+
+def _mend_content_directory():
+    """Put the Content Directory back if it is still on a reload's temporary
+    folder. Returns the folder it was put back to, otherwise None."""
+    record = _content_record()
+    if not record or _content_guard["busy"]:
+        return None
+    if (record["pid"] != os.getpid()
+            and 0 <= time.time() - record["at"] < _OTHER_SERVER_SECONDS):
+        return None                               # another server is reloading now
+    content, moved_to = record["content"], record["moved_to"]
+    _content_guard["busy"] = True
+    try:
+        now = _read_content_directory()
+        if now is None:
+            return None
+        mended = None
+        if _same_path(now, moved_to):
+            if not os.path.isdir(content):
+                return None
+            lw = _layout()
+            lw.AutoConfirm(0)
+            time.sleep(0.3)
+            lw.ContentDirectory(content)
+            now = _read_content_directory()
+            if now is None or not _same_path(now, content):
+                return None
+            mended = content
+        if record["away"]:
+            _write_content_record(content, moved_to, False)
+        return mended
+    finally:
+        _content_guard["busy"] = False
+
+
 def _load_edited_scene(path):
     """Load `path` over the current scene without dialogs and wait until the
     scene reports that file. The Content Directory is pointed at the file's
-    folder for the load and put back afterwards (even on failure). Returns
-    an error string or None."""
+    folder for the load and put back afterwards (even on failure, and by the
+    next read when Layout crashed meanwhile). Returns an error string or
+    None."""
     content = _content_directory()
     if content is None:
         return ("could not read LightWave's Content Directory, so it could not be put back "
                 "afterwards")
     lw = _layout()
+    moves = not _same_path(os.path.dirname(path), content)
+    if moves:
+        _write_content_record(content, os.path.dirname(path), True)
+    _content_guard["busy"] = True
     try:
         lw.ContentDirectory(os.path.dirname(path))
         time.sleep(0.8)
@@ -3357,12 +3436,22 @@ def _load_edited_scene(path):
                 loaded = True
                 break
     finally:
-        lw.AutoConfirm(0)
-        time.sleep(0.3)
-        lw.ContentDirectory(content)
-        time.sleep(0.8)
+        try:
+            lw.AutoConfirm(0)
+            time.sleep(0.3)
+            lw.ContentDirectory(content)
+            time.sleep(0.8)
+        finally:
+            _content_guard["busy"] = False
+    away = False
+    if moves:
+        _mend_content_directory()
+        away = (_content_record() or {}).get("away", False)
     if not loaded:
-        return "LightWave did not load the edited scene within 20 seconds"
+        return ("LightWave did not load the edited scene within 20 seconds"
+                + (". It doesn't answer either, so its Content Directory may still be on a "
+                   "temporary folder. The next tool that reads from LightWave puts it back to %s"
+                   % content if away else ""))
     return None
 
 
@@ -6758,8 +6847,17 @@ def lw_get_content_directories() -> str:
     first for each kind of file, by LightWave's internal names (e.g.
     "VertCache", "ColorTables", "Output" for the Output Directory, plus
     "Content", "Temp", "Plugins" and others). A value may be relative
-    to the Content Directory, or null if unset."""
-    return json.dumps(_query("get_content_directories"))
+    to the Content Directory, or null if unset.
+
+    If LightWave crashed while a settings tool was reloading the scene, it
+    starts with "Content" on a temporary folder; this puts it back and says so
+    in `note`."""
+    mended = _mend_content_directory()
+    answer = _query("get_content_directories")
+    if mended:
+        answer = dict(answer, note="the Content Directory was still on the temporary folder of an "
+                                   "interrupted scene reload; it was put back to %s" % mended)
+    return json.dumps(answer)
 
 
 # ContentTypeDirectory type names, all confirmed live by setting a test
@@ -7522,6 +7620,14 @@ def _mtime(path):
 
 
 def _query(command, arg="", timeout=5.0):
+    """Ask the ring. If a crash left the Content Directory on a temporary
+    folder, that is put right first."""
+    if not _content_guard["busy"] and (_content_record() or {}).get("away"):
+        _mend_content_directory()
+    return _ask_ring(command, arg, timeout)
+
+
+def _ask_ring(command, arg="", timeout=5.0):
     """Read path over LWComRing. Requires lw_mcp_ring.py to be loaded AND
     activated (Utilities > Master Plugins) in the current Layout session -
     see lw_mcp_ring.py's docstring for the two-step setup. Sends

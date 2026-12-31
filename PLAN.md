@@ -5424,5 +5424,29 @@ Things to know:
   exclusive collisions, feedback and playback options, and a few numbers whose
   meaning was not found.
 - That crash came in the middle of a reload, and left the Content Directory on
-  the reload's temporary folder. The tools don't guard against this; set it back
-  with `lw_set_content_directory`.
+  the reload's temporary folder: "Content Directory after a crash".
+
+## Content Directory after a crash
+
+A reload points the Content Directory at a temporary folder for some seconds.
+Layout crashed in one, and started with that folder afterwards: its config was
+last written at the time of the crash and named it. The next settings change
+would have taken the temporary folder for the real one and kept it.
+
+- Before the move the real folder is written to `_mcp_content_directory.json` in
+  the exchange folder. It is marked `away` until the folder was read back.
+- While `away`, the next read of any kind puts the folder back first. It does
+  nothing while Layout doesn't answer, if the folder is already another one, or
+  if the real folder no longer exists.
+- Later the record still counts for `lw_get_content_directories` and for a
+  reload. Many reloads after the crash the config still named the temporary
+  folder, so a Layout that is killed would start on it again.
+- Another server's record is left alone for a minute, as it may be reloading.
+- A failed load whose folder could not be checked says so, with the real folder.
+
+Confirmed live by pointing Layout at the temporary folder with a record, as a
+crash leaves it: a ping, `lw_get_content_directories` and an FX change each ended
+on the real folder, and none of the 31 folder settings had changed. A real crash
+in the middle of a reload was not repeated.
+
+AutoConfirm is on during a load too, but is not in Layout's config.

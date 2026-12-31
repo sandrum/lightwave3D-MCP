@@ -74,6 +74,14 @@ def server():
     return server_module
 
 
+@pytest.fixture(autouse=True)
+def own_content_record(monkeypatch, tmp_path_factory):
+    """No test sees the Content Directory record of another."""
+    import server as server_module
+    path = tmp_path_factory.getbasetemp() / ("record_%s.json" % os.urandom(4).hex())
+    monkeypatch.setattr(server_module, "CONTENT_RECORD_PATH", str(path))
+
+
 @pytest.fixture
 def fake_layout(server, monkeypatch):
     layout = FakeLayout()
