@@ -114,6 +114,8 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_rename_item(item, new_name)` | Rename an object, light, camera or bone (bones by numeric ID). |
 | `lw_set_light_type(light, light_type)` | Change a light between distant, point, spot, linear and area. |
 | `lw_get_lens_flare(light)` | Read a light's lens flare settings (switches, intensity, ring, streaks...) and the scene-wide elements and element shape, from a saved scene copy. |
+| `lw_set_light_projection(light, image, size=, repeat=)` | Make a light project a picture (slide projector, gobo). `size` 1 fills a spot light's cone; for other lights it is metres. |
+| `lw_remove_light_projection(light)` | Take the projected picture off again. |
 | `lw_set_lens_flare(light, switches=, intensity=, ...)` | Set a light's flare options and confirm them. Ring, random-streak, nominal-distance and distortion values need their switch on. |
 | `lw_set_lens_flare_element(element, element_type=, position=, size=, color=)` | Set one of the 16 reflection elements. Scene-wide: all lights share them. |
 | `lw_set_global_lens_flares(enabled=, intensity=, element_shape=)` | Scene-wide flare on/off, intensity and polygon element shape. |
@@ -188,7 +190,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_remove_node_envelope(node, input_name, surface=, value=)` | Stop animating a node input, leaving it at `value` or its first key. |
 | `lw_get_node_values(node, surface=)` | Read every stored input value of a node (e.g. Principled's Color, Roughness), with its units; animated inputs are marked `enveloped` and include their keys. |
 | `lw_set_node_input(node, input_name, value, surface=)` | Set one input value - one number, or three 0-1 numbers for a color. Percent is a fraction (35% = `0.35`). Refuses animated (enveloped) inputs. |
-| `lw_add_node(surface=, node_type=, x=, y=)` | Create a new node (added disconnected; at the graph's origin unless `x`/`y` are given). **`node_type` must be a confirmed-real `server_user_name`, never a guess - an invalid one freezes Layout with a blocking dialog.** |
+| `lw_add_node(surface=, node_type=, x=, y=, unlisted=)` | Create a new node (added disconnected; at the graph's origin unless `x`/`y` are given). A type that is neither known nor in the graph is refused, because LightWave hangs on a wrong one; the refusal lists the known types. `unlisted=True` skips that check, for a plug-in's node whose exact `server_user_name` you have read. |
 | `lw_connect_nodes(surface=, from_node=, to_node=, input_name=, output_name=)` | Wire one node's output into another's input, replacing what fed it (`to_node="Surface"` is the root, e.g. its `Material` input). Reports the connections LightWave actually has afterwards. |
 | `lw_disconnect_nodes(surface=, to_node=, input_name=)` | Remove the wire feeding one input. |
 | `lw_remove_node(node, surface=)` | Delete a node and every wire to or from it ("Surface" and "Input" are refused). |
@@ -551,6 +553,10 @@ this is distilled from.
   undo after them reverts an older step instead. **An Undo after `lw_add_node`
   crashed Layout** once. The tools refuse after a surface or
   node-graph edit unless `force=true`; save the scene before forcing it.
+- **Light nodes** - every node tool takes `surface="light:<light's name>"`. The
+  root node is "Light Shader" with the inputs Illumination Color, Luminaire
+  Color and Volumetric Color; they count while `lw_set_light_flag(light,
+  "use_nodes", True)` is on.
 - **Lens flares** - turn a light's flare on with `lw_set_light_flag(light,
   "lens_flare", True)`, then use `lw_set_lens_flare`. Layout saves the settings as
   lines in the scene file, which is how they are read and confirmed. The 16

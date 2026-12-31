@@ -193,9 +193,9 @@ bump/displacement/subdivision order commands, `PolygonSize` and
 
 ### 5. Light properties - medium-high (mostly done)
 Done: `lw_get_light_properties`, `lw_set_light_properties`,
-`lw_set_light_flag` (PLAN.md "Light properties"). Not done: light
-nodes load/save, `ProjectionImage`, the buffer-group commands,
-`SaveLight`; the shadow map and
+`lw_set_light_flag` (PLAN.md "Light properties"), light nodes through the node
+tools and `lw_set_light_projection` (PLAN.md "Light nodes and projected
+pictures"). Not done: the buffer-group commands, `SaveLight`; the shadow map and
 `LightSamples` commands have no readable effect, and
 `DoubleSidedAreaLights`/`AffectCaustics` don't exist in 2019.1.5.
 Original list:
@@ -206,8 +206,7 @@ Original list:
   `LightEdgeAngle`, `ProjectionImage`, `VolumetricLighting`,
   `DoubleSidedAreaLights`, `LightBufferGroup`,
   `SelectLightBufferGroupMembers`, `SaveLight`.
-- Light nodes: `LightUseNodes`, `LightLoadNodes`, `LightSaveNodes`.
-  The node tools work on surfaces only, so this could extend them to lights.
+- Light nodes: `LightUseNodes`, `LightLoadNodes`, `LightSaveNodes`. DONE.
 - Lens flares: DONE (`lw_get_lens_flare`, `lw_set_lens_flare`,
   `lw_set_lens_flare_element`, `lw_set_global_lens_flares`; `LensFlare` is
   `lw_set_light_flag`). Not wrapped: `FlareOptions` (opens the panel). See
@@ -372,7 +371,9 @@ Without Modeler reads, a result can only be checked by saving the
 The first pass is done: render output, dialog handling, item management,
 animation, object, light and camera properties, and plug-ins. Next, by value:
 
-1. **Light nodes and projection images** (category 5).
+1. **Values of simple nodes** (Color, Scalar, Image, Vec Mul, Gradient):
+   `lw_get_node_values` and `lw_set_node_input` only know the form Principled BSDF
+   uses. The others keep a `{ VariantParameter }` block in the same saved text.
 2. **`RenderSelected`, render presets and buffer sets** (category 1).
 
 Smaller or less certain: keying scene-wide envelopes, audio and loading from

@@ -4409,8 +4409,8 @@ deprecated; type 2 doesn't take), `ShadowExclusion` (probably a panel),
 never moved), `EnableLensFlares`, `SetFlareIntensity`.
 **Unknown command in 2019.1.5:** `DoubleSidedAreaLights` and
 `AffectCaustics`, although the stub defines the first and the SDK has a
-`no_caustics` flag. Not tried: `ProjectionImage`, the buffer-group commands,
-`SaveLight`, the light node load/save commands, `FlareOptions`.
+`no_caustics` flag. Not tried: the buffer-group commands, `SaveLight`,
+`FlareOptions`. Light nodes came later: "Light nodes and projected pictures".
 
 **Mistake of mine, caught by the user.** I ran the point-light toggles while
 the `AffectCaustics` dialog was still open (its message was the second of
@@ -5488,3 +5488,45 @@ not saved to it, and nothing asks: a red wedge was grey after a null and back. W
 a second item on the same file the red stayed.
 
 Not tested: bones, mirrored motion plug-ins and expressions, and IK.
+
+## Light nodes and projected pictures
+
+A light has a node graph like a surface. `LWLightInfo.nodeEditor(light)` gives it,
+so the ring's node tools take `light:<name or id>` where they take a surface
+(a surface that really has such a name wins). Confirmed live on a light: list, inputs,
+add, connect, disconnect, remove, move, read and set values, add and remove an
+envelope, and add and delete its keys.
+
+- The root node is "Light Shader". As with "Surface", `byIndex` leaves its last
+  input (Volumetric Color) out, so the ring adds it by name.
+- Envelopes are found by searching the groups under the light's `chanGroup`. The
+  old `nextGroup` crash came from passing an item ID; this passes the group.
+- `LightSaveNodes <id> "<path>"` and `LightLoadNodes` do the same from the Command
+  Port. Without quotes round the path nothing is written. A wire to an input that
+  doesn't exist is dropped without a word.
+
+**Projection images are gone.** The SDK's scene format page says nodal light shaders
+replaced them, and `ProjectionImage` is not in Layout.exe. The replacement is an
+Image node (planar, Z axis) wired into Illumination Color, with its picture stored as
+`{ Image { Clip { Still "path" } } }`. That is what `lw_set_light_projection` makes.
+
+What the light's nodes see was measured in renders, with bands of color:
+
+| Light | One unit in X and Y | Y |
+|---|---|---|
+| spot | the cone is 2 wide at every distance, so a picture grows like a projector's | down |
+| distant, point, area, linear | a metre, the same at every distance | up |
+
+So the scale is 2 and Y is negative for a spot light. All five kinds were then seen
+upright and unmirrored, and a red light showed only the picture's red. The Image
+node's reference object is left empty: it goes stale when the light is renamed, and a
+spot light's render was the same without it.
+
+**A wrong node type hangs Layout.** `Multiply` (shown in the Node Editor, but stored
+as `Vec Mul`) opened "Plug-in Missing"; clicking No did nothing, one core stayed busy
+and Layout had to be ended. `lw_add_node` now refuses types that aren't in a list
+read from object files LightWave saved, or in the graph already.
+
+Simple nodes (Color, Scalar, Vec Mul, Gradient, Image) give no values yet: they store
+them as `{ VariantParameter }` blocks. Not tested: a picture in the volumetric beam,
+image sequences.

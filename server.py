@@ -8791,6 +8791,9 @@ def lw_get_node_values(node: str, surface: str = "CONNECTOR") -> str:
     shape) from the surface's animation channels, the same data
     lw_get_node_channel reads.
 
+    Simple nodes (Color, Scalar, Vec Mul, Gradient, Image) store their values in
+    another form that isn't read yet: they give an empty list.
+
     Works by saving the surface's graph as ASCII and parsing the node's
     block - read-only, nothing is loaded back."""
     return json.dumps(_query("get_node_values", "%s|%s" % (surface, node)))
