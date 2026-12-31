@@ -5855,9 +5855,16 @@ added under the others, removing one, and a render before and after.
 - **Indentation counts here too.** Layers written without it were skipped, and the surface
   lost its wiring. The tools indent by depth.
 - **A reference object is lost on import**, whatever the text says (name, name with number,
-  or `RefObjectID`). So it can't be set, and a graph that has one is refused by all tools
-  that load through the server. `lw_set_node_input` on a material goes through the ring
-  and has no such check.
+  or `RefObjectID`), in the binary form too, and even when nothing in the graph was changed
+  (tried with a copy of a real model, whose graph has `RefObject "<name>"` and
+  `RefObjectID 10000000`). So it can't be set, and every tool that loads a graph refuses one
+  that has a reference object: the server's `_node_graph` and the ring's `_load_graph_file`.
+- **Raw bytes.** A classic surface with shaders exports as a Standard node whose text holds
+  bytes that aren't UTF-8. Server and ring carry them through as they are; reading such a
+  graph used to fail. Its values are in a `StandardAttributes` block, not `Attributes`.
+- Tried on a copy of a real ship (11 surfaces, 5 with a Color Layer): loading a graph back
+  unchanged gave no difference, a new opacity changed one line, and a layer added and
+  removed gave the first graph and picture again.
 - Layers are numbered in their header (`"(-128)"`, `"(-112)"`...), written anew each time.
 - Patterns are three-dimensional: a Grid on a box whose face lies in a grid line is all
   line. Move the layer or change its size.

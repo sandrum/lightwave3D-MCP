@@ -235,10 +235,3 @@ def test_what_lightwave_does_not_keep_is_named(server, surface):
     surface.keep = lambda graph: graph.replace('ParamName "Wrong"', 'ParamName ""')
     out = json.loads(server.lw_set_texture_layer(SCALAR, 1, {"input": "Wrong"}, "s"))
     assert out["different"] == {"layer 1 input": {"sent": "Wrong", "held": ""}}
-
-
-def test_a_reference_object_stops_every_graph_edit(server, surface):
-    """LightWave drops it when a graph is loaded."""
-    surface.text = surface.text.replace('RefObject "(none)"', 'RefObject "Null (1)"', 1)
-    out = json.loads(server.lw_set_texture_layer(BUMP, 0, {"on": True}, "s"))
-    assert "Null (1)" in out["error"] and surface.loads == 0

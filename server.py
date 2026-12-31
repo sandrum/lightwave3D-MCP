@@ -8368,20 +8368,27 @@ def _with_envelopes(lines, found, curves, stored=None):
 
 def _node_graph(surface, direction, text=None):
     """Export a surface's node graph as text, or import `text` into it.
-    Returns (text, None) or (None, error)."""
+    Returns (text, None) or (None, error). Old shaders keep raw bytes in the text,
+    so what isn't UTF-8 is carried through as it is."""
+    owner = next((name for name in re.findall(r'^ *RefObject "([^"\n]*)"', text or "", re.M)
+                  if name not in ("", "(none)")), None)
+    if owner:
+        return None, ("a texture layer of this surface has the reference object %s, which "
+                      "LightWave drops when a graph is loaded - not changed" % owner)
     path = lw_mcp_config.exchange_path(_GRAPH_FILE)
+    raw = {"encoding": "utf-8", "errors": "surrogateescape", "newline": ""}
     try:
         if text is not None:
-            with open(path, "w") as handle:
-                handle.write(text)
+            with open(path, "w", **raw) as handle:
+                handle.write(text.replace("\n", "\r\n"))
         reply = _query("%s_node_graph" % direction, "%s|%s|ascii" % (surface, _GRAPH_FILE),
                        timeout=10.0)
         result = reply.get("result")
         if not isinstance(result, dict) or "error" in result:
             return None, (result or reply).get("error", "no reply")
         if direction == "export":
-            with open(path) as handle:
-                return handle.read(), None
+            with open(path, **raw) as handle:
+                return handle.read().replace("\r\n", "\n"), None
         return text, None
     except OSError as exc:
         return None, str(exc)
@@ -8416,12 +8423,6 @@ def _node_envelope_context(surface, node, input_name):
 def _load_node_graph(surface, after):
     """Load the edited lines, export again and check nothing else moved.
     Returns (the lines LightWave now gives, None) or (None, error)."""
-    owner = next((line.strip().partition(" ")[2] for line in after
-                  if line.strip().startswith("RefObject ")
-                  and line.strip() not in ('RefObject "(none)"', 'RefObject ""')), None)
-    if owner:
-        return None, ("a texture layer of this surface has the reference object %s, which "
-                      "LightWave drops when a graph is loaded - not changed" % owner)
     _, why = _node_graph(surface, "import", "\n".join(after))
     if why:
         return None, why
@@ -9668,8 +9669,10 @@ def lw_set_node_input(node: str, input_name: str, value: Union[float, str, list]
     `set`. Adds a `warning` when a wire feeds the input, since the wire
     then overrides the value. Refuses an animated (enveloped) input,
     listing its keys instead - its stored value is overridden by the
-    envelope, so changing it would do nothing. Close and reopen an open
-    Surface Editor to see the change."""
+    envelope, so changing it would do nothing. Also refuses, like every tool that
+    loads a graph, a surface with a texture layer that has a reference object, since
+    LightWave would drop it. Close and reopen an open Surface Editor to see the
+    change."""
     parts = value if isinstance(value, list) else [value]
     reply = {"result": {"error": "%s on %s doesn't take such a value" % (input_name, node)}}
     if parts and all(_is_number(part) for part in parts):

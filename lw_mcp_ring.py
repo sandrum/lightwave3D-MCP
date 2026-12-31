@@ -1916,7 +1916,7 @@ def _add_node(surf_name, node_type, x=0, y=0):
 
     path = lw_mcp_config.exchange_path(_REWIRE_SCRATCH)
     try:
-        lines = _save_graph_text(editor, path).splitlines()
+        lines = _graph_lines(_save_graph_text(editor, path))
         try:
             nodes_start = lines.index("{ Nodes")
             nodes_end = lines.index("}", nodes_start)
@@ -1934,8 +1934,7 @@ def _add_node(surf_name, node_type, x=0, y=0):
             "    }",
             "  }",
         ]
-        with open(path, "w") as f:
-            f.write("\n".join(lines[:nodes_end] + block + lines[nodes_end:]) + "\n")
+        _write_graph(path, "\n".join(lines[:nodes_end] + block + lines[nodes_end:]) + "\n")
         _load_graph_file(editor, path)
         _save_graph_text(editor, path)
     except Exception as exc:  # noqa: BLE001
@@ -2010,11 +2009,40 @@ def _save_graph_text(editor, path):
         lwsdk.LWNodeEditorFuncs().save(editor, state)
     finally:
         fio.closeSave(state)
-    with open(path) as f:
-        return f.read()
+    return _read_graph(path)
+
+
+def _read_graph(path):
+    """A saved ASCII graph as text. Old shaders keep raw bytes in it, which Windows'
+    text mode would change, or end the file at."""
+    with open(path, "rb") as f:
+        data = f.read().replace(b"\r\n", b"\n")
+    return data if isinstance(data, str) else data.decode("utf-8", "surrogateescape")
+
+
+def _write_graph(path, text):
+    data = text if isinstance(text, bytes) else text.encode("utf-8", "surrogateescape")
+    with open(path, "wb") as f:
+        f.write(data.replace(b"\n", b"\r\n"))
+
+
+def _graph_lines(text):
+    """Lines without splitting at a lone carriage return, as splitlines would."""
+    return (text[:-1] if text.endswith("\n") else text).split("\n")
+
+
+def _reference_object(text):
+    """The first reference object a texture layer in the graph has, or None.
+    LightWave sets every one to (none) when it loads a graph."""
+    names = re.findall(r'^ *RefObject "([^"\n]*)"', text, re.M)
+    return next((name for name in names if name not in ("", "(none)")), None)
 
 
 def _load_graph_file(editor, path):
+    owner = _reference_object(_read_graph(path))
+    if owner:
+        raise RuntimeError("a texture layer of this surface has the reference object %s, "
+                           "which LightWave drops when a graph is loaded - not changed" % owner)
     fio = lwsdk.LWFileIOFuncs()
     state = fio.openLoad(path, lwsdk.LWIO_ASCII)
     if state is None:
@@ -2052,6 +2080,13 @@ def _transfer_node_graph(surf_name, name, mode, direction):
     else:
         if not os.path.isfile(path):
             return {"error": "no such file: %s" % name}
+        if mode == "ascii":
+            try:
+                _load_graph_file(editor, path)
+            except RuntimeError as exc:
+                return {"error": str(exc)}
+            return {"surface": surf_name, "file": name, "mode": mode,
+                    "bytes": os.path.getsize(path)}
         state = fio.openLoad(path, iomode)
         if state is None:
             return {"error": "could not open %s for reading" % name}
@@ -2070,7 +2105,7 @@ def _split_connections(text):
     InputNodeName/InputOutputName lines in that order - and raises on
     anything else rather than risk loading a mangled graph. A graph
     with no block at all has no connections."""
-    lines = text.splitlines()
+    lines = _graph_lines(text)
     try:
         start = lines.index("{ Connections")
     except ValueError:
@@ -2177,8 +2212,7 @@ def _rewire_nodes(surf_name, to_node_name, input_name, from_node_name, output_na
                     "connections": _describe(connections)}
         if new_conn is not None:
             kept.append(new_conn)
-        with open(path, "w") as f:
-            f.write(_join_connections(head, kept))
+        _write_graph(path, _join_connections(head, kept))
         _load_graph_file(editor, path)
         _, after = _split_connections(_save_graph_text(editor, path))
     except Exception as exc:  # noqa: BLE001
@@ -2229,7 +2263,7 @@ def _node_block_span(lines, node_name):
 
 def _drop_node_block(text, node_name):
     """Remove one node's block from a saved ASCII graph."""
-    lines = text.splitlines()
+    lines = _graph_lines(text)
     a, b = _node_block_span(lines, node_name)
     return "\n".join(lines[:a] + lines[b + 1:]) + "\n"
 
@@ -2245,7 +2279,7 @@ def _coordinates_index(lines, node_name):
 
 
 def _node_coordinates(text, node_name):
-    lines = text.splitlines()
+    lines = _graph_lines(text)
     return [int(v) for v in lines[_coordinates_index(lines, node_name)].split()[1:3]]
 
 
@@ -2270,12 +2304,11 @@ def _move_node(surf_name, node_name, x, y):
 
     path = lw_mcp_config.exchange_path(_REWIRE_SCRATCH)
     try:
-        lines = _save_graph_text(editor, path).splitlines()
+        lines = _graph_lines(_save_graph_text(editor, path))
         i = _coordinates_index(lines, node_name)
         before = [int(v) for v in lines[i].split()[1:3]]
         lines[i] = "    Coordinates %d %d" % (x, y)
-        with open(path, "w") as f:
-            f.write("\n".join(lines) + "\n")
+        _write_graph(path, "\n".join(lines) + "\n")
         _load_graph_file(editor, path)
         after = _node_coordinates(_save_graph_text(editor, path), node_name)
     except Exception as exc:  # noqa: BLE001
@@ -2318,8 +2351,7 @@ def _remove_node(surf_name, node_name):
         head, connections = _split_connections(_save_graph_text(editor, path))
         kept = [c for c in connections
                 if node_name not in (c["NodeName"], c["InputNodeName"])]
-        with open(path, "w") as f:
-            f.write(_join_connections(_drop_node_block(head, node_name), kept))
+        _write_graph(path, _join_connections(_drop_node_block(head, node_name), kept))
         _load_graph_file(editor, path)
         _, after = _split_connections(_save_graph_text(editor, path))
     except Exception as exc:  # noqa: BLE001
@@ -2419,7 +2451,7 @@ def _get_node_values(surf_name, node_name):
                          % (node_name, _node_names(nef, nf, editor))}
     path = lw_mcp_config.exchange_path(_REWIRE_SCRATCH)
     try:
-        lines = _save_graph_text(editor, path).splitlines()
+        lines = _graph_lines(_save_graph_text(editor, path))
         attrs = _node_attrs(lines, node_name)
     except Exception as exc:  # noqa: BLE001
         return {"error": str(exc)}
@@ -2478,7 +2510,7 @@ def _set_node_input(surf_name, node_name, input_name, values):
     path = lw_mcp_config.exchange_path(_REWIRE_SCRATCH)
     try:
         text = _save_graph_text(editor, path)
-        lines = text.splitlines()
+        lines = _graph_lines(text)
         attrs = _node_attrs(lines, node_name)
         matches = [a for a in attrs if a["name"] == input_name]
         if len(matches) != 1:
@@ -2498,11 +2530,10 @@ def _set_node_input(surf_name, node_name, input_name, values):
         old_line = lines[attr["line"]]
         indent = old_line[:len(old_line) - len(old_line.lstrip())]
         lines[attr["line"]] = indent + _format_value(attr["type"], values)
-        with open(path, "w") as f:
-            f.write("\n".join(lines) + "\n")
+        _write_graph(path, "\n".join(lines) + "\n")
         _load_graph_file(editor, path)
         after_text = _save_graph_text(editor, path)
-        after = [a for a in _node_attrs(after_text.splitlines(), node_name)
+        after = [a for a in _node_attrs(_graph_lines(after_text), node_name)
                  if a["name"] == input_name][0]
         _, connections = _split_connections(after_text)
     except Exception as exc:  # noqa: BLE001

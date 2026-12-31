@@ -226,13 +226,13 @@ class LWFileIOFuncs(object):
         return _FileState(path)
 
     def closeSave(self, state):
-        with open(state.path, "w") as f:
-            f.write(state.buffer)
+        with open(state.path, "wb") as f:
+            f.write(state.buffer.replace("\n", "\r\n").encode("utf-8", "surrogateescape"))
 
     def openLoad(self, path, mode):
         state = _FileState(path)
-        with open(path) as f:
-            state.buffer = f.read()
+        with open(path, "rb") as f:
+            state.buffer = f.read().decode("utf-8", "surrogateescape").replace("\r\n", "\n")
         return state
 
     def closeLoad(self, state):

@@ -115,7 +115,7 @@ def values(lines, node):
         entry = {"type": "unsupported", "value": None, "curves": [], "block": (a, b)}
         if text.startswith("{ "):
             entry["name"] = text[2:]
-            if entry["name"] in ("Attributes", "Texture"):
+            if entry["name"] == "Texture" or entry["name"].endswith("Attributes"):
                 continue
             variant = _variant(lines, a, b)
             inside = [t for _, _, t in _parts(lines, a, b)]
