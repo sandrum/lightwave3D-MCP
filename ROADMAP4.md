@@ -68,8 +68,8 @@ Cmd History check.
   "Dynamics"), `lw_set_constraint_bodies` and `lw_bake_dynamics`. FX: cloth,
   collision and gravity are done (`lw_calculate_fx`, `lw_get_fx_settings`,
   `lw_set_fx_settings`, PLAN.md "FX plug-ins"), and snapshots show the
-  shapes (PLAN.md "FX shapes in snapshots"). Open: named settings for SoftFX,
-  HardFX, wind and particles.
+  shapes (PLAN.md "FX shapes in snapshots"). SoftFX, HardFX, wind and particles
+  have named settings too (PLAN.md "Settings of the other FX plug-ins").
 - **Gap**: a surface's smoothing can't be set. The only call for it crashes
   Layout (PLAN.md "lw_set_surface without the crash").
 - **#4 UI freeze**: only worth chasing if it happens again.
@@ -376,5 +376,4 @@ animation, object, light and camera properties, and plug-ins. Next, by value:
 3. **`RenderSelected`, render presets and buffer sets** (category 1).
 
 Smaller or less certain: keying scene-wide envelopes, audio and loading from
-another scene (category 8), and the rest of the FX plug-ins (SoftFX, HardFX,
-wind and particle settings). Modeler stays paused.
+another scene (category 8). Modeler stays paused.

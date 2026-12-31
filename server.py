@@ -3707,7 +3707,7 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
     after = _find_plugin_block(_parse_scene_plugins(verify), plugin_class, index, item_id)
     if after is None or not _same_settings(lines, after["body"]):
         return json.dumps({"error": "loaded, but the block read back differently",
-                           "read_back": after["body"] if after else None})
+                           "read_back": after["body"] if after else None, "warning": warning})
     return json.dumps({"result": {
         "changed": True, "item": item or None, "class": plugin_class, "index": index,
         "name": seen["name"], "lines": after["body"], "warning": warning}})
@@ -3841,8 +3841,9 @@ def lw_calculate_fx(timeout_seconds: int = 600) -> str:
 @mcp.tool()
 def lw_get_fx_settings(item: str) -> str:
     """Read the FX plug-ins on an item with their settings by name, where
-    known: `cloth` (ClothFX), `collision` and `gravity`, as lw_set_fx_settings
-    takes them. Other FX plug-ins are listed without names; read their raw
+    known: `cloth` (ClothFX), `soft` (SoftFX), `hard` (HardFX), `particles`
+    (emitter), `collision`, `wind` and `gravity`, as lw_set_fx_settings takes
+    them. A block with an envelope or texture may be refused; read its raw
     lines with lw_get_plugin_settings. Read from a saved copy of the scene."""
     blocks, problem = _fx_on_item(item)
     if problem:
@@ -3879,11 +3880,35 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
     object_subdiv, infinite, object_advanced), mode (bounce, stick, erase,
     event, scatter, attract), radius in metres, bounce_percent,
     friction_power, fix_power, roughness_percent, probability_percent. `type`
-    object collides with the object's own surface, sphere with `radius`.
+    object collides with the object's own surface, sphere with `radius`;
+    infinite is everywhere, so for a floor use plane or object.
     bounce_percent is also how firmly things are held out: it starts at 200;
     below 100 cloth sinks into the object, and at 10 falls through it.
     kind "gravity" (FX_Gravity): gravity [x, y, z] in m/s^2 (starts as
     [0, -1, 0]).
+
+    The other kinds have many more; lw_get_fx_settings lists them all with their
+    values, and a wrong menu name is answered with the right ones. Checkboxes
+    are true or false.
+    kind "wind" (FX_Wind): mode (direction, explosion, rotation_y, turbulence,
+    vortex...), wind [x, y, z] in m/s, power_percent, radius, falloff (off works
+    everywhere, the others only within `radius`), blend, turbulence_size and
+    turbulence_vector.
+    kind "particles" (FX_Emitter): birth_rate per generate_by (frame, second,
+    speed...), nozzle (box, sphere, cone, object_surface...), generator_size
+    [x, y, z], particle_limit, life_frames (0: never die) and life_random,
+    weight, particle_size, resistance, velocity [x, y, z] in m/s, explosion and
+    vibration in m/s, gravity, rotation, self_interaction and interaction.
+    kind "hard" (FX_Break, rigid pieces): piece_mode (one_piece, parts,
+    break_on_collision, break_on_event), weight, resistance, gravity in m/s^2
+    (starts at 0: negative falls), bounce_percent, collision_by (node, box,
+    sphere), self_interaction and interaction between pieces, velocity
+    [x, y, z], rotation_percent, axis, impact_effect.
+    kind "soft" (FX_Distortion, jiggle): operator1_map - the points that move,
+    a weight map, point set or surface name, "all" or "none" - with
+    operator1_size_percent, operator1_wave_cycle and operator1_wave_size in
+    seconds; the same for operator2; motion_force_percent, wind_force_percent;
+    collision_detect like cloth; compress_bump_percent.
 
     It writes the way lw_set_plugin_settings does, by loading an edited copy of
     the scene: read that tool's side effects (the scene's filename changes,
@@ -3904,6 +3929,21 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
         return json.dumps({"error": str(exc)})
     answer = json.loads(lw_set_plugin_settings(_plugin_class_of(block), block["index"],
                                                lines, item))
+    if answer.get("read_back"):
+        # Some settings are saved twice, or bring lines of their own, so what
+        # counts is what the settings now say.
+        try:
+            lost = lw_mcp_fx.differences(kind, lines, answer["read_back"])
+        except ValueError:
+            return json.dumps(answer)
+        if lost:
+            return json.dumps({
+                "error": "loaded, but LightWave did not keep: %s. A map or surface has to be "
+                         "one %s has" % (", ".join(lost), item),
+                "settings": lw_mcp_fx.decode(kind, answer["read_back"]),
+                "warning": answer.get("warning")})
+        answer = {"result": {"changed": True, "lines": answer["read_back"],
+                             "warning": answer.get("warning")}}
     if "result" not in answer:
         return json.dumps(answer)
     changed = answer["result"]["changed"]

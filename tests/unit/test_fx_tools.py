@@ -208,7 +208,7 @@ def test_a_scene_without_fx_is_not_started(server, layout):
 
 def test_settings_are_listed_by_name(server, layout):
     layout.text = scene(("MeshDeformerHandler", "FX_MotionDrive", cloth_lines()),
-                        ("MeshDeformerHandler", "FX_Distortion", ["ver 4"]))
+                        ("MeshDeformerHandler", "FX_Metaballs", ["ver 4"]))
     plugins = json.loads(server.lw_get_fx_settings("sheet"))["result"]["plugins"]
     assert plugins[0]["kind"] == "cloth" and plugins[0]["settings"]["spring"] == 100
     assert plugins[0]["class"] == "DisplacementHandler"

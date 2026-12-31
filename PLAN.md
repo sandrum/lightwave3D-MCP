@@ -5141,8 +5141,8 @@ Limits:
 - Once, after adding soft and hard body sheets, both cloths stayed flat through
   a calculation. Changing one cloth's settings and recalculating cured it; the
   same values did not do it again.
-- SoftFX, HardFX, wind and particle settings have no names yet, and particles
-  cannot be measured.
+- Particles cannot be measured. The other plug-ins' settings: "Settings of the
+  other FX plug-ins".
 
 ## Setting a target did not aim the item
 
@@ -5383,3 +5383,46 @@ Confirmed live on a chain of four bones with keys: the keys, rest pose and
 curves match the saved scene; at a bent frame (three joints at 22 degrees) all
 four world positions matched a separate calculation to 0.000001 m. Setting a key,
 a curve shape, a limit and an IK envelope by name, and deleting a key, read back.
+
+## Settings of the other FX plug-ins
+
+`lw_get_fx_settings` and `lw_set_fx_settings` now name the settings of wind (11),
+particles (43), soft bodies (47) and hard bodies (39). The positions were found by
+loading a scene with a different known number in every position and reading the
+panels, and the menus by opening them.
+
+Checked on Layout 2019.1.5:
+
+- Every setting, with a distinct value, came back unchanged from a saved scene:
+  all of a plug-in's together, twice, and each one alone (alone, an emitter's
+  `start_frame` was not kept; see below). Map and surface names
+  were not kept in that test, as its items were nulls. On an object `jelly`,
+  SoftFX kept that surface's name in `operator1_map`; the other name fields were
+  seen in the panel with `<all>`.
+- A hard body with `gravity` -9.8 fell 0.76 m in 0.4 s (0.78 by the formula) and
+  came to rest on a `plane` or `object` floor. Its size and place were right.
+- A soft ball whose key stops at 1.8 m swung on to 2.44 m and back.
+- Wind of 3 m/s moved a hard body (`wind_effect` accelerate) 0.74 m in 24 frames
+  at resistance 1, 0.01 m at the default 0.01, and not at all at power 0.
+- Particles rose and bent with the wind in the viewport; not measured.
+
+Things to know:
+
+- Whole-number positions must not get decimals. LightWave takes the rest of the
+  number for the next value: a `.25` was looked up as a file, and Layout crashed
+  after that window was cancelled. The tool refuses them.
+- Some values are saved twice (the birth rate) or bring lines of their own
+  (`rotation` random), so the tool compares the named settings after a reload,
+  not the lines. A map the object doesn't have is dropped by LightWave; the
+  answer names the setting that was not kept.
+- An emitter's `start_frame` is only kept with `fixed_start`, so setting it turns
+  that on.
+- A collision of type `infinite` is everywhere, so a hard body is always inside
+  it: the brick jumped to the origin and spun. Use `plane` or `object` for a floor.
+- A SoftFX or HardFX with an envelope or texture has extra lines and is refused.
+- Not named: motion files, the emitter's Target, HardFX's and SoftFX's Group,
+  exclusive collisions, feedback and playback options, and a few numbers whose
+  meaning was not found.
+- That crash came in the middle of a reload, and left the Content Directory on
+  the reload's temporary folder. The tools don't guard against this; set it back
+  with `lw_set_content_directory`.
