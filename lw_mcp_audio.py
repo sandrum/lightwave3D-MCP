@@ -38,14 +38,14 @@ def wav_info(path):
     raise ValueError("the WAV file has no sound in it")
 
 
-def _values(data, info):
-    """The first channel's samples, from -1 to 1."""
+def _values(data, info, channel=0):
+    """One channel's samples, from -1 to 1."""
     step, bits = info["step"], info["bits"]
     if bits == 24:
         return [int.from_bytes(data[at:at + 3], "little", signed=True) / 8388608.0
-                for at in range(0, len(data) - step + 1, step)]
+                for at in range(3 * channel, len(data) - step + 1 + 3 * channel, step)]
     values = array.array({8: "B", 16: "h", 32: "f"}[bits], data[:len(data) - len(data) % step])
-    values = values[::info["channels"]]
+    values = values[channel::info["channels"]]
     if bits == 8:
         return [(value - 128) / 128.0 for value in values]
     return values if info["float"] else [value / 32768.0 for value in values]
@@ -65,6 +65,30 @@ def loudness(path, info, fps, limit):
             values = values[::max(1, len(values) // _SAMPLES_PER_FRAME)]
             found.append(math.sqrt(sum(value * value for value in values) / len(values)) if len(values) else 0.0)
     return found
+
+
+def excerpt(path, info, begin, seconds):
+    """A small WAV (mono, 16 bit, 22 to 44 kHz) of `seconds` of the sound from `begin` on.
+    A negative `begin` puts silence in front. None if nothing of the sound is in there."""
+    rate, step = info["rate"], info["step"]
+    total = int(round(info["seconds"] * rate))
+    first, last = int(round(max(0.0, begin) * rate)), min(total, int(round((begin + seconds) * rate)))
+    if last <= first:
+        return None
+    with open(path, "rb") as handle:
+        handle.seek(info["start"] + first * step)
+        data = handle.read((last - first) * step)
+    channels = [_values(data, info, channel) for channel in range(min(2, info["channels"]))]
+    mono = [sum(pair) / len(pair) for pair in zip(*channels)]
+    group = max(1, rate // 22050)       # neighbours are averaged to a lower rate
+    if group > 1:
+        mono = [sum(mono[at:at + group]) / group for at in range(0, len(mono) - group + 1, group)]
+    rate = rate / group
+    out = array.array("h", [0] * int(round(max(0.0, -begin) * rate)))
+    out.extend(max(-32768, min(32767, int(value * 32767))) for value in mono)
+    body = out.tobytes()
+    return (struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(body), b"WAVE", b"fmt ", 16, 1, 1,
+                        int(round(rate)), int(round(rate)) * 2, 2, 16, b"data", len(body)) + body)
 
 
 def beats(levels):

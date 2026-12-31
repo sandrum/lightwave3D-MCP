@@ -85,3 +85,34 @@ def test_long_sounds_are_cut_and_lost_files_reported(server, layout, tmp_path):
 
 def test_silence_has_no_beats():
     assert lw_mcp_audio.beats([0, 0, 0]) == []
+
+
+def excerpt(path, begin, seconds):
+    info = lw_mcp_audio.wav_info(path)
+    return lw_mcp_audio.excerpt(path, info, begin, seconds)
+
+
+@pytest.mark.parametrize("bits", [8, 16, 24, 32])
+def test_an_excerpt_is_mono_and_starts_where_asked(tmp_path, bits):
+    path = wav(tmp_path / "a.wav", SOUND, bits=bits, channels=2)
+    cut = tmp_path / "cut.wav"
+    cut.write_bytes(excerpt(path, 2 / 30, 3 / 30))
+    info = lw_mcp_audio.wav_info(str(cut))
+    assert (info["channels"], info["bits"], info["rate"]) == (1, 16, 3000)
+    assert lw_mcp_audio.loudness(str(cut), info, 30, 9) == pytest.approx([.8, .8, .4], abs=0.02)
+
+
+def test_an_excerpt_from_before_the_sound_begins_with_silence(tmp_path):
+    cut = tmp_path / "cut.wav"
+    cut.write_bytes(excerpt(wav(tmp_path / "a.wav", SOUND[200:]), -2 / 30, 4 / 30))
+    levels = lw_mcp_audio.loudness(str(cut), lw_mcp_audio.wav_info(str(cut)), 30, 9)
+    assert levels == pytest.approx([0, 0, .8, .8], abs=0.02)
+
+
+def test_a_high_rate_is_lowered_and_nothing_is_made_past_the_end(tmp_path):
+    path = wav(tmp_path / "a.wav", [.5] * 4800, rate=48000)
+    cut = tmp_path / "cut.wav"
+    cut.write_bytes(excerpt(path, 0, 5))
+    info = lw_mcp_audio.wav_info(str(cut))
+    assert info["rate"] == 24000 and info["seconds"] == pytest.approx(0.1)
+    assert excerpt(path, 0.2, 1) is None and excerpt(path, -3, 2) is None

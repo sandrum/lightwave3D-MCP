@@ -8030,6 +8030,33 @@ def _scene_audio():
             lw_mcp_scenefile.frames_per_second(text) or 30.0, None)
 
 
+def _audio_file(path):
+    """The full path of the sound a scene names."""
+    if _is_full_path(path):
+        return _full_path(path)
+    content = _content_directory()
+    return os.path.join(content, path) if content else path
+
+
+def _preview_sound(first, last, step):
+    """(WAV of the scene's sound for these frames or None, what to report about it)."""
+    path, start, fps, reason = _scene_audio()
+    if reason:
+        return None, {"warning": "the scene's sound could not be read: %s" % reason}
+    if path is None:
+        return None, None
+    try:
+        full = _audio_file(path)
+        wave = lw_mcp_audio.excerpt(full, lw_mcp_audio.wav_info(full), first / fps - start,
+                                    (last - first + step) / fps)
+    except (OSError, ValueError, struct.error) as exc:
+        return None, {"file": path, "warning": "left out, the file could not be read: %s" % exc}
+    if wave is None:
+        return None, {"file": path, "warning": "left out, it is silent for these frames: the sound is "
+                                               "over or has not started"}
+    return wave, {"file": path}
+
+
 @mcp.tool()
 def lw_load_audio(filename: str) -> str:
     """Put a sound on the scene's timeline (LoadAudio), replacing the one there.
@@ -8090,10 +8117,7 @@ def lw_get_audio(levels: bool = False, max_frames: int = 1800) -> str:
     if path is None:
         return json.dumps({"result": None})
     result = {"file": path, "start_seconds": start, "fps": fps}
-    content = _content_directory()
-    folders = [content] if content else []
-    full = _full_path(path) if _is_full_path(path) else next(
-        (os.path.join(folder, path) for folder in folders if os.path.isfile(os.path.join(folder, path))), path)
+    full = _audio_file(path)
     try:
         info = lw_mcp_audio.wav_info(full)
         loud = lw_mcp_audio.loudness(full, info, fps, max(1, int(max_frames)))
@@ -11073,11 +11097,15 @@ _PREVIEW_SHOWN = 5
 @mcp.tool()
 def lw_preview_animation(filename: str, first: int = None, last: int = None, step: int = None,
                          camera: str = None, width: int = 480, timeout_seconds: int = 600,
-                         overwrite: bool = False, only: list = None):
+                         overwrite: bool = False, only: list = None, sound: bool = True):
     """See the animation: render a range of frames into one web page that plays
     them at the scene's speed, with a pause button and a frame slider, and
     return up to five of the frames, evenly spaced. `filename` is an absolute
     .html path; the page is complete in itself and opens in any browser.
+
+    If the scene has a sound (lw_load_audio), the part for these frames goes into
+    the page. It starts silent, as browsers want a click first: "Sound on" plays
+    it from the start. `sound=False` leaves it out.
 
     `first` and `last` default to the scene's range, both included. `step`
     renders every nth frame (the speed stays right); left out, it is chosen to
@@ -11124,14 +11152,17 @@ def lw_preview_animation(filename: str, first: int = None, last: int = None, ste
             return error
         frames = {number: _read_bytes(path) for number, path in pictures.items()}
         rate = timing["fps"] / step
+        wave, about_sound = _preview_sound(first, last, step) if sound else (None, None)
         page = lw_mcp_snapshot.player(frames, rate, os.path.basename(filename), info["width"],
-                                      info["height"])
+                                      info["height"], wave)
         with open(filename, "w", encoding="utf-8") as handle:
             handle.write(page)
         shown = lw_mcp_snapshot.spread(list(frames), _PREVIEW_SHOWN)
         info.update(file=filename, size=os.path.getsize(filename), first=first, last=last,
                     step=step, frames=len(frames), pictures_per_second=round(rate, 3),
                     shown=shown)
+        if about_sound:
+            info["sound"] = about_sound
         missing = [number for number in wanted if number not in frames]
         if missing:
             info["missing_frames"] = missing

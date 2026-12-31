@@ -5684,3 +5684,17 @@ WAVE format is not supported in Direct Sound", so files are checked first.
 `beats` are frames at least a quarter of the loudest frame louder than the one before. A
 file with clicks at 0.5, 1.0 and 2.2 seconds gave frames 15, 30 and 66 at 30 frames per
 second. Music with a steady level will show few of them; use `levels` then.
+
+### Sound in the animated preview
+
+`lw_preview_animation` puts the stretch of the scene's sound that belongs to its frames into
+the page: mono, 16 bit, 22 to 44 kHz, about 60 KB a second. It begins with the first picture,
+with silence in front if the sound starts later.
+
+Browsers play sound only after a click, so the page starts silent and "Sound on" begins
+again from the first picture. While the sound plays the pictures follow its clock. Measured
+in headless Edge over 11 seconds and several rounds, with 15 pictures a second (each held
+for 0.067 s): sound minus picture time was -0.01 to 0.07 s, so the right picture was up.
+Correcting the sound towards the pictures instead, as first written, could leave them 0.1 s
+apart. In a hidden or covered browser window the pictures nearly stop while the sound goes
+on; measurements from there mean nothing.

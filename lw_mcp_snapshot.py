@@ -321,12 +321,16 @@ input{flex:1}
 </style></head><body>
 <img id="view" width="@WIDTH@" height="@HEIGHT@" alt="rendered frame">
 <div class="bar"><button id="play">Pause</button>
-<input id="at" type="range" min="0" value="0" aria-label="frame"><span id="label"></span></div>
+<input id="at" type="range" min="0" value="0" aria-label="frame"><span id="label"></span>
+<button id="sound" hidden>Sound on</button></div>
 <script>
 const frames=@FRAMES@,rate=@RATE@,pictures=@PICTURES@.map(data=>{
   const image=new Image();image.src="data:image/png;base64,"+data;return image});
 const view=document.getElementById("view"),at=document.getElementById("at"),
   play=document.getElementById("play"),label=document.getElementById("label");
+const sound=document.getElementById("sound"),wave=@SOUND@,audio=wave?new Audio(wave):null;
+let loud=false;   // browsers allow sound only after a click
+sound.hidden=!audio;
 const rest=700,length=frames.length*1000/rate+rest;   // rest on the last frame, then loop
 let index=0,playing=false,start=0;
 at.max=frames.length-1;
@@ -334,7 +338,17 @@ function show(){view.src=pictures[index].src;at.value=index;label.textContent="f
 function run(on){
   playing=on;play.textContent=on?"Pause":"Play";
   if(on&&index===frames.length-1){index=0;show()}
-  start=performance.now()-index*1000/rate}
+  start=performance.now()-index*1000/rate;
+  if(audio){audio.pause();last=Infinity}}
+let last=Infinity;   // where the last tick was; a jump back means a new round
+function follow(now){   // the pictures keep to the sound's clock while it plays
+  if(now<last-200){
+    if(!(now/1000>=audio.duration)){audio.currentTime=now/1000;audio.play().catch(()=>{})}
+  }else if(!audio.paused&&!audio.ended&&!audio.seeking)start=performance.now()-audio.currentTime*1000;
+  last=now}
+sound.onclick=()=>{
+  loud=!loud;sound.textContent=loud?"Sound off":"Sound on";
+  if(loud){index=0;show();run(true)}else audio.pause()};
 play.onclick=()=>run(!playing);
 at.oninput=()=>{run(false);index=Number(at.value);show()};
 function tick(){
@@ -343,6 +357,7 @@ function tick(){
     const now=(performance.now()-start)%length;
     const next=Math.min(frames.length-1,Math.floor(now*rate/1000));
     if(next!==index){index=next;show()}
+    if(loud)follow(now);
   }
   requestAnimationFrame(tick)}
 show();run(true);requestAnimationFrame(tick);
@@ -350,12 +365,15 @@ show();run(true);requestAnimationFrame(tick);
 """
 
 
-def player(frames, rate, title, width, height):
+def player(frames, rate, title, width, height, sound=None):
     """A web page, complete in itself, that plays `frames` ({number: png
-    bytes}) at `rate` pictures a second, with a pause button and a slider."""
+    bytes}) at `rate` pictures a second, with a pause button and a slider.
+    `sound` is a WAV that starts with the first picture; it gets a button too."""
     values = {
         "TITLE": html.escape(title), "WIDTH": str(width), "HEIGHT": str(height),
         "FRAMES": json.dumps(list(frames)), "RATE": json.dumps(rate),
+        "SOUND": json.dumps("data:audio/wav;base64," + base64.b64encode(sound).decode("ascii")
+                            if sound else None),
         "PICTURES": json.dumps([base64.b64encode(data).decode("ascii")
                                 for data in frames.values()])}
     return re.sub("@(%s)@" % "|".join(values), lambda match: values[match.group(1)], _PLAYER)

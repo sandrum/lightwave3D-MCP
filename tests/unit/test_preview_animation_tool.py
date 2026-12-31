@@ -127,3 +127,24 @@ def test_the_page_title_is_escaped():
                                           (61, [0, 15, 30, 45, 60])])
 def test_shown_frames_are_spread_from_first_to_last(count, picked):
     assert snapshot.spread(list(range(count)), 5) == picked
+
+
+def test_the_scenes_sound_goes_into_the_page(server, movie, tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(server, "_scene_audio", lambda: (r"C:\s.wav", 0.5, 30.0, None))
+    monkeypatch.setattr(server.lw_mcp_audio, "wav_info", lambda path: {"path": path})
+    monkeypatch.setattr(server.lw_mcp_audio, "excerpt",
+                        lambda path, info, begin, seconds: asked.append((begin, seconds)) or b"RIFFdata")
+    target = tmp_path / "a.html"
+    info = json.loads(server.lw_preview_animation(str(target), first=30, last=58, step=2)[0])["result"]
+    assert asked == [(0.5, 1.0)] and info["sound"] == {"file": r"C:\s.wav"}
+    page = target.read_text(encoding="utf-8")
+    assert "data:audio/wav;base64," + base64.b64encode(b"RIFFdata").decode() in page
+    info = json.loads(server.lw_preview_animation(str(target), overwrite=True, sound=False)[0])["result"]
+    assert "sound" not in info and "wave=null" in target.read_text(encoding="utf-8")
+
+
+def test_a_sound_that_cannot_be_read_does_not_stop_the_preview(server, movie, tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "_scene_audio", lambda: (str(tmp_path / "gone.wav"), 0.0, 30.0, None))
+    info = json.loads(server.lw_preview_animation(str(tmp_path / "a.html"))[0])["result"]
+    assert info["frames"] == 61 and "could not be read" in info["sound"]["warning"]
