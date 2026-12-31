@@ -17,3 +17,4 @@ _mcp_render_debug.log
 # Node graph files written/read by the save/load probes - scratch,
 # regenerated on demand.
 _mcp_nodes_*.txt
+_mcp_kept_graph.bin

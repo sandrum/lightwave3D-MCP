@@ -10,7 +10,7 @@ import pytest
 import lw_mcp_lwo as lwo
 import lw_mcp_snapshot as snapshot
 import test_snapshot_tool
-from test_snapshot_tool import SCENE, flow  # noqa: F401
+from test_snapshot_tool import SCENE, flow, mesh  # noqa: F401
 
 CLOTH = "\n".join([
     "LoadObjectLayer 1 10000000 Objects/two words.lwo",
@@ -21,14 +21,6 @@ CLOTH = "\n".join([
     "Plugin DisplacementHandler 8 LW_Deform::Bend", "bend", "EndPlugin",
     "PluginUserDescLn my bend"])
 DRAPED = SCENE.replace("LoadObjectLayer 1 10000000 Objects/two words.lwo", CLOTH)
-
-
-def mesh(count, layer=0, height=0.0):
-    points = b"".join(struct.pack(">fff", n, height, 0) for n in range(count))
-    body = b"LWO2"
-    for tag, data in ((b"LAYR", struct.pack(">HH", layer, 0) + b"\0" * 14), (b"PNTS", points)):
-        body += tag + struct.pack(">I", len(data)) + data
-    return b"FORM" + struct.pack(">I", len(body)) + body
 
 
 def after(lines, start):
@@ -89,7 +81,7 @@ def draped(server, flow, fake_query, monkeypatch):  # noqa: F811
     monkeypatch.setattr(test_snapshot_tool, "SCENE", DRAPED)
     fake_query.replies["get_scene_timing"] = {"result": {
         "first_frame": 0, "last_frame": 20, "frame": 12, "fps": 30.0, "frame_step": 1}}
-    write, run = server._write_file, server.subprocess.run
+    run = server.subprocess.run
     layout = server._layout
 
     class Layout(layout):
@@ -106,13 +98,6 @@ def draped(server, flow, fake_query, monkeypatch):  # noqa: F811
                 with open(path, "wb") as handle:
                     handle.write(mesh(count, height=self.at))
 
-    def write_object(path, overwrite, action):
-        report = write(path, overwrite, action)
-        if path.endswith(".lwo"):
-            with open(path, "wb") as handle:
-                handle.write(mesh(4))
-        return report
-
     def render(command, **kwargs):
         folder = os.path.dirname(command[4])
         for name in sorted(os.listdir(folder)):
@@ -122,7 +107,6 @@ def draped(server, flow, fake_query, monkeypatch):  # noqa: F811
         return run(command, **kwargs)
 
     monkeypatch.setattr(server, "_layout", Layout)
-    monkeypatch.setattr(server, "_write_file", write_object)
     monkeypatch.setattr(server.subprocess, "run", render)
     return flow
 

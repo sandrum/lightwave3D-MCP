@@ -5266,3 +5266,43 @@ A cloth with a 0.02 m offset on a ball whose top is at 0.90 m came to rest at:
 | 200% (the plug-in's start) | 0.920 |
 
 So `lw_set_fx_settings` warns below 100.
+
+## Unsaved surface changes
+
+Surfaces live in the object files. The scene reload behind
+`lw_set_plugin_settings`, `lw_set_fx_settings` and `lw_set_constraint_bodies`
+reads those files again, so a surface change not yet saved was gone without a
+word. Found when an animated colour vanished from the test scene.
+
+Now, around the reload:
+
+- Every object is copied before and after with `SaveObjectCopy`. An unchanged
+  object gives the same bytes each time, so any difference is a loss. (Compared
+  with the file on disk it always differs: Layout rewrites it.)
+- The surfaces' node graphs are exported before, in binary, which keeps the
+  envelopes, and loaded back into the objects that differ. Then those are
+  copied and compared once more.
+- What still differs is reported as CHANGES LOST, with the folder holding the
+  copies made before. That includes a surface name used by two objects, since
+  the ring finds surfaces by name only.
+- If the objects can't be copied first, nothing is loaded.
+
+Confirmed live: two unsaved envelopes on two objects came back byte for byte,
+and one on two objects sharing a surface name was reported, its copy holding the
+animation. With six objects a change with nothing unsaved took about 12 seconds,
+7 before.
+
+The half second pause between selecting an object and copying it turned out to
+be unneeded (same bytes, 0.2 instead of 3.2 seconds for six objects), so
+snapshots are quicker too.
+
+**`lw_set_surface` crashes Layout.** Twice in two tries, on a sphere from
+`lw_create_object`, in a session that had also loaded a node graph: once found
+when the next command got no answer, once within a second with nothing sent after
+it. So the crashes noted above as "an Undo after `lw_set_surface`" may have been
+this one. Not fixed.
+
+**After a restart, without the Master Plugins panel.** With the Command Port on
+(type `Generic_Py_lw_enable_command_port` in the Command History window),
+`RemoveMaster LW_MCP_Ring4` then `ActivateMaster LW_MCP_Ring4` brings the ring
+up. The copy Layout loads by itself at the start does not answer.

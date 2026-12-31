@@ -70,6 +70,7 @@ def flow(server, fake_query, monkeypatch):
     monkeypatch.setattr(server, "_host_is_local", lambda: True)
     monkeypatch.setattr(server, "_write_file", write)
     monkeypatch.setattr(server, "_load_edited_scene", load)
+    monkeypatch.setattr(server, "_copy_scene_objects", lambda text, folder, only=None: ({}, None))
     monkeypatch.setattr(server, "_scene_text", read_back)
     return state
 

@@ -3424,6 +3424,96 @@ def _delete_file(path):
     return False
 
 
+_KEPT_GRAPH_FILE = "_mcp_kept_graph.bin"
+
+
+def _kept_graph(name, direction, path):
+    """Export the node graph of the surface `name` to `path`, or import it from
+    there. Binary, which keeps the envelopes. True when it worked."""
+    exchange = lw_mcp_config.exchange_path(_KEPT_GRAPH_FILE)
+    try:
+        if direction == "import":
+            shutil.copyfile(path, exchange)
+        result = _query("%s_node_graph" % direction, "%s|%s|binary" % (name, _KEPT_GRAPH_FILE),
+                        timeout=10.0).get("result")
+        if not isinstance(result, dict) or "error" in result:
+            return False
+        if direction == "export":
+            shutil.copyfile(exchange, path)
+        return True
+    finally:
+        _delete_file(exchange)
+
+
+def _keep_unsaved(text, folder):
+    """Before a reload, which reads every object from its file again and so
+    drops surface changes that were never saved: copy each object as it is now
+    and export its surfaces' node graphs. Returns ((copies, graphs), None) or
+    (None, reason); graphs is {surface: (object path, file)}. A surface name
+    used by several objects can't be told apart by the ring, so it has none."""
+    copies, why = _copy_scene_objects(text, os.path.join(folder, "before"))
+    if why:
+        return None, why
+    owners = {}
+    for path, copy in copies.items():
+        for name in lw_mcp_lwo.surface_names(_read_bytes(copy)):
+            owners.setdefault(name, []).append(path)
+    graphs = {}
+    for number, (name, paths) in enumerate(owners.items()):
+        target = os.path.join(folder, "graph_%d.bin" % number)
+        if len(paths) == 1 and "|" not in name and _kept_graph(name, "export", target):
+            graphs[name] = (paths[0], target)
+    return (copies, graphs), None
+
+
+def _save_kept(copies, paths):
+    """Move the copies of `paths` somewhere that outlives the call."""
+    folder = tempfile.mkdtemp(prefix="lwmcp_unsaved_")
+    for path in paths:
+        target = os.path.join(folder, ntpath.basename(path))
+        if os.path.exists(target):
+            target = os.path.join(tempfile.mkdtemp(dir=folder), ntpath.basename(path))
+        shutil.copyfile(copies[path], target)
+    return folder
+
+
+def _restore_unsaved(text, folder, kept):
+    """After a reload: find the objects that differ from their copies, load
+    their node graphs back and check again. Returns a sentence for the reply,
+    empty when nothing had been lost. What can't be put back is kept in a folder
+    the sentence names."""
+    copies, graphs = kept
+
+    def changed(label, only=None):
+        now, why = _copy_scene_objects(text, os.path.join(folder, label), only)
+        if why:
+            raise OSError(why)
+        return [path for path in now if _read_bytes(now[path]) != _read_bytes(copies[path])]
+
+    lost = list(copies)
+    try:
+        lost = left = changed("after")
+        if not lost:
+            return ""
+        for name, (path, graph) in graphs.items():
+            if path in lost:
+                _kept_graph(name, "import", graph)
+        time.sleep(1.0)
+        left = changed("restored", lost)
+    except Exception:  # noqa: BLE001 - whatever failed, the copies must survive
+        left = lost
+    names = lambda paths: ", ".join(ntpath.basename(path) for path in paths)  # noqa: E731
+    said = ""
+    back = [path for path in lost if path not in left]
+    if back:
+        said = (". Unsaved surface changes in %s were put back; they are still not saved to the "
+                "object file" % names(back))
+    if left:
+        said += (". CHANGES LOST: unsaved changes in %s could not be put back or checked. The "
+                 "objects as they were before are in %s" % (names(left), _save_kept(copies, left)))
+    return said
+
+
 def _reload_edited_copy(edit):
     """Save a copy of the scene, rewrite it with edit(text) and load the result
     over the scene. edit returns (new_text, None) to have it loaded, or
@@ -3432,7 +3522,8 @@ def _reload_edited_copy(edit):
 
     Loading a scene moves the Content Directory to its folder, so a scene that
     uses files from inside it has its edited copy written into the Content
-    Directory itself, and deleted after the load."""
+    Directory itself, and deleted after the load. Surface changes that aren't
+    in the object files are carried over the load; the warning tells."""
     folder = tempfile.mkdtemp(prefix="lwmcp_")
     try:
         source = os.path.join(folder, "source.lws")
@@ -3446,6 +3537,9 @@ def _reload_edited_copy(edit):
         new_text, answer = edit(text)
         if new_text is None:
             return answer, None
+        kept, why = _keep_unsaved(text, folder)
+        if why:
+            return {"error": "nothing was loaded: " + why}, None
         content = _content_directory()
         inside = content is not None and bool(_files_from_content(text, content))
         try:
@@ -3470,8 +3564,11 @@ def _reload_edited_copy(edit):
             warning += ". The copy could not be deleted, remove it: %s" % edited
         if failure:
             left = "" if removed else ". Remove the copy left at %s" % edited
+            if kept[0]:
+                left += (". In case the scene did change, the objects as they were are in %s"
+                         % _save_kept(kept[0], kept[0]))
             return {"error": failure + left}, None
-        return None, warning
+        return None, warning + _restore_unsaved(text, folder, kept)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -3524,7 +3621,10 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
         afterwards: use lw_save_scene_as before saving, or the next Save
         goes to a folder that no longer exists;
       - Layout's undo history is untested after a reload: treat it as lost;
-      - unsaved changes are not lost: the copy holds them.
+      - unsaved changes are kept: the copy holds the scene's, and surface
+        changes not saved to an object file are put back after the load. If any
+        can't be, `warning` says CHANGES LOST and where copies of those objects
+        are.
     A scene that uses files from inside the Content Directory (a normal saved
     project) has the copy written into the Content Directory instead, so that
     it stays put and the files are found; the copy is deleted after the load.
@@ -9033,27 +9133,25 @@ def _restore_selection(names):
             lw.AddToSelection(item_id)
 
 
-def _copy_scene_objects(text, folder):
-    """Save a copy of every object in the scene, so that a render shows changes
-    that haven't been saved (surfaces live in the object file). Returns
-    ({path in the scene: copy}, None) or (None, reason); the selection is put
-    back."""
-    files = lw_mcp_snapshot.object_files(text)
+def _copy_scene_objects(text, folder, only=None):
+    """Save a copy of every object in the scene (or of the paths in `only`),
+    with the changes that haven't been saved: surfaces live in the object file.
+    Returns ({path in the scene: copy}, None) or (None, reason); the selection
+    is put back."""
+    files = [(item_id, path) for item_id, path in lw_mcp_snapshot.object_files(text)
+             if only is None or path in only]
     if not files:
         return {}, None
     selected = (_query("get_selection").get("result") or {}).get("selected") or []
     copies = {}
+    lw = _layout()
     try:
         for number, (item_id, path) in enumerate(files):
             target = os.path.join(folder, "objects", str(number), ntpath.basename(path))
             os.makedirs(os.path.dirname(target))
-
-            def action(lw):
-                lw.SelectItem(item_id)
-                time.sleep(0.5)
-                lw.SaveObjectCopy(target)
-
-            if not _write_file(target, False, action).get("written"):
+            lw.SelectItem(item_id)
+            lw.SaveObjectCopy(target)
+            if _written_object(target, time.monotonic() + _SHAPE_SECONDS) is None:
                 return None, ("no copy of %s appeared - a dialog may be open in Layout"
                               % path)
             copies[path] = target
@@ -9158,14 +9256,14 @@ def lw_get_bounds(items: list = None) -> str:
                      for b in boxed[i + 1:] if _boxes_overlap(a, b)]}})
 
 
-def _exported_points(path, deadline):
-    """The points of an object file LightWave is writing, once it is complete;
+def _written_object(path, deadline):
+    """The bytes of an object file LightWave is writing, once it is complete;
     None if that hasn't happened by `deadline`."""
     while True:
         try:
             data = _read_bytes(path)
             if len(data) >= 12 and len(data) >= int.from_bytes(data[4:8], "big") + 8:
-                return lw_mcp_lwo.points(data)
+                return data
         except OSError:
             pass
         if time.monotonic() > deadline:
@@ -9173,7 +9271,7 @@ def _exported_points(path, deadline):
         time.sleep(0.01)
 
 
-# Longest wait for Layout to write one object at one frame.
+# Longest wait for Layout to write one object once.
 _SHAPE_SECONDS = 30
 
 
@@ -9215,8 +9313,8 @@ def _fx_shapes(text, folder, copies, frames, timeout_seconds):
                 path = os.path.join(folder, "shape_%d_%d.lwo" % (number, frame))
                 lw.GoToFrame(frame)
                 lw.SaveTransformed(path)
-                points = _exported_points(path, min(deadline, time.monotonic() + _SHAPE_SECONDS))
-                if points is None:
+                data = _written_object(path, min(deadline, time.monotonic() + _SHAPE_SECONDS))
+                if data is None:
                     return None, None, None, None, (
                         "Layout did not export %s at frame %d in time - a dialog may be open, "
                         "or raise timeout_seconds" % (name, frame))
@@ -9224,7 +9322,7 @@ def _fx_shapes(text, folder, copies, frames, timeout_seconds):
                     os.remove(path)         # the first one may be needed as the mesh
                 else:
                     mesh = path
-                shapes.append(points)
+                shapes.append(lw_mcp_lwo.points(data))
             if not shapes[0] or len({len(shape) for shape in shapes}) > 1:
                 skipped[name] = "Layout exports it with no points, or a changing number"
                 continue

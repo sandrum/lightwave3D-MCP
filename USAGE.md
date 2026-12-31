@@ -175,7 +175,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | Tool | Description |
 | --- | --- |
 | `lw_get_surface_info(name)` | Get a surface's color/diffuse/luminosity/specularity/glossiness/etc. |
-| `lw_set_surface(surface, color=, diffuse=, luminosity=, specularity=, glossiness=, reflection=, transparency=, smoothing=)` | Write a surface's flat properties. |
+| `lw_set_surface(surface, color=, diffuse=, luminosity=, specularity=, glossiness=, reflection=, transparency=, smoothing=)` | Write a surface's flat properties. **Can crash Layout**: save first, or use `lw_set_node_input` on the surface's shader node. |
 | `lw_get_surface_nodes(surface=)` | List every node in a surface's node graph. |
 | `lw_get_node_inputs(surface=, node=)` | List a specific node's real parameter names. |
 | `lw_get_node_channel(surface=, node=, channel=)` | Read a node parameter's actual keyframe data. |

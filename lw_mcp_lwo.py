@@ -37,6 +37,20 @@ def layer_sizes(data):
     return sizes
 
 
+def surface_names(data):
+    """The names of the surfaces an object file holds."""
+    names = []
+    for tag, body in chunks(data):
+        if tag == b"SURF":                                  # LWO2
+            name = body
+        elif tag == b"FORM" and body[:4] == b"SURF":        # LWO3: a sized name
+            name = body[12:12 + struct.unpack_from(">I", body, 8)[0]]
+        else:
+            continue
+        names.append(name.split(b"\0")[0].decode("utf-8", "surrogateescape"))
+    return names
+
+
 def bounds(found):
     """(lowest corner, highest corner) of some points."""
     return ([min(point[axis] for point in found) for axis in range(3)],

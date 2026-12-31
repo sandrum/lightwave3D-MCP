@@ -5,6 +5,7 @@ import asyncio
 import base64
 import json
 import os
+import struct
 import subprocess
 
 import pytest
@@ -12,6 +13,19 @@ import pytest
 import lw_mcp_snapshot as snapshot
 
 PNG = b"\x89PNG fake picture"
+
+
+def mesh(count, layer=0, height=0.0, surfaces=()):
+    """An object file with `count` points and [(surface name, settings)]."""
+    points = b"".join(struct.pack(">fff", n, height, 0) for n in range(count))
+    parts = [(b"LAYR", struct.pack(">HH", layer, 0) + b"\0" * 14), (b"PNTS", points)]
+    for name, settings in surfaces:
+        name = name.encode() + (b"\0" if len(name) % 2 else b"\0\0")
+        parts.append((b"FORM", b"SURF    " + struct.pack(">I", len(name)) + name + settings))
+    body = b"LWO3"
+    for tag, data in parts:
+        body += tag + struct.pack(">I", len(data)) + data + b"\0" * (len(data) % 2)
+    return b"FORM" + struct.pack(">I", len(body)) + body
 
 
 def buffer(name, fmt, path, filename, flags):
@@ -129,6 +143,11 @@ def flow(server, fake_query, monkeypatch, tmp_path):
     class Layout:
         def __getattr__(self, name):
             return lambda *args: state.calls.append((name,) + args)
+
+        def SaveObjectCopy(self, path):
+            state.calls.append(("SaveObjectCopy", path))
+            with open(path, "wb") as handle:
+                handle.write(mesh(4))
 
     def write(path, overwrite, action):
         action(Layout())

@@ -70,9 +70,11 @@ Cmd History check.
   `lw_set_fx_settings`, PLAN.md "FX plug-ins"), and snapshots show the
   shapes (PLAN.md "FX shapes in snapshots"). Open: named settings for SoftFX,
   HardFX, wind and particles.
-- **Bug, open**: the scene reload behind `lw_set_plugin_settings` and
-  `lw_set_fx_settings` drops surface changes that were not saved to the object
-  file. Seen live: an unsaved colour envelope was gone after it.
+- **Bug, open**: `lw_set_surface` can crash Layout by itself (PLAN.md
+  "Unsaved surface changes"). Setting the shader node's inputs instead
+  (`lw_set_node_input`, `lw_set_node_envelope`) has not.
+- **Open**: the scene reloads fill Layout's Recent Scenes list with temporary
+  files.
 - **#4 UI freeze**: only worth chasing if it happens again.
 - **`RenderMode(renderintegrator)`**: nothing in the UI to check it against.
 - **Reconstruction filter**: read-only. It's a per-buffer setting that
