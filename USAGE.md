@@ -275,8 +275,8 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_toggle_volumetric_lights()` | Flip the scene-wide "Enable Volumetric Lights". |
 | `lw_get_fog()` | Read the scene fog: type, distance range, amount range, and color. |
 | `lw_set_fog(type=, min_distance=, max_distance=, min_amount=, max_amount=, color=, use_backdrop_color=)` | Set the fog, or animate it by giving a list of keys for a distance, an amount or the color. Reloads the scene from an edited copy. |
-| `lw_set_scene_values(radiosity_intensity=, dynamic_range_min=, dynamic_range_max=)` | Set or animate the radiosity intensity and the dynamic range limits. Reloads the scene like `lw_set_fog`. |
-| `lw_get_scene_values()` | Read fog, radiosity intensity and dynamic range limits with their keys, and whether the switches they need are on. |
+| `lw_set_scene_values(radiosity_intensity=, dynamic_range_min=, dynamic_range_max=, foreground_dissolve=, caustics=)` | Set or animate the radiosity intensity, the dynamic range limits and the foreground image's dissolve; switch caustics on or off. Reloads the scene like `lw_set_fog`. |
+| `lw_get_scene_values()` | Read fog, radiosity intensity, caustics, dynamic range limits and foreground dissolve with their keys, and whether the switches they need are on. |
 
 **Animation**
 

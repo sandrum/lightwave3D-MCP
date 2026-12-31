@@ -387,3 +387,13 @@ def test_ring_removes_an_image_by_name(ring, sdk_images):
     assert out["removed"] == "a.png" and [i["name"] for i in out["images"]] == ["b.png"]
     assert sdk_images["cleared"] == ["a.png"]
     assert "no image named" in ring._remove_image("ghost.png")["error"]
+
+
+def test_an_animated_dissolve_is_named_and_not_overwritten(server, fake_layout, fake_query, scene):
+    """The command would open a window that stops Layout."""
+    scene.text = SCENE_ALL.replace("FGDissolve 0.35", "FGDissolve (envelope)\n{ Envelope\n  1\n"
+                                   "  Key 0.5 0 0 0 0 0 0 0 0\n  Behaviors 1 1\n}")
+    fake_query.replies["get_compositing"] = comp(fg="red.png")
+    assert server._compositing_settings(scene.text)["foreground_dissolve"] == "animated"
+    out = reply(server.lw_set_foreground_options(key=False, dissolve=0.5))
+    assert "lw_set_scene_values" in out["error"] and fake_layout.calls == []

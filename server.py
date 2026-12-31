@@ -4264,7 +4264,8 @@ _COMP_SLOT_NAMES = {"bg": "background", "fg": "foreground", "fgAlpha": "foregrou
 _COMP_LINES = (
     ("ForegroundKey", "foreground_key", lambda parts: parts[0] != "0"),
     ("FGFaderAlphaMode", "fader_alpha", lambda parts: parts[0] != "0"),
-    ("FGDissolve", "foreground_dissolve", lambda parts: float(parts[0])),
+    ("FGDissolve", "foreground_dissolve",
+     lambda parts: "animated" if parts[0] == "(envelope)" else float(parts[0])),
     ("LowClipColor", "low_clip_color", lambda parts: [float(p) for p in parts[:3]]),
     ("HighClipColor", "high_clip_color", lambda parts: [float(p) for p in parts[:3]]),
     ("FirstBackgroundImageSyncFrame", "background_sync_frame", lambda parts: int(parts[0])),
@@ -5107,6 +5108,11 @@ def lw_set_foreground_options(key: bool = None, fader_alpha: bool = None,
     if fader_alpha is not None and images["foreground_alpha"] is None:
         return json.dumps({"error": "there is no foreground alpha image: the fader alpha does "
                                     "nothing without one (lw_set_compositing_image)"})
+    if dissolve is not None and settings["foreground_dissolve"] == "animated":
+        # The command would open a window that stops Layout until it is closed.
+        return json.dumps({"error": "the dissolve is animated; change or remove its keys with "
+                                    "lw_set_scene_values(foreground_dissolve=...) - nothing "
+                                    "was changed"})
     key_on = settings["foreground_key"] if key is None else key
     if (low_clip_color is not None or high_clip_color is not None) and not key_on:
         return json.dumps({"error": "the clip colors only take while the key is on: pass "
@@ -10489,11 +10495,13 @@ _SCENE_VALUES = {
     "fog_color": (_VOLUMES, "Fog Color", 0, None),
     "fog_use_backdrop_color": (_VOLUMES, "Use Backdrop Color", 0, 1),
     "radiosity_intensity": ("GlobalIlluminationHandler 1 MonteCarlo", "Intensity", 0, None),
+    "caustics": ("GlobalIlluminationHandler 1 MonteCarlo", "Caustics", 0, 1),
     "dynamic_range_min": (None, "DynamicRangeMin", 0, None),
     "dynamic_range_max": (None, "DynamicRangeLimit", 0, None),
+    "foreground_dissolve": (None, "FGDissolve", 0, 1),
 }
 _FOG_TYPES = ("off", "linear", "nonlinear1", "nonlinear2", "realistic")
-_SCENE_CHOICES = ("fog_type", "fog_use_backdrop_color")      # whole numbers, no envelope
+_SCENE_CHOICES = ("fog_type", "fog_use_backdrop_color", "caustics")      # whole numbers, no envelope
 
 
 def _scene_value_place(lines, name):
@@ -10502,6 +10510,14 @@ def _scene_value_place(lines, name):
     plugin, label = _SCENE_VALUES[name][:2]
     if plugin is None:
         at = next((i for i, line in enumerate(lines) if line.split(" ")[0] == label), None)
+        if at is None and label == "FGDissolve":
+            # Left out while it is 0; it belongs before the key, which only a scene
+            # with a foreground image has.
+            at = next((i for i, line in enumerate(lines) if line.startswith("ForegroundKey ")), None)
+            if at is None:
+                raise ValueError("there is no foreground image to dissolve "
+                                 "(lw_set_compositing_image)")
+            return {"kind": "line", "at": at, "end": at - 1, "curves": [], "stored": [0.0]}
         if at is None:
             raise ValueError("the scene has no %s" % label)
         found = {"kind": "line", "at": at, "end": at, "curves": []}
@@ -10664,9 +10680,11 @@ def _change_scene_values(changes):
             notes.append("fog does not show: Enable Volumetrics is off (lw_toggle_volumetrics)")
         elif values.get("fog_type") == "off":
             notes.append("fog does not show: its type is off")
-    if "radiosity_intensity" in changes and not switches["global_illumination"]:
-        notes.append("the radiosity intensity does nothing while global illumination is off "
-                     "(lw_toggle_global_illumination)")
+    lit = [label for name, label in (("radiosity_intensity", "the radiosity intensity does"),
+                                     ("caustics", "caustics do")) if name in changes]
+    if lit and not switches["global_illumination"]:
+        notes.append("%s nothing while global illumination is off "
+                     "(lw_toggle_global_illumination)" % " and ".join(lit))
     if any(name.startswith("dynamic_range") for name in changes) and not switches["limit_dynamic_range"]:
         notes.append("the limits do nothing while limit_dynamic_range is off (lw_set_render_flag)")
     result = {"changed": True, "values": now, "warning": warning}
@@ -10694,9 +10712,10 @@ def _read_scene_values():
 
 @mcp.tool()
 def lw_get_scene_values() -> str:
-    """Read the scene-wide settings that can be animated: fog, radiosity
-    intensity and the dynamic range limits, each as its value or its `keys`,
-    and whether the switches they need are on. From a saved scene copy."""
+    """Read the scene-wide settings that lw_set_fog and lw_set_scene_values
+    change: fog, radiosity intensity, caustics, the dynamic range limits and,
+    with a foreground image, its dissolve, each as its value or its `keys`, and whether the switches they
+    need are on. From a saved scene copy."""
     values, switches, why = _read_scene_values()
     if why:
         return json.dumps({"error": why})
@@ -10731,17 +10750,27 @@ def lw_set_fog(type: str = None, min_distance: Union[float, list] = None,
 @mcp.tool()
 def lw_set_scene_values(radiosity_intensity: Union[float, list] = None,
                         dynamic_range_min: Union[float, list] = None,
-                        dynamic_range_max: Union[float, list] = None) -> str:
-    """Set or animate the radiosity intensity (1 = 100%) and the dynamic range
-    limits. Each is a number or a list of keys, as in lw_set_fog, and like it
-    this reloads the scene from an edited copy. For limits that do not change
-    over time use lw_set_global_render_settings, which needs no reload.
+                        dynamic_range_max: Union[float, list] = None,
+                        foreground_dissolve: Union[float, list] = None,
+                        caustics: bool = None) -> str:
+    """Set or animate the radiosity intensity (1 = 100%), the dynamic range
+    limits and the foreground image's dissolve (0 shows it, 1 hides it). Each is a
+    number or a list of keys, as in lw_set_fog, and like it this reloads the
+    scene from an edited copy. For values that do not change over time
+    lw_set_global_render_settings (limits) and lw_set_foreground_options
+    (dissolve) need no reload. A plain dissolve here removes its keys.
+
+    `caustics` switches on the bright patches of light gathered by glass or
+    shiny surfaces; it can't be animated and needs global illumination on. It
+    was seen with light from a glowing object, not tried with each light type.
 
     LightWave applies animated dynamic range limits one rendered frame late.
     The backdrop colours cannot be animated: LightWave 2019 ignores the
-    envelope it accepts for them."""
+    envelope it accepts for them. The old glow, color saturation and caustic
+    intensity settings do nothing in its renders at all."""
     given = {"radiosity_intensity": radiosity_intensity, "dynamic_range_min": dynamic_range_min,
-             "dynamic_range_max": dynamic_range_max}
+             "dynamic_range_max": dynamic_range_max, "foreground_dissolve": foreground_dissolve,
+             "caustics": caustics}
     return _change_scene_values({name: v for name, v in given.items() if v is not None})
 
 

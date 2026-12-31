@@ -5709,8 +5709,8 @@ on; measurements from there mean nothing.
 `MaximumFogDistance`, `MinimumFogAmount`, `MaximumFogAmount`, `RadiosityIntensity`,
 `DynamicRangeMin` and `DynamicRangeMax`. Each adds an envelope to the scene, and
 `RemoveEnvelope` takes it away. `RadiosityMultiplier`, `CausticIntensity`,
-`FGImageDissolve`, `GlowIntensity`, `GlowRadius` and `ColorSaturation` did nothing (not
-tried with their features switched on).
+`GlowIntensity`, `GlowRadius` and `ColorSaturation` did nothing. `FGImageDissolve` works
+once there is a foreground image.
 
 **Most of these are leftovers.** Rendering edited scene copies with `lwsn`:
 
@@ -5719,6 +5719,10 @@ tried with their features switched on).
 | `BackgroundColor` | none; the flat backdrop is `BackdropColor`, which turns black if given an envelope. `ZenithColor` ignores one |
 | `FogType`, `FogMaxDistance`, `FogColor` ... | none |
 | `RadiosityIntensity` | none, 0 and 5 look the same |
+| `EnableCaustics`, `CausticIntensity` (1 and 9), `CausticAccuracy`, `CausticSoftness` | none, also with caustics on (below) |
+| `GlowEffect`, `GlowIntensity`, `GlowRadius` | none; only scenes from older versions have them, and the Standard material has no glow input |
+| `ColorSaturation`, `Saturation` | none; no scene has them |
+| `FGDissolve` | works, also with an envelope, and without delay |
 | `DynamicRangeLimit` | works, also with an envelope, while `LimitDynamicRange 1` is there |
 
 The settings that count are inputs in two plug-in blocks every scene has:
@@ -5731,6 +5735,14 @@ nothing). They have the format of surface node inputs, `Envelopes` block include
   0 to 0.5: frames 0 and 30 were the same as renders with those plain values.
 - Written into a scene copy and loaded, Layout kept them, and `lw_get_fog` followed.
 - Fog needs `EnableVolumetric 1`, radiosity `RadiosityEnable0 1`.
+- **Caustics** are the MonteCarlo block's "Caustics" (0 or 1), with radiosity on. A glass
+  ball under a glowing box threw a bright spot on the floor with it and none without. With a
+  distant light instead of the box the change was too small to tell.
+- **The dissolve's envelope** is a scene line before `ForegroundKey`, which only a scene
+  with a foreground image has; at 0 the line is left out. While it is animated
+  `SetForegroundDissolve` opens "This option is currently controlled by an envelope" and
+  Layout waits, so `lw_set_foreground_options` refuses it. The ring can't reach this
+  envelope: it looks for channels in the items' groups only.
 - The indentation of a value matters: a whole number written with less was ignored.
 - **The dynamic range limits come one rendered frame late**, and for the first frame from the
   scene's current frame (seen in `lwsn`; Layout's own renders were not checked). Offline

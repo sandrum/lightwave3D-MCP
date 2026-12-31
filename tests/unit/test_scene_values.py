@@ -22,7 +22,8 @@ def plugin(head, attrs):
 
 
 SCENE = (["LWSC", "8", "FramesPerSecond 30"]
-         + plugin("GlobalIlluminationHandler 1 MonteCarlo", [("Intensity", "vparam", ["1", "1"])])
+         + plugin("GlobalIlluminationHandler 1 MonteCarlo", [
+             ("Intensity", "vparam", ["1", "1"]), ("Caustics", "int", 0)])
          + plugin("GlobalIlluminationHandler 2 MonteCarlo", [("Intensity", "vparam", ["1", "9"])])
          + plugin("VolumeIntegratorHandler 1 VolumeIntegrator", [
              ("Fog Type", "int", 0), ("Min Distance", "vparam", ["1", "0"]),
@@ -66,7 +67,7 @@ def test_the_settings_are_read(server, scene):
     assert result["values"] == {
         "fog_type": "off", "fog_min_distance": 0, "fog_max_distance": 1, "fog_min_amount": 0,
         "fog_max_amount": 1, "fog_color": [1, 1, 1], "fog_use_backdrop_color": False,
-        "radiosity_intensity": 1, "dynamic_range_min": 0, "dynamic_range_max": 1}
+        "radiosity_intensity": 1, "caustics": False, "dynamic_range_min": 0, "dynamic_range_max": 1}
     assert result["switches"] == {"volumetrics": True, "global_illumination": False,
                                   "limit_dynamic_range": False}
 
@@ -131,3 +132,55 @@ def test_a_scene_without_the_settings_is_left_alone(server, scene):
     scene.text = "LWSC\n8\nFramesPerSecond 30\n"
     assert "nothing was changed" in json.loads(server.lw_set_fog(type="linear"))["error"]
     assert values(server) == {}
+
+
+# --- The foreground image's dissolve, and caustics ----------------------------------
+
+def with_image(state, dissolve=()):
+    """A foreground image. LightWave leaves the dissolve out while it is 0."""
+    lines = state.text.split("\r\n")
+    state.text = "\r\n".join(lines[:-1] + ["FGImage"] + list(dissolve) + ["ForegroundKey 0", ""])
+
+
+def test_the_dissolve_needs_a_foreground_image(server, scene):
+    assert "foreground_dissolve" not in values(server)
+    out = json.loads(server.lw_set_scene_values(foreground_dissolve=0.5))
+    assert "no foreground image" in out["error"] and scene.loads == 0
+
+
+def test_a_missing_dissolve_reads_as_0_and_can_be_animated(server, scene):
+    with_image(scene)
+    assert values(server)["foreground_dissolve"] == 0
+    before = scene.text.split("\r\n")
+    out = json.loads(server.lw_set_scene_values(foreground_dissolve=keys(0, 1)))["result"]
+    assert [key["value"] for key in out["values"]["foreground_dissolve"]["keys"]] == [0, 1]
+    lines = scene.text.split("\r\n")
+    at = lines.index("FGDissolve (envelope)")
+    assert lines[at - 1] == "FGImage" and lines[at + 7] == "ForegroundKey 0"
+    assert lines[:at] + lines[at + 7:] == before
+
+
+def test_a_plain_dissolve_removes_the_keys(server, scene):
+    with_image(scene, ["FGDissolve (envelope)", "{ Envelope", "  1", "  Key 0.5 0 0 0 0 0 0 0 0",
+                       "  Behaviors 1 1", "}"])
+    assert values(server)["foreground_dissolve"] == {
+        "keys": [{"frame": 0, "value": 0.5, "shape": "tcb"}]}
+    json.loads(server.lw_set_scene_values(foreground_dissolve=0.25))["result"]
+    assert "FGDissolve 0.25\r\nForegroundKey 0" in scene.text and "{ Envelope" not in scene.text
+
+
+def test_the_dissolve_is_a_fraction(server, scene):
+    with_image(scene)
+    for value in (1.5, -0.1, keys(0, 40)):
+        assert "from 0 to 1" in json.loads(
+            server.lw_set_scene_values(foreground_dissolve=value))["error"]
+    assert scene.loads == 0
+
+
+def test_caustics_are_a_switch_that_needs_global_illumination(server, scene):
+    out = json.loads(server.lw_set_scene_values(caustics=True))["result"]
+    assert out["values"] == {"caustics": True}
+    assert "caustics do nothing while global illumination is off" in out["not_visible"][0]
+    scene.text = scene.text.replace("RadiosityEnable0 0", "RadiosityEnable0 1")
+    assert "not_visible" not in json.loads(server.lw_set_scene_values(caustics=False))["result"]
+    assert "true or false" in json.loads(server.lw_set_scene_values(caustics=keys(0, 1)))["error"]
