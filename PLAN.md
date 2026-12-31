@@ -4669,7 +4669,7 @@ a saved config and the buffer list, diffing before and after.
 | `SaveAnimationName`, `SaveAnimationServer` | written to the scene (`SaveAnimationName`, an `AnimationSaver` block) |
 | `SaveAnimation`, `SaveRGB`, `SaveAlpha` | no change |
 | `SaveRGBPrefix`, `SaveAlphaPrefix`, `SaveRGBServer`, `SaveAlphaServer` | no change |
-| `SaveRenderSettings` | no file, no dialog, no Cmd History entry, in four argument forms |
+| `SaveRenderSettings` | no file, no dialog, no Cmd History entry, in four argument forms (works after all: "Render settings files, presets and buffer sets") |
 
 - A two-frame render with Multi-Layer on wrote `mcpmulti_###_000.exr` and
   `_001.exr` to the chosen folder. So the filename is a prefix: the frame
@@ -4683,9 +4683,8 @@ a saved config and the buffer list, diffing before and after.
   Turn off render display?" (Yes/No) before rendering, at Alert Level Low.
   The render status tool could not say so, because the render monitor was
   not the active render display.
-- Not tried: `SaveRenderPreset`, `LoadRenderSettings`, `SaveBufferSet`,
-  `SaveBufferSetPreset`, `LoadBufferSet`, `SyncBufferSet`. (`RenderSelected` came
-  later: "Rendering selected objects".)
+- `RenderSelected`, the render presets and the buffer sets came later: "Rendering
+  selected objects" and "Render settings files, presets and buffer sets".
   Not checked: the effect of `UnPreMultiplyAlpha` or `UseOutputPath` on
   rendered files, and whether a custom buffer receives image data.
 
@@ -5598,3 +5597,29 @@ was open, it stopped the render that followed.
 no window: in the scene copy every other object, nulls included, gets `ItemActive 0`.
 Confirmed in renders: the named boxes only, and a box parented to a left-out one kept its
 place to the pixel.
+
+## Render settings files, presets and buffer sets
+
+| Command | What works |
+| --- | --- |
+| `SaveRenderSettings "<path>" <flags> "<name>" "<comment>"` | path **in quotes**; flags 1 = Render tab, 2 = Global Illumination tab, 3 = both, anything else tried (0, 7, 255) writes nothing. The name in the file is the file's own, the comment stays empty. Replaces a file without asking |
+| `LoadRenderSettings <path>` | plain path, spaces are fine. A missing or wrong kind of file is ignored silently |
+| `SaveRenderPreset <flags> "<name>" "<comment>"` | same flags; goes to `presets/Render Properties/Render Settings Preset/WorkSpace/<number>` in the user's config folder. Without quotes the preset has no name |
+| `SaveBufferSet <path>` | plain path only; in quotes nothing is written. No argument opens a window |
+| `LoadBufferSet <path>` | restores render/save switches, folder, name and format of every buffer; adds custom buffers that are in the file, keeps ones that are not |
+| `SaveBufferSetPreset` | always opens "Buffer Preset Name", with a name given as well. Not wrapped |
+| `SyncBufferSet` | logged; what it does was not found out |
+
+**`SaveRenderSettings` was wrongly listed as doing nothing.** On the first tries
+the right form wrote no file either. Later the same form worked every time, with the
+Render Properties panel open or closed. In between the panel had been opened for the first
+time, so that is the likely cause, but it was **not confirmed** with a restarted Layout.
+The tools open the panel, repeat and close it again if no file appears.
+
+Checked by changing settings, loading and comparing the whole saved scene. Diffuse
+Bounces belongs to the Render part, GI on/off to the GI part. Not in either: Ray Cutoff (kept its value through save and
+load), last frame, backdrop.
+
+The files are `FORM PST_` with `NAME`, `DESC`, `CMNT`, `THUM` (a blank thumbnail), `POWN`,
+`PSUB` (kind), `PDAT` (values) and `PARM` (tab names). The same settings give the same
+`PDAT` each time, so `lw_load_render_settings` saves before and after a load and compares.

@@ -235,6 +235,10 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_get_render_outputs()` | Read Render Properties > Output: every buffer's save flag, output path, filename, file format and colour space. |
 | `lw_set_render_output(buffer=, output_path=, filename=, file_format=, save=, use_preferences_output=)` | Set where a buffer's render is saved. `lw_render_scene` then writes the files; `lw_render_frame` never saves. |
 | `lw_get_scene_output()` | Read the scene's Multi-Layer output settings and the unpremultiply-alpha flag. |
+| `lw_save_render_settings(filename, what=, overwrite=)` | Save render settings to a file, to use again or in another scene. `what`: `render_and_gi` (default), `render`, `global_illumination`, or `buffers` (every render buffer's switches, folder, file name and format). Frame range, Ray Cutoff, backdrop and the camera's own settings are not included. |
+| `lw_load_render_settings(filename=, preset=)` | Put them back, from such a file or a named LightWave preset, and check the result. |
+| `lw_save_render_preset(name, what=, comment=)` | Add the settings to LightWave's own Render Preset menu. |
+| `lw_get_render_presets()` | List those presets. |
 | `lw_set_scene_output(multilayer_enabled=, use_output_path=, multilayer_path=, multilayer_filename=, unpremultiply_alpha=)` | Set them and confirm from a saved copy of the scene. With Multi-Layer on, `lw_render_scene` writes one `.exr` per frame. |
 | `lw_add_custom_buffer(name)` | Add a custom render buffer. |
 | `lw_remove_custom_buffer(name)` | Remove a custom render buffer (built-in ones stay). |

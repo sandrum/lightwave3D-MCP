@@ -43,6 +43,7 @@ import os
 import posixpath
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -6120,6 +6121,227 @@ def lw_get_scene_output() -> str:
     return json.dumps({"result": _parse_scene_output(text)})
 
 
+# Render settings and buffer sets in files. LightWave writes both as preset files
+# (FORM PST_): PSUB says which kind, PARM which tabs, PDAT holds the values. Saving
+# the same settings twice gives the same PDAT, which is how a load is checked.
+_RENDER_PARTS = {"render_and_gi": 3, "render": 1, "global_illumination": 2}
+_PRESET_KINDS = {"Render Settings Preset": "render_settings", "Buffer Preset": "buffers"}
+
+
+def _read_preset(path):
+    """{"kind", "name", "comment", "tabs", "data"} of a render preset file, or None."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return None
+    if data[:4] != b"FORM" or data[8:12] != b"PST_":
+        return None
+    chunks, at = {}, 12
+    while at + 8 <= len(data):
+        size = struct.unpack_from(">I", data, at + 4)[0]
+        chunks[data[at:at + 4]] = data[at + 8:at + 8 + size]
+        at += 8 + size + (size & 1)
+
+    def word(tag):
+        return chunks.get(tag, b"").split(b"\0")[0].decode("utf-8", "replace")
+    kind = _PRESET_KINDS.get(word(b"PSUB"))
+    if kind is None:
+        return None
+    tabs = [part.decode("utf-8", "replace")
+            for part in chunks.get(b"PARM", b"")[4:].split(b"\0") if part]
+    return {"kind": kind, "name": word(b"NAME"), "comment": word(b"CMNT"), "tabs": tabs,
+            "data": chunks.get(b"PDAT", b"")}
+
+
+def _preset_shelf():
+    """The folder LightWave keeps the Render Properties presets in, or None."""
+    found, _reason = lw_mcp_snapshot.find_renderer()
+    return os.path.join(os.path.dirname(found[1]), "presets", "Render Properties") if found else None
+
+
+def _shelf_presets():
+    presets = []
+    for folder, _folders, files in os.walk(_preset_shelf() or ""):
+        for name in sorted(files):
+            preset = _read_preset(os.path.join(folder, name))
+            if preset:
+                presets.append(dict(preset, file=os.path.join(folder, name)))
+    return presets
+
+
+def _with_render_panel(send, written):
+    """Send a render settings save and wait for its file. LightWave ignored the command
+    until Render Properties had been open once, so if nothing appears the panel is
+    opened, the command repeated and the panel closed again."""
+    def wait():
+        for _ in range(15):
+            if written():
+                time.sleep(0.2)
+                return True
+            time.sleep(0.2)
+        return False
+    send()
+    if wait():
+        return True
+    if any(title.startswith("Render Properties") for title in lw_mcp_fx.window_titles()):
+        return False
+    _layout()._send_command("RenderProperties", [])
+    time.sleep(1)
+    send()
+    done = wait()
+    _layout()._send_command("RenderProperties", [])
+    return done
+
+
+def _write_render_file(path, what):
+    """Save the settings `what` names to `path`; False if no file was written."""
+    before = os.path.getmtime(path) if os.path.exists(path) else None
+
+    def written():
+        return os.path.exists(path) and os.path.getmtime(path) != before
+    if what == "buffers":     # this one takes the path without quotes
+        _layout()._send_command("SaveBufferSet", [path])
+        for _ in range(15):
+            if written():
+                time.sleep(0.2)
+                return True
+            time.sleep(0.2)
+        return False
+    return _with_render_panel(lambda: _layout()._send_command(
+        "SaveRenderSettings", ['"%s"' % path, _RENDER_PARTS[what], '""', '""']), written)
+
+
+@mcp.tool()
+def lw_save_render_settings(filename: str, what: str = "render_and_gi", overwrite: bool = False) -> str:
+    """Save render settings to a file that lw_load_render_settings puts back,
+    in this scene or another. `what`: "render_and_gi" (the Render and Global
+    Illumination tabs of Render Properties), "render", "global_illumination",
+    or "buffers" (every render buffer: which are rendered and saved, with
+    folder, file name and format). One file holds settings or buffers, not
+    both. Absolute path; no ending is added; needs LightWave on this machine.
+
+    Not in any of them: last frame, Ray Cutoff, backdrop (all checked). The
+    camera has its own settings. Confirmed live by changing settings, loading the file
+    and comparing the whole scene."""
+    if what != "buffers" and what not in _RENDER_PARTS:
+        return json.dumps({"error": "what must be one of: " + ", ".join(list(_RENDER_PARTS) + ["buffers"])})
+    if not _host_is_local():
+        return json.dumps({"error": "this needs LightWave on the same machine as the MCP server"})
+    error = _file_target_error(filename, overwrite)
+    if error:
+        return json.dumps({"error": error})
+    if os.path.exists(filename) and _read_preset(filename) is None:
+        return json.dumps({"error": "not replaced, it isn't a render settings file: %s" % filename})
+    filename = os.path.normpath(filename)
+    try:
+        if not _write_render_file(filename, what):
+            return json.dumps({"error": "LightWave wrote no file; check it for an open window"})
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    preset = _read_preset(filename) or {}
+    return json.dumps({"result": {"file": filename, "kind": preset.get("kind"),
+                                  "tabs": preset.get("tabs")}})
+
+
+@mcp.tool()
+def lw_save_render_preset(name: str, what: str = "render_and_gi", comment: str = "") -> str:
+    """Add the render settings to LightWave's own presets under `name`, where
+    the Render Preset menu of Render Properties and lw_load_render_settings
+    (preset=...) find them. `what` as in lw_save_render_settings, except
+    "buffers": LightWave asks for that name in a window. Refuses a name that is
+    already there. To delete a preset, use LightWave's Presets window."""
+    if what not in _RENDER_PARTS:
+        return json.dumps({"error": "what must be one of: " + ", ".join(_RENDER_PARTS)})
+    if not str(name).strip() or '"' in name + comment:
+        return json.dumps({"error": "give a name; name and comment can't contain a double quote"})
+    if not _host_is_local() or not _preset_shelf():
+        return json.dumps({"error": "this needs LightWave running on the same machine as the MCP server"})
+    before = {preset["file"] for preset in _shelf_presets()}
+    if any(preset["name"] == name for preset in _shelf_presets()):
+        return json.dumps({"error": "there already is a preset named %s" % name})
+
+    def added():
+        return [preset for preset in _shelf_presets() if preset["file"] not in before]
+    try:
+        done = _with_render_panel(lambda: _layout()._send_command(
+            "SaveRenderPreset", [_RENDER_PARTS[what], '"%s"' % name, '"%s"' % comment]), added)
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    if not done:
+        return json.dumps({"error": "LightWave added no preset; check it for an open window"})
+    preset = added()[0]
+    return json.dumps({"result": {key: preset[key] for key in ("name", "comment", "tabs", "file")}})
+
+
+@mcp.tool()
+def lw_get_render_presets() -> str:
+    """List LightWave's saved Render Properties presets: name, comment, kind
+    ("render_settings" or "buffers"), the tabs each one covers, and its file."""
+    if not _host_is_local() or not _preset_shelf():
+        return json.dumps({"error": "this needs LightWave running on the same machine as the MCP server"})
+    return json.dumps({"result": [{key: preset[key] for key in ("name", "comment", "kind", "tabs", "file")}
+                                  for preset in _shelf_presets()]})
+
+
+@mcp.tool()
+def lw_load_render_settings(filename: str = None, preset: str = None) -> str:
+    """Put back render settings or buffers from a file written by
+    lw_save_render_settings, or from the LightWave preset named `preset`
+    (lw_get_render_presets). Replaces the current values of what the file
+    covers. `verified` says whether the settings now equal the file's, checked
+    by saving them again; `changed` whether the load changed anything.
+
+    Custom buffers added since a buffer file was saved are kept, listed in
+    `extra_buffers`; then `verified` is null. Custom buffers in the file that
+    are missing from the scene are added."""
+    if bool(filename) == bool(preset):
+        return json.dumps({"error": "give either filename or preset"})
+    if not _host_is_local():
+        return json.dumps({"error": "this needs LightWave on the same machine as the MCP server"})
+    if preset:
+        found = [entry for entry in _shelf_presets() if entry["name"] == preset]
+        if len(found) != 1:
+            return json.dumps({"error": "%s preset named %s" % ("more than one" if found else "no", preset)})
+        filename = found[0]["file"]
+    if not _is_abs_path(filename):
+        return json.dumps({"error": "filename must be an absolute path"})
+    filename = os.path.normpath(filename)
+    wanted = _read_preset(filename)
+    if wanted is None:
+        return json.dumps({"error": "not a render settings or buffer file: %s" % filename})
+    what = "buffers"
+    if wanted["kind"] == "render_settings":
+        flags = ("Render" in wanted["tabs"]) + 2 * ("Global Illumination" in wanted["tabs"])
+        what = {value: key for key, value in _RENDER_PARTS.items()}.get(flags)
+        if what is None:
+            return json.dumps({"error": "the file covers neither the Render nor the GI tab"})
+    folder = tempfile.mkdtemp(prefix="lwmcp_render_")
+    try:
+        old, new = os.path.join(folder, "before"), os.path.join(folder, "after")
+        if not _write_render_file(old, what):
+            return json.dumps({"error": "nothing was loaded: LightWave could not save the present "
+                                        "settings to compare with; check it for an open window"})
+        _layout()._send_command("LoadBufferSet" if what == "buffers" else "LoadRenderSettings", [filename])
+        time.sleep(0.5)
+        if not _write_render_file(new, what):
+            return json.dumps({"error": "the load was sent, but could not be checked"})
+        before, after = _read_preset(old)["data"], _read_preset(new)["data"]
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    result = {"file": filename, "kind": wanted["kind"], "tabs": wanted["tabs"],
+              "changed": before != after, "verified": after == wanted["data"]}
+    if what == "buffers" and not result["verified"]:
+        reply = _query("get_render_outputs")
+        names = [buffer["name"] for buffer in (reply.get("result") or {}).get("buffers", [])]
+        extra = [name for name in names if name.encode("utf-8") + b"\0" not in wanted["data"]]
+        if extra:
+            result.update(verified=None, extra_buffers=extra)
+    return json.dumps({"result": result})
+
+
 @mcp.tool()
 def lw_set_scene_output(multilayer_enabled: bool = None, use_output_path: bool = None,
                         multilayer_path: str = None, multilayer_filename: str = None,
@@ -6139,8 +6361,7 @@ def lw_set_scene_output(multilayer_enabled: bool = None, use_output_path: bool =
     filename can be changed but not cleared here.
 
     NOT wrapped, because nothing happened: SaveRGB / SaveAlpha and their
-    prefixes and servers (no change to the scene), SaveRenderSettings
-    (ignored, no file). SaveAnimationName / SaveAnimationServer are written to
+    prefixes and servers (no change to the scene). SaveAnimationName / SaveAnimationServer are written to
     the scene but a render produced no animation file. Per-buffer outputs are
     lw_set_render_output."""
     given = {name: value for name, value in (
