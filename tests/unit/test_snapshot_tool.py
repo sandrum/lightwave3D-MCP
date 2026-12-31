@@ -224,3 +224,31 @@ def test_a_slow_render_is_stopped(server, flow, monkeypatch):
 
     monkeypatch.setattr(server.subprocess, "run", run)
     assert "longer than 9 seconds" in json.loads(server.lw_snapshot(timeout_seconds=9))["error"]
+
+
+def test_only_some_objects_are_drawn():
+    text = SCENE.replace("AddCamera 30000000", "AddNullObject 10000003 Null\nAddCamera 30000000")
+    lines, _ = edit(text=text, only=["10000001"], objects={"Objects/two words.lwo": "C:/t/a.lwo"})
+    inactive = [lines[n - 1] for n, line in enumerate(lines) if line == "ItemActive 0"]
+    assert inactive == ["LoadObjectLayer 1 10000000 C:/t/a.lwo",
+                        "LoadObjectLayer 1 10000002 C:elsewhere/box.lwo",
+                        "AddNullObject 10000003 Null"]
+    assert "ItemActive 0" not in edit(text=text)[0]
+
+
+def test_a_snapshot_of_named_objects(server, flow):
+    text, _ = server.lw_snapshot(only=["box"])
+    assert json.loads(text)["result"]["only"] == ["box"]
+    scene = flow.runs[0][1].split("\n")
+    assert [n for n, line in enumerate(scene) if line == "ItemActive 0"] != []
+    kept = next(n for n, line in enumerate(scene) if line.startswith("LoadObjectLayer 1 10000002"))
+    assert scene[kept + 1] != "ItemActive 0"
+
+
+@pytest.mark.parametrize("only", [[], ["nobody"], "box", [3]])
+def test_unknown_objects_are_refused_before_rendering(server, flow, tmp_path, only, monkeypatch):
+    monkeypatch.setattr(server, "_timing", lambda: {"fps": 30, "first_frame": 0, "last_frame": 9})
+    assert "object" in json.loads(server.lw_snapshot(only=only))["error"]
+    assert "object" in json.loads(server.lw_preview_animation(
+        str(tmp_path / "p.html"), 0, 2, only=only))["error"]
+    assert flow.runs == []

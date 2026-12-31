@@ -96,9 +96,29 @@ class _SettlingLayout(Layout):
     """Layout, noting when the last command went out."""
 
     def _send_command(self, command, args=None):
+        if command not in ("AbortRender",) and not command.startswith("{"):
+            window = _render_window()
+            if window:
+                raise RuntimeError(
+                    "nothing was sent: LightWave's '%s' window is open. Commands sent now would "
+                    "run once it closes, and may hit the wrong item. Wait for the render, or "
+                    "have someone click Continue in it (or answer its question)" % window)
         super()._send_command(command, args)
         if not command.startswith("{"):  # "{MCP} ..." is a ring read
             _last_command["at"] = time.monotonic()
+
+
+# While one of these is open Layout keeps commands for later and then loses the
+# selecting ones, so a move meant for an object landed on the camera.
+_RENDER_WINDOWS = ("Render Status", "Render Selected Objects")
+
+
+def _render_window():
+    """The title of a render window that Layout is waiting on, or None."""
+    if not _host_is_local():
+        return None
+    return next((title for title in lw_mcp_fx.window_titles() or []
+                 if title.startswith(_RENDER_WINDOWS)), None)
 
 
 def _settle():
@@ -9978,7 +9998,11 @@ def lw_render_frame(frame: int = None) -> str:
     every other command here (see lwcommandport/__init__.py's
     _send_command) - it does NOT wait for the render to finish. Poll
     lw_get_render_status() afterward to know when it's actually done;
-    see that tool's docstring for the required one-time setup."""
+    see that tool's docstring for the required one-time setup.
+
+    When the frame is done LightWave can stay at its Render Status window until
+    someone clicks Continue; the other tools refuse to send commands until then.
+    To see the scene yourself use lw_snapshot, which opens no window."""
     lw = _layout()
     try:
         if frame is not None:
@@ -9987,6 +10011,74 @@ def lw_render_frame(frame: int = None) -> str:
         return json.dumps({"result": "sent RenderFrame%s" % (" (frame %d)" % frame if frame is not None else "")})
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"error": str(exc)})
+
+
+def _object_ids(names):
+    """([item id], None) for a list of object names, or (None, reason)."""
+    if not isinstance(names, list) or not names or not all(
+            isinstance(name, str) and name for name in names):
+        return None, "give a list of object names"
+    ids = []
+    for name in names:
+        item_id = (_query("get_item_id", name).get("result") or {}).get("id")
+        if not item_id or item_id[0] != "1":
+            return None, "no object named %s" % name
+        if item_id not in ids:
+            ids.append(item_id)
+    return ids, None
+
+
+@mcp.tool()
+def lw_render_selected(objects: list, frame: int = None) -> str:
+    """Render only some objects in Layout itself, on the user's screen
+    (RenderSelected). `objects` is a list of names; lights and backdrop stay.
+    They are left selected.
+
+    To look at objects yourself use lw_snapshot with `only` instead: this one
+    returns no picture and saves no file, and when it is done LightWave's Render
+    Status window stays open until someone clicks Continue in it (or presses
+    Enter). Until then no command reaches Layout, so the other tools refuse to send
+    any."""
+    if frame is not None and (isinstance(frame, bool) or not isinstance(frame, int)):
+        return json.dumps({"error": "frame must be a whole number"})
+    ids, why = _object_ids(objects)
+    if why:
+        return json.dumps({"error": why})
+    try:
+        lw = _layout()
+        if frame is not None:
+            lw.GoToFrame(frame)
+        lw.SelectItem(ids[0])
+        for item_id in ids[1:]:
+            lw.AddToSelection(item_id)
+        chosen = (_query("get_selection").get("result") or {}).get("items")
+        if chosen is None:
+            return json.dumps({"error": "could not read the selection back; nothing rendered"})
+        held = sorted(row["name"] for row in chosen
+                      if row["selected"] and row["type"] == "OBJECT")
+        if len(held) != len(ids):
+            return json.dumps({"error": "the selection is not what was asked for; nothing "
+                                        "rendered", "selected": held})
+        lw._send_command("RenderSelected", [])
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    result = {"sent": "RenderSelected", "objects": held}
+    if _host_is_local():
+        window = None
+        for _ in range(12):
+            time.sleep(0.25)
+            window = _render_window()
+            if window:
+                break
+        result["window"] = window
+        if window and not window.startswith("Render Status"):
+            result["note"] = ("nothing is rendered yet: LightWave asks a question in the '%s' "
+                              "window (whether to turn on its Image Viewer), which someone has "
+                              "to answer" % window)
+            return json.dumps({"result": result})
+    result["note"] = ("LightWave waits at its Render Status window until someone clicks Continue; "
+                      "no other command works before that")
+    return json.dumps({"result": result})
 
 
 @mcp.tool()
@@ -10298,7 +10390,7 @@ def _fx_shapes(text, folder, copies, frames, timeout_seconds):
     return caches, meshes, shown, skipped, None
 
 
-def _render_copy(folder, renderer, content, frames, camera, width, timeout_seconds):
+def _render_copy(folder, renderer, content, frames, camera, width, timeout_seconds, only=None):
     """Render `frames` (first, last, step; None for the current frame) from a
     copy of the scene. Returns ({frame: path}, info, None) or (None, None,
     error reply); the pictures are in `folder`."""
@@ -10330,7 +10422,7 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
     if caches:
         text = lw_mcp_snapshot.use_point_caches(text, _parse_scene_plugins(text), caches,
                                                 meshes)
-    edited, info, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera, copies)
+    edited, info, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera, copies, only)
     if why:
         return failed(why)
     scene = os.path.join(folder, "scene.lws")
@@ -10408,12 +10500,14 @@ def _with_renderer(width, timeout_seconds, action):
 
 @mcp.tool()
 def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
-                timeout_seconds: int = 180):
+                timeout_seconds: int = 180, only: list = None):
     """See the scene: render one frame and return the picture. Use it to check
     what a change actually looks like; lw_preview_animation does a range of
     frames. `frame` defaults to the current one, `camera` to the current camera
     (name another to look from elsewhere), `width` is in pixels and the height
-    follows the camera's shape.
+    follows the camera's shape. `only` is a list of object names to draw alone:
+    the others are left out, their shadows and reflections too. Lights and
+    backdrop stay. An object's children are not included unless named.
 
     The render happens in LightWave's command line renderer (lwsn) on a copy of
     the scene and its objects, so unsaved changes show, Layout stays usable and
@@ -10427,12 +10521,20 @@ def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
     as last calculated (run lw_calculate_fx first, or they are flat);
     `fx_shapes` lists them. The playhead moves while their shapes are read and
     is put back. Any that can't be drawn that way are in `not_shown`."""
+    ids = None
+    if only is not None:
+        ids, why = _object_ids(only)
+        if why:
+            return json.dumps({"error": why})
+
     def render(folder, renderer, content):
         pictures, info, error = _render_copy(
             folder, renderer, content, None if frame is None else (frame, frame, 1), camera,
-            width, timeout_seconds)
+            width, timeout_seconds, ids)
         if error:
             return error
+        if only is not None:
+            info["only"] = only
         number, path = next(iter(pictures.items()))
         info["frame"] = number
         return [json.dumps({"result": info}), Image(data=_read_bytes(path), format="png")]
@@ -10451,7 +10553,7 @@ _PREVIEW_SHOWN = 5
 @mcp.tool()
 def lw_preview_animation(filename: str, first: int = None, last: int = None, step: int = None,
                          camera: str = None, width: int = 480, timeout_seconds: int = 600,
-                         overwrite: bool = False):
+                         overwrite: bool = False, only: list = None):
     """See the animation: render a range of frames into one web page that plays
     them at the scene's speed, with a pause button and a frame slider, and
     return up to five of the frames, evenly spaced. `filename` is an absolute
@@ -10459,7 +10561,7 @@ def lw_preview_animation(filename: str, first: int = None, last: int = None, ste
 
     `first` and `last` default to the scene's range, both included. `step`
     renders every nth frame (the speed stays right); left out, it is chosen to
-    give at most 61 pictures. At most 300 at once. `camera` and `width` are as
+    give at most 61 pictures. At most 300 at once. `camera`, `width` and `only` are as
     in lw_snapshot, and so is the rest: it renders a copy with LightWave's
     command line renderer, shows unsaved changes and calculated FX shapes, and
     touches none of your render settings. The scene is loaded once, so
@@ -10489,9 +10591,15 @@ def lw_preview_animation(filename: str, first: int = None, last: int = None, ste
         return json.dumps({"error": "that is %d frames; at most %d at once - raise step or "
                                     "shorten the range" % (len(wanted), _PREVIEW_MAX_FRAMES)})
 
+    ids = None
+    if only is not None:
+        ids, why = _object_ids(only)
+        if why:
+            return json.dumps({"error": why})
+
     def render(folder, renderer, content):
         pictures, info, error = _render_copy(folder, renderer, content, (first, last, step),
-                                             camera, width, timeout_seconds)
+                                             camera, width, timeout_seconds, ids)
         if error:
             return error
         frames = {number: _read_bytes(path) for number, path in pictures.items()}

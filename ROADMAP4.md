@@ -94,7 +94,9 @@ buffer's render is saved (path, filename, format, save flag), and
 output". Multi-Layer output, unpremultiply alpha and custom buffers have
 their own tools (PLAN.md "Render saving"). Not working: the old
 `SaveRGB`/`SaveAlpha` commands, animation output and `SaveRenderSettings`.
-Still untried: presets, buffer sets and `RenderSelected`.
+`RenderSelected` is wrapped as `lw_render_selected`, and `lw_snapshot(only=)` gives
+its picture without a window (PLAN.md "Rendering selected objects"). Still untried:
+presets and buffer sets.
 Lets a render actually land in a file of your choosing, which the
 render tools don't control yet.
 `SaveRGB`, `SaveRGBPrefix`, `SaveRGBServer`, `SaveAlpha`,
@@ -374,7 +376,7 @@ animation, object, light and camera properties, and plug-ins. Next, by value:
 Values of simple nodes (Color, Scalar, Image, Gradient, textures) are done, see
 PLAN.md "Values of simple nodes".
 
-1. **`RenderSelected`, render presets and buffer sets** (category 1).
+1. **Render presets and buffer sets** (category 1).
 
 Smaller or less certain: keying scene-wide envelopes, audio and loading from
 another scene (category 8). Modeler stays paused.

@@ -225,10 +225,11 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 
 | Tool | Description |
 | --- | --- |
-| `lw_render_frame(frame=)` | Render a single frame. |
+| `lw_render_frame(frame=)` | Render a single frame in Layout. Its Render Status window then waits for a click on Continue. |
+| `lw_render_selected(objects, frame=)` | Render only the named objects in Layout, on screen. No file, no picture back, and the same waiting window. To look at objects without that, use `lw_snapshot(only=[...])`. |
 | `lw_render_scene(auto_frame_advance=)` | Render the full configured frame range. Pass `auto_frame_advance=True` first: with it off, the render stops after frame 0 waiting for a click. |
-| `lw_snapshot(frame=, camera=, width=, timeout_seconds=)` | See the scene: render one frame and get the picture back. Uses the command line renderer on a copy of the scene and its objects, so unsaved changes show and your settings and files are left alone. Calculated cloth, soft and hard FX show in the shape Layout has them in. |
-| `lw_preview_animation(filename, first=, last=, step=, camera=, width=, timeout_seconds=, overwrite=)` | See the animation: render a range of frames into one `.html` page that plays them at the scene's speed, with pause and a frame slider, and get up to five of the frames back. |
+| `lw_snapshot(frame=, camera=, width=, timeout_seconds=, only=)` | `only=["name", ...]` draws just those objects. See the scene: render one frame and get the picture back. Uses the command line renderer on a copy of the scene and its objects, so unsaved changes show and your settings and files are left alone. Calculated cloth, soft and hard FX show in the shape Layout has them in. |
+| `lw_preview_animation(filename, first=, last=, step=, camera=, width=, timeout_seconds=, overwrite=, only=)` | See the animation: render a range of frames into one `.html` page that plays them at the scene's speed, with pause and a frame slider, and get up to five of the frames back. |
 | `lw_create_object(filename, kind=, size=, sides=, color=, points=, polygons=)` | Make a box, plane, sphere, cylinder, cone or custom mesh, save it as an object file and load it. |
 | `lw_get_bounds(items=)` | Each object's size and position in the world (bounding box) at the current frame, and which boxes overlap. |
 | `lw_get_render_outputs()` | Read Render Properties > Output: every buffer's save flag, output path, filename, file format and colour space. |
@@ -553,6 +554,10 @@ this is distilled from.
   undo after them reverts an older step instead. **An Undo after `lw_add_node`
   crashed Layout** once. The tools refuse after a surface or
   node-graph edit unless `force=true`; save the scene before forcing it.
+- **Render windows** - while Layout's Render Status window (or its question about
+  the Image Viewer) is open, every tool that sends a command refuses with "nothing
+  was sent". Commands sent then would run after it closes, partly on the wrong item.
+  Reads still work. `lw_abort_render` is let through.
 - **Light nodes** - every node tool takes `surface="light:<light's name>"`. The
   root node is "Light Shader" with the inputs Illumination Color, Luminaire
   Color and Volumetric Color; they count while `lw_set_light_flag(light,

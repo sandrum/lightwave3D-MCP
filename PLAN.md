@@ -4684,7 +4684,8 @@ a saved config and the buffer list, diffing before and after.
   The render status tool could not say so, because the render monitor was
   not the active render display.
 - Not tried: `SaveRenderPreset`, `LoadRenderSettings`, `SaveBufferSet`,
-  `SaveBufferSetPreset`, `LoadBufferSet`, `SyncBufferSet`, `RenderSelected`.
+  `SaveBufferSetPreset`, `LoadBufferSet`, `SyncBufferSet`. (`RenderSelected` came
+  later: "Rendering selected objects".)
   Not checked: the effect of `UnPreMultiplyAlpha` or `UseOutputPath` on
   rendered files, and whether a custom buffer receives image data.
 
@@ -5567,3 +5568,33 @@ first and uses this only when the ring found no values.
 Confirmed live on a light and on a surface: Color, Scalar, Crumple, Gradient, Image and
 NormalMap (its picture only through the text). Bump Layer and Scalar Layer hold
 old-style texture layers, which are not read.
+
+## Rendering selected objects
+
+`RenderSelected` takes no argument and renders the current frame with only the selected
+objects; selected lights and cameras make no difference. Tried with a red and a green
+box: each alone, then both.
+
+- It writes no file, even with an output path, a PNG format and Save on ("Output
+  Files: none"). Only the screen shows the result.
+- **It always ends in a wait.** The Render Status window stays open until someone clicks
+  Continue, with Auto Frame Advance on as well. `RenderFrame` does the same.
+- With no render display set it first asks "No render display active. Turn on Image
+  Viewer?" (window "Render Selected Objects").
+- `SetRenderDisplay` with no argument opens a window. With a name that doesn't exist it
+  switches the display off, and `SetRenderDisplay IView` did not bring it back; answering
+  Yes to the question did. A saved config said `RenderDisplay IView` all along, so it is
+  no proof of the present setting.
+
+**Commands sent during that wait are dangerous.** Reads work, but commands are kept until
+the window closes, and the selecting one was lost: a move meant for a box
+moved the camera. So `_SettlingLayout` now refuses to send anything while a window named
+"Render Status..." or "Render Selected Objects" is open (only `AbortRender` and ring
+reads pass). It looks at this machine's windows, so it can't help with a remote Layout.
+`AbortRender` did not close the window of a finished render. Sent while the question
+was open, it stopped the render that followed.
+
+`lw_snapshot(only=[...])` and `lw_preview_animation(only=[...])` get the same picture with
+no window: in the scene copy every other object, nulls included, gets `ItemActive 0`.
+Confirmed in renders: the named boxes only, and a box parented to a left-out one kept its
+place to the pixel.

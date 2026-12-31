@@ -15,6 +15,8 @@ import lw_mcp_config
 
 # LoadObjectLayer <layer> <item id> <path>
 OBJECT_LINE = re.compile(r"^(LoadObjectLayer\s+\d+\s+([0-9A-Fa-f]{8})\s+)(.+?)\s*$")
+# Any object, a null as well: <word> ... <item id> ...
+_ITEM_LINE = re.compile(r"^(?:LoadObjectLayer\s+\d+|AddNullObject)\s+([0-9A-Fa-f]{8})\b")
 # Buffer flags (lwbufferset.h)
 _RENDER = 0x01
 _SAVE = 0x02
@@ -134,13 +136,15 @@ def _redirect_buffers(lines, out_dir):
     return found
 
 
-def edit_scene(text, out_dir, width, camera=None, objects=None):
+def edit_scene(text, out_dir, width, camera=None, objects=None, only=None):
     """(new text, info, None) or (None, None, reason).
 
     `out_dir` receives the picture and every other file the render writes.
     `width` sets the picture's width, keeping each camera's shape. `camera`
     renders through that camera instead of the current one. `objects` maps an
-    object path in the scene to the file to load in its place."""
+    object path in the scene to the file to load in its place. `only` is the ids
+    of the objects to draw; the others are made inactive, so they still carry
+    what is parented to them."""
     out_dir = out_dir.replace("\\", "/")
     lines = text.replace("\r\n", "\n").split("\n")
     if not _redirect_buffers(lines, out_dir):
@@ -192,6 +196,9 @@ def edit_scene(text, out_dir, width, camera=None, objects=None):
             result.append("%s %s" % (word, replaced[word]))
         else:
             result.append(line)
+        item = _ITEM_LINE.match(line)
+        if item and only is not None and item.group(1) not in only:
+            result.append("ItemActive 0")
 
     frame = next((int(float(line.split()[1])) for line in lines
                   if line.startswith("CurrentFrame ")), 0)
