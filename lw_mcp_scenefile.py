@@ -151,6 +151,18 @@ def frames_per_second(text):
     return float(match.group(1)) if match else None
 
 
+def folders(scene, content):
+    """The folders a relative name is looked for in, best first (see find)."""
+    folder = os.path.dirname(os.path.abspath(scene))
+    found = ([content] if content else []) + [os.path.dirname(folder)]
+    while os.path.dirname(folder) != folder:
+        if os.path.basename(folder).lower() == "scenes":
+            found.append(os.path.dirname(folder))
+            break
+        folder = os.path.dirname(folder)
+    return found
+
+
 def find(name, scene, content):
     """The full path LightWave would find `name` at: as given, in the Content Directory,
     or in the scene's own project: the folder above the scene's, or above the "Scenes"
@@ -158,14 +170,7 @@ def find(name, scene, content):
     if re.match(r"^([A-Za-z]:|[\\/])", name):
         full = re.sub(r"^([A-Za-z]):(?![\\/])", r"\1:/", name)
         return full if os.path.isfile(full) else None
-    folder = os.path.dirname(os.path.abspath(scene))
-    folders = ([content] if content else []) + [os.path.dirname(folder)]
-    while os.path.dirname(folder) != folder:
-        if os.path.basename(folder).lower() == "scenes":
-            folders.append(os.path.dirname(folder))
-            break
-        folder = os.path.dirname(folder)
-    for folder in folders:
+    for folder in folders(scene, content):
         if os.path.isfile(os.path.join(folder, name)):
             return os.path.normpath(os.path.join(folder, name))
     return None
@@ -188,15 +193,32 @@ def pictures(data):
     return names
 
 
+def is_relative(name):
+    return not re.match(r"^([A-Za-z]:|[\\/])", name)
+
+
 def missing(found, scene, content):
     """Files the items need that LightWave would ask for: objects, then their pictures."""
+    return _look_up(found, lambda name: find(name, scene, content))[0]
+
+
+def missing_in(found, folder):
+    """(missing files, whether any name is relative) with `folder` as the only place
+    relative names are looked for."""
+    def look(name):
+        path = os.path.join(folder, name) if is_relative(name) else find(name, folder, None)
+        return path if path and os.path.isfile(path) else None
+    return _look_up(found, look)
+
+
+def _look_up(found, look):
     lost, seen = [], set()
     for item in found:
         name = item["file"]
         if not name or name in seen:
             continue
         seen.add(name)
-        path = find(name, scene, content)
+        path = look(name)
         if path is None:
             lost.append(name)
             continue
@@ -208,6 +230,6 @@ def missing(found, scene, content):
         for image in images:
             if image not in seen:
                 seen.add(image)
-                if find(image, scene, content) is None:
+                if look(image) is None:
                     lost.append("%s (picture of %s)" % (image, name))
-    return lost
+    return lost, any(is_relative(name) for name in seen)

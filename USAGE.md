@@ -37,7 +37,8 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_audio(filename)` | Put a WAV file on the timeline, starting at time 0. It is saved with the scene. |
 | `lw_get_audio(levels=, max_frames=)` | The sound's file and length, the frames where sounds start (`beats`, for putting keys on), and optionally how loud every frame is. |
 | `lw_clear_audio()` | Take the sound off the timeline. |
-| `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
+| `lw_load_scene(filename, change_content_directory=, attended=)` | Load a scene file, replacing the current scene. Missing files are listed first and nothing is loaded; the Content Directory only changes when asked. |
+| `lw_list_surfaces()` | List the surfaces of every object in the scene, by object file. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
 | `lw_get_motion_options(item)` | Read an item's per-channel motion options: controller per channel, controller multiplier/offset, limits (which channels, min/max), axis locks, pivot, align-to-path look-ahead and look steps. Rotation in degrees. |
@@ -282,7 +283,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 
 | Tool | Description |
 | --- | --- |
-| `lw_set_keyframe(name, frame, position=, rotation=, scale=)` | Create a keyframe for an item at a given frame. |
+| `lw_set_keyframe(name, frame, position=, rotation=, scale=)` | Create a keyframe for an item at a given frame. Warns when IK, a target or another controller drives the channel, so the key has no effect. |
 
 See "Detailed Tool Notes" below for what each tool's confirmed-live
 behavior, real preconditions, and open caveats actually are - the

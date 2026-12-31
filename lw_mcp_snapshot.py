@@ -92,9 +92,20 @@ def object_files(text):
     return [(item_id, path) for path, item_id in found.items()]
 
 
+def numbered(names):
+    """The names Layout shows for items of one kind, given the plain names in scene
+    order: items that share one are "Light (1)", "Light (2)"... while the scene file
+    says "Light" for each."""
+    seen, shown = {}, []
+    for name in names:
+        seen[name] = seen.get(name, 0) + 1
+        shown.append("%s (%d)" % (name, seen[name]) if names.count(name) > 1 else name)
+    return shown
+
+
 def _cameras(lines):
     """One {name, size line, width, height, multiplier line} per camera, in the
-    order CurrentCamera counts them."""
+    order CurrentCamera counts them. The names are the ones Layout shows."""
     cameras = []
     for number, line in enumerate(lines):
         word, _, rest = line.partition(" ")
@@ -109,6 +120,8 @@ def _cameras(lines):
             cameras[-1].update(size_line=number, width=int(width), height=int(height))
         elif word == "ResolutionMultiplier":
             cameras[-1]["multiplier_line"] = number
+    for entry, name in zip(cameras, numbered([entry["name"] for entry in cameras])):
+        entry["name"] = name
     return cameras
 
 

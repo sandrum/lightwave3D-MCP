@@ -5883,3 +5883,52 @@ added under the others, removing one, and a render before and after.
 - Animated values are refused, not edited. A new pattern name is taken only from the list,
   because an unknown node type hung Layout and an unknown pattern was not risked.
 - `Color Layer` was missing from the list of node types `lw_add_node` offers.
+
+## Trial on real scenes
+
+Dec 31 2026: self-contained copies of two real scenes, one with a textured object, 6
+lights and 7 cameras, one with 4 object files (8 layers) and 30 bones. Loaded, read with
+every `lw_get_*` tool, changed (light, camera, target, keys, bones, parent, materials, a
+texture layer) and pictured. What came out of it:
+
+- **Shared names.** Layout shows items that share a name as "Camera (1)", "Camera (2)" in
+  scene order, the scene file says "Camera" for each. `lw_snapshot` and the lens flare tools
+  compared with the file and found nothing. `lw_mcp_snapshot.numbered` now gives the
+  names Layout shows. Checked live with a snapshot through "Camera (3)".
+- **"Not found"** answers list the names there are (`available`, 40 at most). Many tools
+  have a default name such as "Light" that a real scene doesn't have. `lw_get_transform`
+  has no default any more.
+- **`lw_load_scene`** used to send LoadScene and say so, whatever happened. It now looks for
+  the objects and their pictures first and loads nothing when one is missing, waits for the
+  scene, and lists the items. Checked live: a missing object, a scene relative to its project
+  (refused with the folder's name) and full paths (7 s, no window, Content Directory
+  unchanged). Switching with `change_content_directory=True` and `attended=True` have unit
+  tests only.
+- **`lw_list_surfaces`** is new: nothing listed the surfaces of a scene. It reads the object
+  files.
+- **Keys on driven channels.** A key on a bone under IK was reported as made, and the bone
+  read back turned for a moment, but the cable didn't move. `lw_set_keyframe` now warns and
+  names the channels. Keying the IK goal bent the cable, in `lw_get_bounds` and the snapshot.
+
+**Crashes, not solved.** Layout crashed three times with the textured scene, each time after
+several node graphs had been loaded or changed, around the next command that selected or
+saved something:
+
+| Fault | Called from |
+|---|---|
+| `shadingsys.dll+0x1599d0`, read of 0x10 | `hwrender.dll`, on a thread that also has Layout.exe on its stack |
+| `tools.dll+0xa56c7`, read of 0x1027 | `shadingsys.dll+0x159a2f`, `hwrender.dll`, on a worker thread (`tbb.dll`) |
+| `python27.dll+0xae5da`, write to 0x18 | `_pcore.pyd`, `pcore_adapter.dll`: the fault in "lw_set_surface without the crash" |
+
+The first two look like the textured viewport drawing a surface whose nodes had just been
+replaced; that is a reading of the stacks, not confirmed. The third shows that this Python
+fault doesn't need `setFlt`. The third came in the second round of a script of quick
+reloads and changes. In a later session the same script ran 10 rounds without a crash, 7
+with a short wait around each graph load and 4 with a forced redraw after each. So neither a
+trigger nor a cure is known, and no wait was added.
+
+A test script that moves the Content Directory itself must use `_write_content_record`: one
+didn't, and the crash left the user's setting on a test folder until it was put back.
+
+After a restart, once the Command Port is on and `lw_mcp_ring.py` was added through Add
+Plugins, `ActivateMaster LW_MCP_Ring4` sent from outside brings the ring up.

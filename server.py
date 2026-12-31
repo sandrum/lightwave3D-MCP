@@ -3578,29 +3578,32 @@ def _mend_content_directory():
         _content_guard["busy"] = False
 
 
-def _load_edited_scene(path):
+def _load_edited_scene(path, folder=None, keep=False, seconds=20):
     """Load `path` over the current scene without dialogs and wait until the
-    scene reports that file. The Content Directory is pointed at the file's
-    folder for the load and put back afterwards (even on failure, and by the
-    next read when Layout crashed meanwhile). Returns an error string or
-    None."""
+    scene reports that file. The Content Directory is pointed at `folder` (the
+    file's own by default) for the load and put back afterwards (even on failure,
+    and by the next read when Layout crashed meanwhile), unless `keep`. Returns an
+    error string or None."""
+    folder = folder or os.path.dirname(path)
     content = _content_directory()
     if content is None:
         return ("could not read LightWave's Content Directory, so it could not be put back "
                 "afterwards")
     lw = _layout()
-    moves = not _same_path(os.path.dirname(path), content)
+    if keep:
+        content = folder
+    moves = not _same_path(folder, content)
     if moves:
-        _write_content_record(content, os.path.dirname(path), True)
+        _write_content_record(content, folder, True)
     _content_guard["busy"] = True
     try:
-        lw.ContentDirectory(os.path.dirname(path))
+        lw.ContentDirectory(folder)
         time.sleep(0.8)
         lw.AutoConfirm(1)
         time.sleep(0.5)
         lw.LoadScene(path)
         loaded = False
-        for _ in range(20):
+        for _ in range(max(1, int(seconds))):
             time.sleep(1.0)
             info = _query("get_scene_info", timeout=3.0).get("result") or {}
             if _same_path(info.get("filename") or "", path):
@@ -3619,7 +3622,7 @@ def _load_edited_scene(path):
         _mend_content_directory()
         away = (_content_record() or {}).get("away", False)
     if not loaded:
-        return ("LightWave did not load the edited scene within 20 seconds"
+        return ("LightWave did not load the scene within %d seconds" % seconds
                 + (". It doesn't answer either, so its Content Directory may still be on a "
                    "temporary folder. The next tool that reads from LightWave puts it back to %s"
                    % content if away else ""))
@@ -4143,7 +4146,8 @@ def lw_get_particles(item: str, frame: int = None, limit: int = 20) -> str:
         _layout().GoToFrame(frame)
     result, why = _read_particles(item_id, 20000)
     if why:
-        return json.dumps({"error": why})
+        return json.dumps({"error": why.replace("object not found: %s" % item_id,
+                                                "%s is not an object" % item)})
     if not result["systems"]:
         return json.dumps({"error": "%s has no particles - lw_apply_plugin adds FX_Emitter" % item})
     found, out = result["positions"], {"item": item, "frame": result["frame"], "alive": result["alive"]}
@@ -5787,16 +5791,19 @@ _FLARE_ELEMENT_COUNT = 16
 
 
 def _flare_block(text, light):
-    """The lines of one light's block (LightName to the next item), or None."""
+    """The lines of one light's block (LightName to the next item), or None.
+    `light` is the name Layout shows, "Light (2)" for the second of several."""
     lines = text.splitlines()
-    for start, line in enumerate(lines):
-        if line == "LightName %s" % light:
-            end = start + 1
-            while end < len(lines) and not lines[end].startswith(
-                    ("LightName ", "AddLight ", "AddCamera", "CameraName ")):
-                end += 1
-            return lines[start:end]
-    return None
+    starts = [n for n, line in enumerate(lines) if line.startswith("LightName ")]
+    shown = lw_mcp_snapshot.numbered([lines[n][len("LightName "):] for n in starts])
+    if light not in shown:
+        return None
+    start = starts[shown.index(light)]
+    end = start + 1
+    while end < len(lines) and not lines[end].startswith(
+            ("LightName ", "AddLight ", "AddCamera", "CameraName ")):
+        end += 1
+    return lines[start:end]
 
 
 def _parse_flare_scene(text):
@@ -7835,24 +7842,116 @@ def lw_save_scene_as(filename: str) -> str:
         return json.dumps({"error": str(exc)})
 
 
+def _folder_for_scene(filename, found, change):
+    """(Content Directory to load the scene with, None) or (None, reason). LightWave asks
+    in a window about files it can't find and about a scene outside its Content Directory,
+    so whatever would lead there is refused."""
+    lost, relative = lw_mcp_scenefile.missing_in(found, os.path.dirname(filename))
+    if not relative:
+        return (None, "files are missing: %s" % "; ".join(lost[:20])) if lost else (
+            os.path.dirname(filename), None)
+    content = _content_directory()
+    best = None
+    for folder in lw_mcp_scenefile.folders(filename, content):
+        lost, _ = lw_mcp_scenefile.missing_in(found, folder)
+        if lost:
+            if best is None or len(lost) < len(best[1]):
+                best = (folder, lost)
+        elif not _path_inside(filename, folder):
+            best = best or (folder, ["nothing is missing there, but the scene is outside that "
+                                     "folder, which LightWave asks about"])
+        elif change or (content and _same_path(folder, content)):
+            return folder, None
+        else:
+            return None, ("the scene's files are relative to %s, but the Content Directory is %s. "
+                          "Give change_content_directory=True to switch to it; it stays switched"
+                          % (folder, content))
+    return None, "files are missing. With %s as the Content Directory: %s" % (
+        best[0], "; ".join(best[1][:20]))
+
+
 @mcp.tool()
-def lw_load_scene(filename: str) -> str:
-    """Load a scene file, replacing the current scene - ROADMAP2.md
-    item 3. Wraps the native LoadScene(filename) command. filename must
-    be an absolute path LightWave's process can read. Confirmed live:
-    a full save/clear/load round trip correctly restored every item.
-    KNOWN GOTCHA, NOW SOLVABLE: loading from a path outside LightWave's
-    configured Content Directory pops a blocking "Change Content
-    Directory?" dialog that a one-way command can't dismiss - answering
-    "No" (keep the existing content path) still lets the scene load, but
-    needs a human present. ROADMAP3.md item 1's lw_set_content_directory
-    eliminates this dialog entirely when called with the target path
-    first - confirmed live, no human intervention needed."""
-    try:
-        _layout().LoadScene(filename)
-        return json.dumps({"result": "sent LoadScene %s" % filename})
-    except Exception as exc:  # noqa: BLE001
-        return json.dumps({"error": str(exc)})
+def lw_load_scene(filename: str, change_content_directory: bool = False,
+                  attended: bool = False, timeout_seconds: float = 60) -> str:
+    """Load a scene file in place of the open one, whose unsaved changes are lost, and
+    wait until it is there. `filename` is an absolute path.
+
+    The scene's objects and their pictures are looked for first: when one is missing
+    nothing is loaded and the answer lists it, because LightWave would stop at a window
+    that a command can't close. Files named relative to a project folder need that folder
+    as the Content Directory. If it is another one now, the answer names it, and
+    change_content_directory=True switches to it for good. Otherwise the Content
+    Directory stays as it is.
+
+    A scene saves its own output settings, so check lw_get_scene_output before rendering.
+
+    attended=True checks nothing and leaves LightWave's questions to a person at the
+    screen: for scenes older than LightWave 2019, which it asks about, or with files
+    that are gone."""
+    if not _host_is_local():
+        try:
+            _layout().LoadScene(filename)
+            return json.dumps({"result": "sent LoadScene %s" % filename})
+        except Exception as exc:  # noqa: BLE001
+            return json.dumps({"error": str(exc)})
+    text, found, why = _read_scene_file(filename)
+    if attended and filename and os.path.isfile(filename):
+        lw = _layout()
+        lw.LoadScene(filename)
+        end = time.monotonic() + timeout_seconds
+        while True:
+            info = _query("get_scene_info", timeout=3.0).get("result") or {}
+            if _same_path(info.get("filename") or "", filename):
+                return json.dumps({"result": {"loaded": filename, "items": info.get("items")}})
+            if time.monotonic() > end:
+                return json.dumps({"error": "not loaded after %d seconds; a window may be waiting "
+                                            "in LightWave" % timeout_seconds})
+            time.sleep(1.0)
+    if why:
+        return json.dumps({"error": why})
+    if lw_mcp_scenefile.version(text) < 8:
+        return json.dumps({"error": "this scene is from an older LightWave, and LightWave asks in a "
+                                    "window whether to convert it. Use attended=True with someone at "
+                                    "the screen; No there loads it as it is"})
+    folder, why = _folder_for_scene(filename, found, change_content_directory)
+    if why:
+        return json.dumps({"error": "nothing was loaded: " + why})
+    relative = lw_mcp_scenefile.missing_in(found, folder)[1]
+    failure = _load_edited_scene(filename, folder, relative, timeout_seconds)
+    if failure:
+        return json.dumps({"error": failure})
+    result = {"loaded": filename, "items": _scene_items()}
+    if len(result["items"] or []) != len(found):
+        result["warning"] = "the scene file has %d items" % len(found)
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_list_surfaces() -> str:
+    """The surfaces of every object in the scene, for the tools that take a `surface`.
+    Read from the object files, so a surface added or renamed since the object was last
+    saved shows as it was; an object that was never saved is not listed. `also_in` marks
+    a name that several files use: the surface tools can't tell those apart."""
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"error": why})
+    scene = (_query("get_scene_info").get("result") or {}).get("filename") or ""
+    content = _content_directory()
+    rows, users = [], {}
+    for item_id, name in lw_mcp_snapshot.object_files(text):
+        path = lw_mcp_scenefile.find(name, scene, content)
+        row = {"id": item_id, "file": name}
+        try:
+            row["surfaces"] = lw_mcp_lwo.surface_names(_read_bytes(path)) if path else None
+        except (OSError, ValueError, struct.error) as exc:
+            row["surfaces"], row["note"] = None, "could not read it: %s" % exc
+        if path is None:
+            row["note"] = "file not found"
+        for surface in row["surfaces"] or []:
+            users.setdefault(surface, []).append(name)
+        rows.append(row)
+    shared = {surface: files for surface, files in users.items() if len(files) > 1}
+    return json.dumps({"result": dict({"objects": rows}, **({"also_in": shared} if shared else {}))})
 
 
 def _read_scene_file(filename):
@@ -8670,6 +8769,19 @@ def lw_save_object(name: str, filename: str) -> str:
         return json.dumps({"error": str(exc)})
 
 
+def _driven_channels(name, **values):
+    """["rotation H (ik)", ...]: channels among the `values` given that something other
+    than their keys decides. Empty when that can't be read."""
+    motion = _read_motion(name) or {}
+    driven = []
+    for kind, labels in (("position", "XYZ"), ("rotation", "HPB"), ("scale", "XYZ")):
+        if values.get(kind) is not None:
+            driven += ["%s %s (%s)" % (kind, label, how) for label, how
+                       in zip(labels, (motion.get(kind) or {}).get("controller") or [])
+                       if how != "keyframes"]
+    return driven
+
+
 @mcp.tool()
 def lw_set_keyframe(name: str, frame: int, position: list = None, rotation: list = None, scale: list = None) -> str:
     """Create a keyframe for an item or a bone (its name or id) at a given
@@ -8685,6 +8797,8 @@ def lw_set_keyframe(name: str, frame: int, position: list = None, rotation: list
     matching Layout's UI and command-line convention (confirmed live:
     values entered here appear in the Motion Options panel unchanged, and
     lw_get_transform reads them back in the same unit).
+    `warning` names channels that IK, a target or another controller drives: a
+    key there is made, but the item doesn't follow it.
     Uses the native SelectItem/GoToFrame/Position/Rotation/Scale/CreateKey
     commands - all proven-reachable via lw_run_command already.
 
@@ -8717,8 +8831,13 @@ def lw_set_keyframe(name: str, frame: int, position: list = None, rotation: list
             lw.Scale(*scale)
             time.sleep(0.2)
         lw.CreateKey(seconds)
-        return json.dumps({"result": "keyframed %s at frame %d" % (name, frame),
-                           "key_time_seconds": seconds})
+        reply = {"result": "keyframed %s at frame %d" % (name, frame), "key_time_seconds": seconds}
+        driven = _driven_channels(name, position=position, rotation=rotation, scale=scale)
+        if driven:
+            reply["warning"] = ("the keys are there but do not show, because these channels don't "
+                                "follow keys: %s. Move what drives them (the IK goal, the target), "
+                                "or change it with lw_set_channel_controller" % ", ".join(driven))
+        return json.dumps(reply)
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"error": str(exc)})
 
@@ -8742,7 +8861,30 @@ def _query(command, arg="", timeout=5.0):
     folder, that is put right first."""
     if not _content_guard["busy"] and (_content_record() or {}).get("away"):
         _mend_content_directory()
-    return _ask_ring(command, arg, timeout)
+    return _with_known_names(_ask_ring(command, arg, timeout))
+
+
+_NOT_FOUND = re.compile(r"^(item|object|light|camera|surface) not found: ")
+_NAMES_LISTED = 40
+
+
+def _with_known_names(reply):
+    """Add what there is to a "not found" answer, so a wrong or default name can be
+    put right without another call."""
+    result = reply.get("result") if isinstance(reply, dict) else None
+    if not isinstance(result, dict):
+        return reply
+    match = _NOT_FOUND.match(str(result.get("error") or ""))
+    if match and match.group(1) == "surface":
+        result["error"] += " (lw_list_surfaces lists them)"
+    elif match:
+        rows = (_ask_ring("get_hierarchy").get("result") or {}).get("items") or []
+        kind = match.group(1).upper()
+        names = [row.get("name") for row in rows if kind in ("ITEM", row.get("type"))]
+        if len(names) > _NAMES_LISTED:
+            names = names[:_NAMES_LISTED] + ["... %d more" % (len(names) - _NAMES_LISTED)]
+        result["available"] = names
+    return reply
 
 
 def _ask_ring(command, arg="", timeout=5.0):
@@ -8916,7 +9058,7 @@ def lw_get_light_info(name: str = "Light") -> str:
 
 
 @mcp.tool()
-def lw_get_transform(name: str = "TransformTest") -> str:
+def lw_get_transform(name: str) -> str:
     """Get the position, rotation, and scale of an item or a bone from the live
     scene. `name` can be a bone's name or its id from lw_get_bones; a name that
     bones of several objects share is refused with their ids. Position is
