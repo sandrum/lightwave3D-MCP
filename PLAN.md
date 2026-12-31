@@ -5306,3 +5306,39 @@ this one. Not fixed.
 (type `Generic_Py_lw_enable_command_port` in the Command History window),
 `RemoveMaster LW_MCP_Ring4` then `ActivateMaster LW_MCP_Ring4` brings the ring
 up. The copy Layout loads by itself at the start does not answer.
+
+## lw_set_surface without the crash
+
+`lw_set_surface` wrote through `LWSurfaceFuncs.setFlt` in the ring. Every use on
+Dec 30 2026, four of four, crashed Layout within about a second, with nothing
+sent after it:
+
+- colour, glossiness and specularity on one surface, smoothing on another
+- colour and glossiness together
+- smoothing alone, on a surface whose node inputs had been edited
+- smoothing alone, first thing in a clean session, on a new sphere
+
+So the property, the surface and earlier node edits don't matter. It did work
+when it was written (see "Surface/material writes"); what differs is not known.
+
+**Where it dies.** The dumps Windows kept of all four crashes, and those
+of two crashes on Dec 22 and 29, show the same fault: a write to address 0x18 at
+`python27.dll+0xae5da`, called from `_pcore.pyd` and `pcore_adapter.dll`, called
+from Layout. That looks like Layout calling into its Python layer with no Python
+thread state set, which a plug-in can't repair. It is my reading of the stack, not
+confirmed.
+
+**The replacement.** The flat properties are inputs of the shader node, so the
+server exports the node graph once, edits the wanted value lines, imports it once
+and exports again to check. Confirmed live: the call that had crashed, all seven
+properties at once on a Standard shader, four on a Principled BSDF, and 12 more
+in a row with object saves in between. An animated Diffuse kept its keys when the
+colour was set. `lw_get_surface_info` reads the new values, except a Principled
+shader's Luminous, which it shows as 0.
+
+**Smoothing** is not in the node graph, so the tool refuses it. Not tried:
+calling `setFlt` from a separate generic plug-in instead of the ring.
+
+The ring's `set_surface` command is removed. A ring loaded earlier still has it,
+but nothing sends it. The older notes above that blame "an Undo after
+`lw_set_surface`" probably saw this crash.

@@ -63,15 +63,15 @@ def test_a_send_failure_is_reported(server, monkeypatch):
     assert "no route" in reply(server.lw_undo())["error"]
 
 
-# Undo after lw_set_surface crashed Layout (live, fresh scene), and once after
-# lw_add_node, so both are refused unless forced.
+# An Undo after lw_add_node has crashed Layout, so it is refused after a
+# node-graph write (lw_set_surface is one: it imports a graph) unless forced.
 
 @pytest.fixture
 def clean_hazard(server, monkeypatch):
     monkeypatch.setitem(server._undo_hazard, "ring_write", False)
 
 
-@pytest.mark.parametrize("command", sorted(["set_surface", "add_node", "connect_nodes",
+@pytest.mark.parametrize("command", sorted(["import_node_graph", "add_node", "connect_nodes",
                                             "disconnect_nodes", "remove_node", "move_node",
                                             "set_node_input"]))
 def test_a_ring_write_marks_undo_as_hazardous(server, fake_layout, clean_hazard, command):

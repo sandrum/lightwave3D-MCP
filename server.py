@@ -6517,12 +6517,11 @@ def lw_set_item_state(item: str, active: bool = None, locked: bool = None,
 _MAX_UNDO_STEPS = 50
 
 
-# Writes the ring makes through the LightWave SDK (not the Command Port):
-# lw_set_surface and the node-graph tools. An Undo after lw_set_surface crashed
-# Layout on a fresh scene (access violation in python27.dll, the ring's Python
-# callback), and one after lw_add_node crashed it once, so lw_undo / lw_redo
-# refuse once one of these has gone through, unless `force` is given.
-_RING_WRITE_COMMANDS = frozenset({"set_surface", "add_node", "connect_nodes",
+# Writes the ring makes through the LightWave SDK (not the Command Port): the
+# node-graph tools and lw_set_surface. An Undo after lw_add_node crashed Layout
+# once, and after the old lw_set_surface too, so lw_undo / lw_redo refuse once
+# one of these has gone through, unless `force` is given.
+_RING_WRITE_COMMANDS = frozenset({"add_node", "connect_nodes",
                                   "disconnect_nodes", "remove_node", "move_node",
                                   "set_node_input", "import_node_graph"})
 _undo_hazard = {"ring_write": False}
@@ -6534,9 +6533,8 @@ def _undo_redo(command, steps, force=False):
                                     % _MAX_UNDO_STEPS})
     if _undo_hazard["ring_write"] and not force:
         return json.dumps({"error": "refused: lw_set_surface or a node-graph tool was used in "
-                                    "this session, and an Undo after one has crashed Layout "
-                                    "(lw_set_surface: reproduced on a fresh scene; "
-                                    "lw_add_node: once), losing the unsaved scene. Save the "
+                                    "this session, and an Undo after one has crashed Layout, "
+                                    "losing the unsaved scene. Save the "
                                     "scene first, then pass force=true to try anyway."})
     try:
         lw = _layout()
@@ -6584,9 +6582,9 @@ def lw_undo(steps: int = 1, force: bool = False) -> str:
     compositing image slots, surface colour and node adds. Not judged (no
     visible change to compare): backdrop colour, selection, camera diaphragm.
     CRASH: Layout crashed four times (access violation in python27.dll,
-    in the ring's Python callback). Reproduced on a fresh scene: lw_set_surface
-    then one Undo. Also seen after lw_add_node. These are the edits the ring
-    makes through the LightWave SDK, so lw_undo / lw_redo refuse once
+    in the ring's Python callback): after lw_add_node, and after an older
+    lw_set_surface that is now known to crash without an Undo. These are the
+    edits the ring makes through the LightWave SDK, so lw_undo / lw_redo refuse once
     lw_set_surface or a node-graph tool has been used in the session, unless
     `force` is true. Save the scene first."""
     return _undo_redo("Undo", steps, force)
@@ -7652,53 +7650,127 @@ def lw_get_surface_info(name: str) -> str:
     return json.dumps(_query("get_surface_info", name))
 
 
+# Which input of each shader holds a flat surface property. Setting these through
+# LWSurfaceFuncs.setFlt, as this tool used to, crashes Layout (PLAN.md
+# "lw_set_surface without the crash").
+_SHADER_INPUTS = {
+    "Standard": {"color": "Color", "diffuse": "Diffuse", "luminosity": "Luminosity",
+                 "specularity": "Specular", "glossiness": "Glossiness",
+                 "reflection": "Reflection", "transparency": "Transparency"},
+    "Principled BSDF": {"color": "Color", "luminosity": "Luminous",
+                        "specularity": "Specular", "transparency": "Transparency"},
+}
+
+
+def _surface_shader(lines):
+    """The node wired into the surface's Material input, or None."""
+    text = "\n".join(lines)
+    start = text.find("{ Connections")
+    if start < 0:
+        return None
+    wires = re.findall(r'NodeName "([^"]*)"\s+InputName "([^"]*)"\s+InputNodeName "([^"]*)"',
+                       text[start:])
+    return next((source for node, name, source in wires
+                 if (node, name) == ("Surface", "Material")), None)
+
+
 @mcp.tool()
 def lw_set_surface(surface: str, color: list = None, diffuse: float = None,
-                    luminosity: float = None, specularity: float = None,
-                    glossiness: float = None, reflection: float = None,
-                    transparency: float = None, smoothing: float = None) -> str:
-    """Set a surface/material's properties (ROADMAP2.md item 8) - the
-    write-side counterpart to lw_get_surface_info, and the FIRST write
-    in this whole connector that goes through the read-path's Master
-    plugin (LWComRing) instead of the one-way Command Port, since
-    LWSurfaceFuncs (already used to read surfaces) is where the setter
-    methods actually live - there's no native SurfaceEditor Command
-    Port command, it just opens the UI panel. color is [r, g, b], each
-    0.0-1.0 (same convention as lw_set_light's color); all other
-    properties are 0.0-1.0 fractions matching lw_get_surface_info's
-    read-back (e.g. glossiness=0.4 shows as "40.0%" in the UI).
+                   luminosity: float = None, specularity: float = None,
+                   glossiness: float = None, reflection: float = None,
+                   transparency: float = None, smoothing: float = None) -> str:
+    """Set a surface's basic properties, the ones lw_get_surface_info reads.
+    `color` is [r, g, b], each 0-1; the others are fractions (0.4 is 40%).
 
-    Confirmed live end to end against a real object's real surface
-    ("CONNECTOR", from a loaded .lwo): sent diffuse=0.5 alone first, a
-    Surface Editor screenshot showed 50.0% and lw_get_surface_info read
-    back 0.5; then color=[1,0,0]+glossiness=0.8 in one call, screenshot
-    showed a red color swatch (255/0/0) and "Glossiness 80.0%"
-    (grayed out since Specular is 0% - a real UI precondition, not a
-    sign anything's wrong), both matching lw_get_surface_info's
-    read-back exactly.
+    They are inputs of the surface's shader node, and that is what this sets, all
+    in one step. A Standard shader has them all. A Principled BSDF has color,
+    luminosity (its Luminous), specularity and transparency; it has no diffuse,
+    glossiness or reflection, so use lw_set_node_input with its Roughness or
+    Metallic for those looks. For any other shader use lw_set_node_input.
 
-    This call was briefly, INCORRECTLY believed to hang Layout forever
-    on the first attempt - see lw_mcp_ring.py's _set_surface docstring
-    for the full story. The real bug was a transport-level regex
-    (_TOPIC_RE) that silently dropped any message containing its own
-    "{"/"}" characters, which this tool's JSON-encoded wire format
-    introduces - setFlt() was never actually reached that first time.
-    Fixed by making that regex non-greedy, then re-verified live from
-    scratch rather than trusting the fix on paper - see PLAN.md
-    'Surface/material writes' for the full investigation, including why
-    the original diagnosis was wrong and how it was caught."""
-    props = {}
-    if color is not None:
-        props["color"] = list(color)
-    for key, value in (
-        ("diffuse", diffuse), ("luminosity", luminosity), ("specularity", specularity),
-        ("glossiness", glossiness), ("reflection", reflection),
-        ("transparency", transparency), ("smoothing", smoothing),
-    ):
-        if value is not None:
-            props[key] = value
-    arg = "%s|%s" % (surface, json.dumps(props))
-    return json.dumps(_query("set_surface", arg))
+    `smoothing` is refused: the only call that sets it crashes Layout. Change it
+    in the Surface Editor or Modeler.
+
+    Nothing is changed when any of the inputs is missing or animated. Reports the
+    values LightWave holds afterwards, with a `warning` when a wire feeds one of
+    the inputs, since the wire then decides it. The change is not saved to the
+    object file until lw_save_object."""
+    def fail(message):
+        return json.dumps({"error": message})
+
+    if smoothing is not None:
+        return fail("nothing was changed: smoothing can't be set from here, because the only "
+                    "call that sets it crashes Layout. Use the Surface Editor or Modeler, and "
+                    "leave smoothing out to set the rest")
+    props = {key: value for key, value in (
+        ("color", color), ("diffuse", diffuse), ("luminosity", luminosity),
+        ("specularity", specularity), ("glossiness", glossiness),
+        ("reflection", reflection), ("transparency", transparency)) if value is not None}
+    if not props:
+        return fail("nothing to set")
+    wanted = {}
+    for key, value in props.items():
+        numbers = list(value) if key == "color" and isinstance(value, (list, tuple)) else [value]
+        if (len(numbers) != (3 if key == "color" else 1)
+                or not all(isinstance(n, (int, float)) and not isinstance(n, bool)
+                           and math.isfinite(n) for n in numbers)):
+            return fail("%s must be %s" % (key, "[r, g, b]" if key == "color" else "a number"))
+        wanted[key] = [float(n) for n in numbers]
+    if not _host_is_local():
+        return fail("this exchanges the node graph as a file, which needs LightWave on the "
+                    "same machine as the server")
+    text, why = _node_graph(surface, "export")
+    if text is None:
+        return fail(why)
+    lines = text.split("\n")
+    shader = _surface_shader(lines)
+    if shader is None:
+        return fail("no shader node is wired to the surface's Material input")
+    kind = re.sub(r" \(\d+\)$", "", shader)
+    inputs = _SHADER_INPUTS.get(kind)
+    if inputs is None:
+        return fail("the surface's shader is %s; set its inputs with lw_set_node_input" % shader)
+    missing = [key for key in props if key not in inputs]
+    if missing:
+        return fail("nothing was changed: a %s shader has no %s. See lw_get_node_values for the "
+                    "inputs it has (Roughness and Metallic, for example) and set them with "
+                    "lw_set_node_input" % (kind, ", ".join(missing)))
+    after = list(lines)
+    try:
+        for key, numbers in wanted.items():
+            found = _find_node_input(lines, shader, inputs[key])
+            if found["span"]:
+                return fail("nothing was changed: %s is animated, which overrides a plain value. "
+                            "Use lw_set_node_envelope, or lw_remove_node_envelope first" % key)
+            row = found["numbers"][0]
+            indent = lines[row][:len(lines[row]) - len(lines[row].lstrip())]
+            after[row] = indent + " ".join("%.17g" % n for n in numbers)
+        _, why = _node_graph(surface, "import", "\n".join(after))
+        if why:
+            return fail(why)
+        text, why = _node_graph(surface, "export")
+        if text is None:
+            return fail("sent, but could not read the surface back: %s" % why)
+        held = {key: _find_node_input(text.split("\n"), shader, inputs[key])["stored"]
+                for key in wanted}
+    except (ValueError, StopIteration, IndexError) as exc:
+        return fail(str(exc) or "could not parse the node graph")
+    result = {"surface": surface, "shader": shader,
+              "values": {key: value if key == "color" else value[0]
+                         for key, value in held.items()}}
+    wrong = [key for key in wanted
+             if any(abs(x - y) > 1e-5 for x, y in zip(held[key], wanted[key]))]
+    if wrong:
+        return json.dumps({"error": "LightWave did not keep %s" % ", ".join(wrong),
+                           "values": result["values"]})
+    wires = text[text.find("{ Connections"):] if "{ Connections" in text else ""
+    fed = [key for key in wanted
+           if re.search(r'NodeName "%s"\s+InputName "%s"' % (re.escape(shader),
+                                                             re.escape(inputs[key])), wires)]
+    if fed:
+        result["warning"] = ("a wire feeds %s, so it overrides the value set here"
+                             % ", ".join(fed))
+    return json.dumps({"result": result})
 
 
 @mcp.tool()

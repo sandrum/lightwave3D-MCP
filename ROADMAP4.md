@@ -70,9 +70,8 @@ Cmd History check.
   `lw_set_fx_settings`, PLAN.md "FX plug-ins"), and snapshots show the
   shapes (PLAN.md "FX shapes in snapshots"). Open: named settings for SoftFX,
   HardFX, wind and particles.
-- **Bug, open**: `lw_set_surface` can crash Layout by itself (PLAN.md
-  "Unsaved surface changes"). Setting the shader node's inputs instead
-  (`lw_set_node_input`, `lw_set_node_envelope`) has not.
+- **Gap**: a surface's smoothing can't be set. The only call for it crashes
+  Layout (PLAN.md "lw_set_surface without the crash").
 - **Open**: the scene reloads fill Layout's Recent Scenes list with temporary
   files.
 - **#4 UI freeze**: only worth chasing if it happens again.
@@ -326,9 +325,8 @@ file). See PLAN.md "Preferences".
 `Undo`/`Redo` are DONE (`lw_undo`, `lw_redo`) but are only a safety net for
 moves and keys: 20+ other edit types were tried live and none is recorded, item
 adds/deletes are not either, and an undo with nothing left removes the
-connector's ring (the tools report `ring_alive`). An Undo after `lw_set_surface`
-crashed Layout (reproduced) and one after `lw_add_node` did once, so the tools refuse
-after those unless `force=true`. See PLAN.md "Undo and Redo".
+connector's ring (the tools report `ring_alive`). An Undo after `lw_add_node`
+crashed Layout once, so the tools refuse after a surface or node edit unless `force=true`. See PLAN.md "Undo and Redo".
 
 ### Not worth wrapping
 Viewport and display, about 90 commands: views (`TopView`,
