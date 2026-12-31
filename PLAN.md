@@ -5569,8 +5569,8 @@ first and uses this only when the ring found no values.
   tool reports that as an error with the value held.
 
 Confirmed live on a light and on a surface: Color, Scalar, Crumple, Gradient, Image and
-NormalMap (its picture only through the text). Bump Layer and Scalar Layer hold
-old-style texture layers, which are not read.
+NormalMap (its picture only through the text). Bump Layer, Scalar Layer and Color Layer
+hold old-style texture layers: "Texture layers".
 
 ## Rendering selected objects
 
@@ -5810,3 +5810,41 @@ parenting to the hard body was not enough, and what else it needs is unknown.
 268,435,456 there kept Layout busy for about 8 minutes on a load (20 million took 37 s in
 `lwsn`). While Layout is stuck like that the commands are held: a scene copy that was given up on then
 opens "Can't open scene file", because its folder is gone. OK closes it.
+
+## Texture layers
+
+Color Layer, Scalar Layer and Bump Layer nodes hold the layered textures of older versions.
+`lw_get_node_values` answers for them with `layers`, the lowest first. They sit in the saved
+graph at `{ Data { Texture { Texture { TextureBlock`, one `{ Texture` block per layer, in the
+same form scene files use for textures of lights, volumetrics and displacements. Only the
+server changed (`lw_mcp_nodevalues.layers`).
+
+| Line | Values |
+|---|---|
+| `Opacity { <blend> <opacity> <curves> }` | 0 normal, 1 subtractive, 2 difference, 3 multiply, 4 divide, 5 alpha, 6 texture displacement, 7 additive |
+| `Projection` | 0 planar, 1 cylindrical, 2 spherical, 3 cubic, 4 front, 5 UV (`VertexMap "<name>"`) |
+| `WrapOptions <width> <height>` | 0 reset, 1 repeat, 2 mirror, 3 edge |
+| `Falloff { <shape> <x y z> <curves> }` | 0 cubic, 1 spherical, 2 linear X, 3 linear Y, 4 linear Z |
+| `Axis` | 0 X, 1 Y, 2 Z |
+| `KeyFloats` | position, red, green, blue, alpha for each key |
+| `KeyInts` | the way to that key from the one before: 0 spline, 1 linear, 2 stepped |
+| `Func { "<pattern>" <numbers> }` | depends on the pattern |
+
+Seen in renders of a Color Layer wired to a color input, with a layer of (0.3, 0.5, 0.9) at
+50% over (0.6, 0.4, 0.2): normal, difference and additive gave exactly the expected mix.
+Subtractive gave half of one minus half of the other, and texture displacement left a flat
+color alone. Multiply, divide and alpha changed the color, but not by a plain formula. Also
+seen: planar, cylindrical, spherical and cubic, all four wraps, the three linear falloffs
+and the three gradient shapes. Cubic and spherical falloff, front projection and the look
+of a UV layer are from the format's known order, not told apart in a picture.
+
+- **Pattern settings** are named for LightWave's own patterns. The names come from the order
+  in `gcore.dll`, and their number fits what files hold; the names were not compared with
+  the panel. Honeycomb and plug-in patterns (`dented`, `puffyClouds`...) give the bare lines.
+- **Tried on real files:** of 300 different layers in 374 scenes, 299 were read. The other
+  has `1.#INF` as a key color in the file, and comes back as `unsupported`.
+- LightWave keeps an animated value as `<numbers> <count> { Envelope }`..., without the
+  VariantParameter block that nodes use. A camera as the reference object was dropped.
+- Layers can't be changed with a tool yet. Importing an edited graph does it: that is how
+  every layer above was made.
+- `Color Layer` was missing from the list of node types `lw_add_node` offers.

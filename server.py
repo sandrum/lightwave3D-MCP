@@ -9251,8 +9251,8 @@ def lw_probe_node_write_sigs() -> str:
 
 # LightWave's own node types, by the name it stores (not always the one it shows:
 # "Vec Mul" is shown as Multiply), read from object files it saved.
-_NODE_TYPES = ("Add", "Add Materials", "Bump Layer", "Clamp", "Color", "Conductor", "Crackle",
-               "Crumple", "Dielectric", "Fresnel", "Gradient", "Honeycomb", "Image", "Incidence",
+_NODE_TYPES = ("Add", "Add Materials", "Bump Layer", "Clamp", "Color", "Color Layer",
+               "Conductor", "Crackle", "Crumple", "Dielectric", "Fresnel", "Gradient", "Honeycomb", "Image", "Incidence",
                "Multiply Material", "NormalMap", "Occlusion", "Principled BSDF", "SSS", "Scalar",
                "Scalar Layer", "Standard", "Turbulence", "Turbulence2D", "Turbulent Noise",
                "Vec Add", "Vec Add 4", "Vec Mul", "Vertex Color")
@@ -9437,6 +9437,13 @@ def lw_get_node_values(node: str, surface: str = "CONNECTOR") -> str:
     of {position, color, alpha, shape}). They have no `format`; colors are 0-1 and
     angles radians. Reading these needs LightWave on this machine.
 
+    COLOR LAYER, SCALAR LAYER and BUMP LAYER nodes hold the older layered textures
+    and answer with `layers`, the lowest first. Each has type (image, procedural or
+    gradient), on, blend, opacity (a fraction), inverted, and what its type has:
+    image, projection, uv_map and wrap; pattern, value and settings; or input and
+    keys. Rotation is in degrees here. `animated` holds the keys of animated values,
+    which override the plain ones. Layers can be read, not changed yet.
+
     Works by saving the surface's graph as ASCII and parsing the node's
     block - read-only, nothing is loaded back."""
     reply = _query("get_node_values", "%s|%s" % (surface, node))
@@ -9445,11 +9452,15 @@ def lw_get_node_values(node: str, surface: str = "CONNECTOR") -> str:
         text, why = _node_graph(surface, "export")
         try:
             found = lw_mcp_nodevalues.values(text.split("\n"), node) if text else []
+            layers = lw_mcp_nodevalues.layers(text.split("\n"), node) if text else None
         except ValueError as exc:
-            found, why = [], str(exc)
+            found, layers, why = [], None, str(exc)
         if why:
             result["simple_values_error"] = why
-        fps = (_timing() or {}).get("fps") if any(v["curves"] for v in found) else None
+        moving = any(v["curves"] for v in found + (layers or []))
+        fps = (_timing() or {}).get("fps") if moving else None
+        if layers is not None:
+            result["layers"] = [_public_layer(layer, fps) for layer in layers]
         for value in found:
             entry = {"name": value["name"], "format": None, "type": value["type"],
                      "value": _simple_public(value), "enveloped": bool(value["curves"])}
@@ -9475,6 +9486,37 @@ def _simple_public(found):
     if found["type"] == "number" and value == int(value):
         return int(value)
     return value
+
+
+def _tidy(value):
+    """0.6 for the 0.60000002 LightWave writes, in lists and dicts too."""
+    if isinstance(value, float):
+        return round(value, 6)
+    if isinstance(value, list):
+        return [_tidy(part) for part in value]
+    if isinstance(value, dict):
+        return {name: _tidy(part) for name, part in value.items()}
+    return value
+
+
+def _public_layer(layer, fps):
+    """A texture layer as lw_get_node_values shows it."""
+    out = {name: _tidy(value) for name, value in layer.items() if name != "curves"}
+    if out.get("image"):
+        out["image"] = _full_path(out["image"])
+    if "keys" in out:
+        out["keys"] = _simple_public({"type": "keys", "value": out["keys"]})
+    if "rotation" in out:
+        out["rotation"] = [round(math.degrees(angle), 4) for angle in layer["rotation"]]
+    if layer["curves"]:
+        out["animated"] = {}
+        for name, curves in layer["curves"].items():
+            turn = 180 / math.pi if name == "rotation" else 1
+            for curve in curves:
+                for key in curve["keys"]:
+                    key["value"] = round(key["value"] * turn, 5)
+            out["animated"].update(_simple_curves({"name": name, "curves": curves}, fps))
+    return out
 
 
 def _simple_curves(found, fps):

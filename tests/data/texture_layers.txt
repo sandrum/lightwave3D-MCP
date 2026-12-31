@@ -1,0 +1,683 @@
+{ Root
+  Location 0 0
+  Zoom 1
+  Disabled 1
+}
+Version 1
+{ Nodes
+  Server "Surface"
+  { Tag
+    RealName "Surface"
+    Name "Surface"
+    Coordinates -10 -10
+    Mode 1
+    Selected 0
+    { Data
+    }
+    Preview ""
+    Placement 2
+  }
+  Server "Input"
+  { Tag
+    RealName "Input"
+    Name "Input"
+    Coordinates -30 -10
+    Mode 1
+    Selected 0
+    { Data
+    }
+    Preview "Item ID"
+    Placement 1
+  }
+  Server "Principled BSDF"
+  { Tag
+    RealName "Principled BSDF"
+    Name "Principled BSDF (1)"
+    Coordinates 0 0
+    Mode 1
+    Selected 0
+    { Data
+      { Attributes
+        { Metadata
+          Version 1
+          Enumerations 0
+          { AttributeData
+            { Attr
+              Name "Color"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Color"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam3"
+                { Value
+                  3
+                  0 0 0
+                }
+              }
+            }
+            { Attr
+              Name "Roughness"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0.10000000000000000555
+                }
+              }
+            }
+            { Attr
+              Name "Specular"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Specular Tint"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Sheen"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Sheen Tint"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Thin"
+              Flags 0
+              Tag "FORMAT" "Float"
+              Tag "NodeInputID" ""
+              { Value
+                "int"
+                0
+              }
+            }
+            { Attr
+              Name "Translucency"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Flatness"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Subsurface"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Subsurface Color"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Color"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam3"
+                { Value
+                  3
+                  0.50200000000000000178 0.50200000000000000178 0.50200000000000000178
+                }
+              }
+            }
+            { Attr
+              Name "Distance"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Distance"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0.10000000000000000555
+                }
+              }
+            }
+            { Attr
+              Name "Luminous"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  1
+                }
+              }
+            }
+            { Attr
+              Name "Luminous Color"
+              Flags 0
+              Tag "refresh" ""
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Color"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam3"
+                { Value
+                  3
+                  0.50200000000000000178 0.50200000000000000178 0.50200000000000000178
+                }
+              }
+            }
+            { Attr
+              Name "Metallic"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Anisotropic"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Rotation"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Clearcoat"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Clearcoat Gloss"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  1
+                }
+              }
+            }
+            { Attr
+              Name "Transparency"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  0
+                }
+              }
+            }
+            { Attr
+              Name "Transmittance"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Color"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam3"
+                { Value
+                  3
+                  0.50200000000000000178 0.50200000000000000178 0.50200000000000000178
+                }
+              }
+            }
+            { Attr
+              Name "Transmittance Distance"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Distance"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  1
+                }
+              }
+            }
+            { Attr
+              Name "Refraction Index"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Float"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  1.5
+                }
+              }
+            }
+            { Attr
+              Name "Bump Height"
+              Flags 0
+              Tag "ENVELOPE" "On"
+              Tag "FORMAT" "Percent"
+              Tag "NodeInputID" ""
+              { Value
+                "vparam"
+                { Value
+                  1
+                  1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    Preview "Material"
+    Placement 3
+  }
+  Server "Color Layer"
+  { Tag
+    RealName "Color Layer"
+    Name "Color Layer (1)"
+    Coordinates 0 0
+    Mode 1
+    Selected 0
+    { Data
+      { Texture
+        { Texture
+          { TextureBlock
+            { Texture
+              { ImageMap
+                "(-128)"
+                Channel 1954051186
+                { Opacity
+                  0
+                  1
+                  0
+                }
+                Enable 1
+                Negative 0
+              }
+              { TextureMap
+                { Center
+                  0 0 0
+                  0
+                }
+                { Size
+                  1 1 1
+                  0
+                }
+                { Rotation
+                  0 0 0
+                  0
+                }
+                { Falloff
+                  0
+                  0 0 0
+                  0
+                }
+                RefObject "(none)"
+                Coordinates 0
+              }
+              Projection 5
+              Axis 2
+              { Image
+                { Clip
+                  { Still
+                    "C:pics/four.png"
+                  }
+                }
+              }
+              WrapOptions 0 2
+              { WidthWrap
+                1
+                0
+              }
+              { HeightWrap
+                1
+                0
+              }
+              VertexMap "UV Texture"
+              AntiAliasing 1 1
+              PixelBlending 1
+            }
+            { Texture
+              { Procedural
+                "(-112)"
+                Channel 1954051186
+                { Opacity
+                  7
+                  1
+                  0
+                }
+                Enable 0
+                Negative 0
+              }
+              { TextureMap
+                { Center
+                  0 0 0
+                  0
+                }
+                { Size
+                  1 1 1
+                  0
+                }
+                { Rotation
+                  0 0 0
+                  0
+                }
+                { Falloff
+                  2
+                  0 0.1 0
+                  0
+                }
+                RefObject "(none)"
+                Coordinates 1
+              }
+              Axis 2
+              TextureValue 0.80000001 0.2 0.1
+              { Func
+                "Crust"
+                0.40000001
+                0.5
+                0.30000001
+              }
+            }
+          }
+        }
+      }
+    }
+    Preview "Color"
+  }
+  Server "Scalar Layer"
+  { Tag
+    RealName "Scalar Layer"
+    Name "Scalar Layer (1)"
+    Coordinates 0 0
+    Mode 1
+    Selected 0
+    { Data
+      { Texture
+        { Texture
+          { TextureBlock
+            { Texture
+              { Procedural
+                "(-128)"
+                Channel 1954051186
+                { Opacity
+                  5
+                  0.40000001
+                  1
+                  { Envelope
+                    2
+                    Key 0 0 3 0 0 0 0 0 0
+                    Key 1 1 3 0 0 0 0 0 0
+                    Behaviors 1 1
+                  }
+                }
+                Enable 1
+                Negative 0
+              }
+              { TextureMap
+                { Center
+                  0 0 0
+                  0
+                }
+                { Size
+                  1 1 1
+                  0
+                }
+                { Rotation
+                  0 0 0
+                  3
+                  { Envelope
+                    2
+                    Key 0 0 3 0 0 0 0 0 0
+                    Key 1.5707964000000000926 1 3 0 0 0 0 0 0
+                    Behaviors 1 1
+                  }
+                  { Envelope
+                    2
+                    Key 0 0 3 0 0 0 0 0 0
+                    Key 0 1 3 0 0 0 0 0 0
+                    Behaviors 1 1
+                  }
+                  { Envelope
+                    2
+                    Key 0 0 3 0 0 0 0 0 0
+                    Key 0 1 3 0 0 0 0 0 0
+                    Behaviors 1 1
+                  }
+                }
+                { Falloff
+                  0
+                  0 0 0
+                  0
+                }
+                RefObject "(none)"
+                Coordinates 0
+              }
+              Axis 2
+              TextureValue 0.80000001
+              { Func
+                "Smoky1"
+                3
+                0
+                0.5
+                0
+              }
+            }
+            { Texture
+              { Gradient
+                "(-112)"
+                Channel 1954051186
+                { Opacity
+                  0
+                  1
+                  0
+                }
+                Enable 1
+                Negative 0
+              }
+              ParamName "Distance to Object"
+              ItemName "Camera"
+              GradStart 0
+              GradEnd 5
+              GradRepeat 0
+              KeyFloats 0 0 0 0 1 1 1 1 1 1
+              KeyInts 1 2
+            }
+          }
+        }
+      }
+    }
+    Preview "Scalar"
+  }
+  Server "Bump Layer"
+  { Tag
+    RealName "Bump Layer"
+    Name "Bump Layer (1)"
+    Coordinates 0 0
+    Mode 1
+    Selected 0
+    { Data
+      { Texture
+        { Texture
+          { TextureBlock
+            { Texture
+              { ImageMap
+                "(-128)"
+                Channel 1954051186
+                { Opacity
+                  0
+                  1
+                  0
+                }
+                Enable 0
+                Negative 1
+              }
+              { TextureMap
+                { Center
+                  0 0 0
+                  0
+                }
+                { Size
+                  1 1 1
+                  0
+                }
+                { Rotation
+                  0 0 0
+                  0
+                }
+                { Falloff
+                  0
+                  0 0 0
+                  0
+                }
+                RefObject "(none)"
+                Coordinates 0
+              }
+              Projection 0
+              Axis 2
+              { Image
+              }
+              WrapOptions 1 1
+              { WidthWrap
+                1
+                0
+              }
+              { HeightWrap
+                1
+                0
+              }
+              AntiAliasing 1 1
+              PixelBlending 1
+              { TextureAmplitude
+                2.5
+                0
+              }
+            }
+          }
+        }
+      }
+    }
+    Preview "Bump"
+  }
+}
+{ Connections
+  NodeName "Surface"
+  InputName "Material"
+  InputNodeName "Principled BSDF (1)"
+  InputOutputName "Material"
+  NodeName "Principled BSDF (1)"
+  InputName "Luminous Color"
+  InputNodeName "Color Layer (1)"
+  InputOutputName "Color"
+}
