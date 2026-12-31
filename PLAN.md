@@ -5839,12 +5839,28 @@ and the three gradient shapes. Cubic and spherical falloff, front projection and
 of a UV layer are from the format's known order, not told apart in a picture.
 
 - **Pattern settings** are named for LightWave's own patterns. The names come from the order
-  in `gcore.dll`, and their number fits what files hold; the names were not compared with
-  the panel. Honeycomb and plug-in patterns (`dented`, `puffyClouds`...) give the bare lines.
+  in `gcore.dll`, and their number fits what files hold. Grid's line thickness and Dots'
+  diameter were measured in renders (dots of 0.5 and 0.9 covered 18% and 62% of a face, by
+  the circle's area 20% and 64%); the others were not checked. Honeycomb and plug-in patterns (`dented`, `puffyClouds`...) give the bare lines.
 - **Tried on real files:** of 300 different layers in 374 scenes, 299 were read. The other
   has `1.#INF` as a key color in the file, and comes back as `unsupported`.
 - LightWave keeps an animated value as `<numbers> <count> { Envelope }`..., without the
-  VariantParameter block that nodes use. A camera as the reference object was dropped.
-- Layers can't be changed with a tool yet. Importing an edited graph does it: that is how
-  every layer above was made.
+  VariantParameter block that nodes use.
+
+**Changing them:** `lw_set_texture_layer`, `lw_add_texture_layer` and
+`lw_remove_texture_layer` edit the exported graph line by line, load it and compare every
+layer with what was meant. Tried live: every setting, all 13 patterns offered, a layer
+added under the others, removing one, and a render before and after.
+
+- **Indentation counts here too.** Layers written without it were skipped, and the surface
+  lost its wiring. The tools indent by depth.
+- **A reference object is lost on import**, whatever the text says (name, name with number,
+  or `RefObjectID`). So it can't be set, and a graph that has one is refused by all tools
+  that load through the server. `lw_set_node_input` on a material goes through the ring
+  and has no such check.
+- Layers are numbered in their header (`"(-128)"`, `"(-112)"`...), written anew each time.
+- Patterns are three-dimensional: a Grid on a box whose face lies in a grid line is all
+  line. Move the layer or change its size.
+- Animated values are refused, not edited. A new pattern name is taken only from the list,
+  because an unknown node type hung Layout and an unknown pattern was not risked.
 - `Color Layer` was missing from the list of node types `lw_add_node` offers.

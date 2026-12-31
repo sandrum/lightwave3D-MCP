@@ -8416,6 +8416,12 @@ def _node_envelope_context(surface, node, input_name):
 def _load_node_graph(surface, after):
     """Load the edited lines, export again and check nothing else moved.
     Returns (the lines LightWave now gives, None) or (None, error)."""
+    owner = next((line.strip().partition(" ")[2] for line in after
+                  if line.strip().startswith("RefObject ")
+                  and line.strip() not in ('RefObject "(none)"', 'RefObject ""')), None)
+    if owner:
+        return None, ("a texture layer of this surface has the reference object %s, which "
+                      "LightWave drops when a graph is loaded - not changed" % owner)
     _, why = _node_graph(surface, "import", "\n".join(after))
     if why:
         return None, why
@@ -9442,7 +9448,8 @@ def lw_get_node_values(node: str, surface: str = "CONNECTOR") -> str:
     gradient), on, blend, opacity (a fraction), inverted, and what its type has:
     image, projection, uv_map and wrap; pattern, value and settings; or input and
     keys. Rotation is in degrees here. `animated` holds the keys of animated values,
-    which override the plain ones. Layers can be read, not changed yet.
+    which override the plain ones. lw_set_texture_layer, lw_add_texture_layer and
+    lw_remove_texture_layer change them.
 
     Works by saving the surface's graph as ASCII and parsing the node's
     block - read-only, nothing is loaded back."""
@@ -9674,6 +9681,135 @@ def lw_set_node_input(node: str, input_name: str, value: Union[float, str, list]
         if simple is not None:
             return json.dumps(simple)
     return json.dumps(reply)
+
+
+def _same_layer(a, b):
+    """Whether two layers as shown by _public_layer are alike, but for rounding."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return set(a) == set(b) and all(_same_layer(a[name], b[name]) for name in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(map(_same_layer, a, b))
+    if _is_number(a) and _is_number(b):
+        return abs(a - b) <= 1e-4 * max(1.0, abs(a))
+    return a == b
+
+
+def _edit_layers(surface, node, picture, edit):
+    """Change a layer node: `edit(lines)` gives (the new lines, the layer's number or
+    None). `picture` is loaded first. Checks every layer after the load."""
+    if not _host_is_local():
+        return {"error": "this exchanges the node graph as a file, which needs LightWave on the "
+                         "same machine as the server"}
+    text, why = _node_graph(surface, "export")
+    if text is None:
+        return {"error": why}
+    lines = text.split("\n")
+    try:
+        new, number = edit(lines)
+        wanted = lw_mcp_nodevalues.layers(new, node)
+        if picture:
+            loaded = json.loads(lw_load_image(picture))
+            if "error" in loaded:
+                return loaded
+        new, why = _load_node_graph(surface, new)
+        if why:
+            return {"error": why}
+        held = lw_mcp_nodevalues.layers(new, node)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    wanted, held = ([_public_layer(layer, None) for layer in some or []]
+                    for some in (wanted, held))
+    result = {"surface": surface, "node": node, "layers": len(held)}
+    if number is not None and number < len(held):
+        result.update(layer=number, now=held[number])
+    if len(wanted) != len(held):
+        return {"error": "loaded, but the node now has %d layers, not %d" % (
+            len(held), len(wanted)), "read": held}
+    off = {}
+    for n, (a, b) in enumerate(zip(wanted, held)):
+        for name in sorted(set(a) | set(b)):
+            same = _same_layer(a.get(name), b.get(name))
+            if name == "image" and a.get(name) and b.get(name):
+                same = _same_path(a[name], b[name])
+            if not same:
+                off["layer %d %s" % (n, name)] = {"sent": a.get(name), "held": b.get(name)}
+    if off:
+        return {"error": "loaded, but LightWave did not keep everything", "different": off}
+    return {"result": result}
+
+
+def _layer_picture(settings):
+    """The picture to load for a layer's settings. Raises ValueError."""
+    if not isinstance(settings, dict):
+        raise ValueError("settings takes {name: value}, named as lw_get_node_values shows them")
+    picture = settings.get("image")
+    if picture and (not isinstance(picture, str) or not _is_abs_path(picture)):
+        raise ValueError('image takes the absolute path of a picture, or "" for none')
+    return picture
+
+
+@mcp.tool()
+def lw_set_texture_layer(node: str, layer: int, settings: dict,
+                         surface: str = "CONNECTOR") -> str:
+    """Change settings of one texture layer in a Color Layer, Scalar Layer or Bump
+    Layer node. `layer` is its number in lw_get_node_values' `layers`, 0 being the
+    lowest. Only the settings you name change, and they are named and written as
+    shown there:
+
+    - every layer: on, blend (normal, subtractive, difference, multiply, divide,
+      alpha, texture displacement, additive), opacity (a fraction), inverted;
+    - image: image (absolute path, "" for none), projection (planar, cylindrical,
+      spherical, cubic, front, uv), uv_map, wrap [width, height] (reset, repeat,
+      mirror, edge), wrap_amount, antialiasing (0 is off), pixel_blending, and
+      bump_amplitude in a Bump Layer;
+    - procedural: value (a color in a Color Layer, else a number), pattern
+      (Turbulence, Fractal Noise, fBm, Crumple, Crust, Dots, Grid, Brick, Honeycomb,
+      Bump Array, Wood, Smoky1, Smoky3) and settings ({name: number}, or all as a list);
+      a new pattern starts with usual settings;
+    - image and procedural: axis (x, y, z), position, size, rotation (degrees),
+      falloff {"shape": "linear x", "amount": [x, y, z]}, world_coordinates;
+    - gradient: input (such as "Previous Layer", "Incidence Angle", "Slope"),
+      input_item, start, end, and keys (the whole list).
+
+    An animated setting is refused. A reference object can't be set, and a surface with
+    one is not changed, since LightWave would drop it. Saves the surface's graph, edits it, loads it back
+    and compares every layer: anything LightWave didn't keep is an error that lists it.
+    Needs LightWave on this machine. Reopen an open Surface Editor to see it."""
+    try:
+        picture = _layer_picture(settings)
+        if not settings:
+            raise ValueError("no settings given")
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
+    return json.dumps(_edit_layers(surface, node, picture, lambda lines: (
+        lw_mcp_nodevalues.with_layer_changed(lines, node, layer, settings), layer)))
+
+
+@mcp.tool()
+def lw_add_texture_layer(node: str, type: str, settings: dict = None, at: int = None,
+                         surface: str = "CONNECTOR") -> str:
+    """Add a texture layer (`type`: image, procedural or gradient) to a Color Layer,
+    Scalar Layer or Bump Layer node, on top of the others or as number `at` (0 is the
+    lowest). `settings` are as for lw_set_texture_layer; the rest starts plain: normal
+    blend at 100%, size 1 m, a planar image along z, the pattern Turbulence, or a
+    gradient from black to white over the previous layer. The node comes from
+    lw_add_node ("Color Layer"...) and does nothing until lw_connect_nodes wires it."""
+    settings = {} if settings is None else settings
+    try:
+        picture = _layer_picture(settings)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
+    return json.dumps(_edit_layers(surface, node, picture, lambda lines: (
+        lw_mcp_nodevalues.with_layer_added(lines, node, type, settings, at))))
+
+
+@mcp.tool()
+def lw_remove_texture_layer(node: str, layer: int, surface: str = "CONNECTOR") -> str:
+    """Remove one texture layer from a Color Layer, Scalar Layer or Bump Layer node.
+    `layer` is its number in lw_get_node_values' `layers`; the ones above it move down
+    by one. There is no undo; to only hide it, set `on` to false."""
+    return json.dumps(_edit_layers(surface, node, None, lambda lines: (
+        lw_mcp_nodevalues.with_layer_removed(lines, node, layer), None)))
 
 
 @mcp.tool()
