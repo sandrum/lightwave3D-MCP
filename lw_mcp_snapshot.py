@@ -294,6 +294,46 @@ def use_point_caches(text, blocks, caches, meshes):
     return "\n".join(lines) + "\n"
 
 
+def _envelope_end(lines, start):
+    """The number of the line after the `{ Envelope` block that starts at or after
+    line `start`."""
+    depth = 0
+    for number in range(start, len(lines)):
+        word = lines[number].strip()
+        depth += word.startswith("{") - (word == "}")
+        if word == "}" and depth == 0:
+            return number + 1
+    return len(lines)
+
+
+def use_motions(text, blocks, motions):
+    """The scene with items moved by keys instead of by motion plug-ins. `motions`
+    maps an item id to [(time, its nine channel values)]: position, rotation in
+    radians and scale, relative to its parent. `blocks` is the scene's plug-in
+    blocks; the motion plug-ins of those items are switched off."""
+    lines = text.splitlines()
+    for block in reversed(blocks):          # from the end, so line numbers stay right
+        if block["item_id"] in motions and block["file_class"] == "ItemMotionHandler":
+            after = block["first_line"] + len(block["body"]) + 1
+            if after < len(lines) and lines[after].startswith("PluginEnabled "):
+                lines[after] = "PluginEnabled 0"
+            else:
+                lines.insert(after, "PluginEnabled 0")
+    for item, keys in motions.items():
+        start = next(n for n, line in enumerate(lines)
+                     if re.match(r"(Add\w+ |LoadObjectLayer \d+ )%s\b" % item, line))
+        first = lines.index("NumChannels 9", start) + 1
+        end, block = first, []
+        for channel in range(9):
+            end = _envelope_end(lines, end)
+            block += ["Channel %d" % channel, "{ Envelope", "  %d" % len(keys)]
+            block += ["  Key %.9g %.9g 3 0 0 0 0 0 0" % (values[channel], when)
+                      for when, values in keys]
+            block += ["  Behaviors 1 1", "}"]
+        lines[first:end] = block
+    return "\n".join(lines) + "\n"
+
+
 def ball_cloud(balls, room, ball):
     """The points of `room` balls: one per (position, radius) in `balls`, and the
     rest shrunk to nothing. `ball` is the points of one with radius 1."""

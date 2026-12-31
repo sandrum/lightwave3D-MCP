@@ -5252,8 +5252,9 @@ The command line renderer can't calculate cloth, soft or hard FX, so
   one; they now go to the object.
 
 Confirmed live: a cloth over a ball, a subdivided cloth under a moved, turned
-and scaled parent, and a soft body on a character with bones. HardFX uses the
-same route and was not tried. Particles: "Particles in snapshots".
+and scaled parent, a soft body on a character with bones, and a hard body. Particles:
+"Particles in snapshots". FX_Link and FX_MetaLink: "Hard bodies and FX_Link in
+snapshots".
 
 `bounce_percent` of a collision object is also how firmly it holds things out.
 A cloth with a 0.02 m offset on a ball whose top is at 0.90 m came to rest at:
@@ -5772,6 +5773,40 @@ Limits:
 - At most 1,000 balls a picture, evenly picked; the reply says so. For an animation the
   pick changes as the number alive changes, so single balls can seem to jump.
 - Reading takes about a second per frame. A 16 frame preview took 27 s.
-- `FX_Emitter` only. Particles attached with FX_Link or from other plug-ins were not tried.
+- `FX_Emitter` only. Particles from other plug-ins were not tried. Items linked to a
+  particle: "Hard bodies and FX_Link in snapshots".
 
 Tool: `lw_get_particles`.
+
+## Hard bodies and FX_Link in snapshots
+
+**Hard bodies** (`FX_Break`) already came out right, by the route cloth uses. A brick that
+fell on a collision plane was drawn tilted on the ground at frame 20, where Layout had it.
+
+**FX_Link** is a motion plug-in: it puts a whole item on one particle of an emitter. Its
+line is ` LINK <particle> <emitter id> ...`; applied without its panel it takes the first
+emitter and the next free particle number. `lwsn` ignores it, so the item was drawn at its
+keyed place. Now the item's nine channels are read from Layout at every frame drawn
+(`get_transform`, relative to the parent) and written into the render copy as linear keys,
+and all motion plug-ins of that item are switched off there. `FX_CLink` and `FX_Motion` go
+the same way, and so do lights and cameras. The reply lists the items as `fx_motions`.
+
+Confirmed live:
+
+- Without a parent, a linked box is exactly on its particle at every frame.
+- Under a moved, turned and scaled parent, Layout itself holds the item somewhat off its
+  particle. The snapshot has the box where Layout has it: its middle was within half a
+  pixel of the projected position at frames 10 and 25.
+- A linked light follows its particle in Layout; its light was not compared in a picture.
+  A linked camera was not tried.
+- `FX_CLink` on a child of a linked item, and `FX_Motion` with its defaults, moved nothing.
+
+**FX_MetaLink** on an object parented to a cloth follows the cloth (box and sheet both from
+1.2 m to -0.582 m by frame 20). Under a hard body it does nothing. It is exported and drawn
+like cloth now. **FX_HardLink** is treated the same way, but was never seen to do anything:
+parenting to the hard body was not enough, and what else it needs is unknown.
+
+**Do not change the number in FX_HardLink's second line.** It is a count, not an item id.
+268,435,456 there kept Layout busy for about 8 minutes on a load (20 million took 37 s in
+`lwsn`). While Layout is stuck like that the commands are held: a scene copy that was given up on then
+opens "Can't open scene file", because its folder is gone. OK closes it.

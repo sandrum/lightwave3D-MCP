@@ -3975,7 +3975,10 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
 
 # --- FX: ClothFX, SoftFX, HardFX, ParticleFX (PLAN.md "FX plug-ins") ---------
 
-_FX_DISPLACEMENTS = ("FX_MotionDrive", "FX_Distortion", "FX_Break")
+_FX_DISPLACEMENTS = ("FX_MotionDrive", "FX_Distortion", "FX_Break", "FX_HardLink",
+                     "FX_MetaLink", "FX_MetaLink_Morph")
+# Motion plug-ins that follow the simulation, such as an item sitting on a particle.
+_FX_MOTIONS = ("FX_Link", "FX_CLink", "FX_Motion")
 # A cloth on a ball sank into it at a collision bounce of 50% and rested on it
 # at 100%; the plug-in starts at 200%.
 _FIRM_BOUNCE = 100
@@ -11222,48 +11225,85 @@ def _picture_width_at(camera, point):
     return 2 * math.dist(where, point) * math.tan(view[0] / 2) or None
 
 
-def _particle_object(text, folder, frames, camera, timeout_seconds, only=None):
-    """Make an object of balls where Layout has the particles at each of `frames`.
-    Returns (mesh file, point cache file, {emitter: most alive at once}, note, None),
-    the files None if there are no particles, or five values ending with a reason.
-    The playhead is put back."""
+def _channel_values(name, before):
+    """An item's nine channel values at the current frame as Layout has it, or None.
+    Angles are kept within half a turn of `before`, the values one frame earlier."""
+    result = _query("get_transform", name).get("result") or {}
+    try:
+        values = [float(v) for key in ("position", "rotation", "scale") for v in result[key]]
+    except (KeyError, TypeError, ValueError):
+        return None
+    if len(values) != 9:
+        return None
+    for n in range(3, 6) if before else ():
+        values[n] -= 2 * math.pi * round((values[n] - before[n]) / (2 * math.pi))
+    return values
+
+
+def _read_fx_frames(text, frames, camera, timeout_seconds, only=None):
+    """What the renderer can't calculate, read from Layout at each of `frames`:
+    ({"alive": {emitter: most at once}, "share": most read of each emitter,
+    "seen": [[(position, size or None)] per frame], "width": of the picture at
+    their distance, "fps", "motions": as lw_mcp_snapshot.use_motions takes them,
+    "linked": the names of those items}, None) or (None, reason). The playhead is
+    put back."""
     emitters = _emitters(text, only)
-    if not emitters:
-        return None, None, {}, None, None
+    linked = list(dict.fromkeys(
+        block["item_id"] for block in _parse_scene_plugins(text)
+        if block["name"] in _FX_MOTIONS and block["enabled"] and block["item_id"]))
+    share = max(1, _PARTICLES_DRAWN // max(1, len(emitters)))
+    alive, seen, motions = {}, [], {item: [] for item in linked}
+    read = {"alive": alive, "share": share, "seen": seen, "width": None, "fps": None,
+            "motions": motions, "linked": []}
+    if not emitters and not linked:
+        return read, None
     timing = _timing()
     if timing is None:
-        return None, None, None, None, "could not read the scene timing"
+        return None, "could not read the scene timing"
+    read["fps"] = timing["fps"]
     sections = _scene_sections(text)
-    alive, seen = {}, []
-    share = max(1, _PARTICLES_DRAWN // len(emitters))
+    names = {item: _name_for_id(sections, item) for item in linked}
+    read["linked"] = list(names.values())
     deadline = time.monotonic() + timeout_seconds
     lw, width = _layout(), None
     try:
         for frame in frames:
             if time.monotonic() > deadline:
-                return None, None, None, None, (
-                    "reading the particles took longer than %d seconds, about one per frame - "
-                    "raise timeout_seconds or step" % timeout_seconds)
+                return None, (
+                    "reading the particles and linked items took longer than %d seconds, about "
+                    "one per frame - raise timeout_seconds or step" % timeout_seconds)
             lw.GoToFrame(frame)
+            for item, name in names.items():
+                values = _channel_values(name, motions[item] and motions[item][-1][1])
+                if values is None:
+                    return None, "could not read where %s is at frame %d" % (name, frame)
+                motions[item].append((frame / timing["fps"], values))
             here = []
             for item, sized in emitters:
                 result, why = _read_particles(item, share)
                 if why:
-                    return None, None, None, None, "could not read the particles: " + why
+                    return None, "could not read the particles: " + why
                 name = _name_for_id(sections, item)
                 alive[name] = max(alive.get(name, 0), result["alive"])
                 here += [(position, size if sized and size else None)
                          for position, size in zip(result["positions"], result["sizes"])]
             if here and width is None:
                 middle = [sum(p[axis] for p, _ in here) / len(here) for axis in range(3)]
-                width = _picture_width_at(camera, middle)
+                read["width"] = width = _picture_width_at(camera, middle)
             seen.append(here)
     finally:
         lw.GoToFrame(int(timing["frame"]))
-    room = max(map(len, seen))
+    return read, None
+
+
+def _particle_object(read, folder, frames):
+    """Make an object of balls from what _read_fx_frames found: (mesh file, point
+    cache file, note), all None if there are no particles."""
+    seen, alive, share = read["seen"], read["alive"], read["share"]
+    room = max(map(len, seen), default=0)
     if not room:
-        return None, None, alive, None, None
-    plain = (width or 5.0) * _PARTICLE_RADIUS
+        return None, None, None
+    plain = (read["width"] or 5.0) * _PARTICLE_RADIUS
     balls = [[(position, size or plain) for position, size in here] for here in seen]
     points, polygons = lw_mcp_lwo.shape("sphere", (2, 2, 2), 12 if room <= 200 else 8)
     shapes = [lw_mcp_snapshot.ball_cloud(here, room, points) for here in balls]
@@ -11275,14 +11315,14 @@ def _particle_object(text, folder, frames, camera, timeout_seconds, only=None):
              for n in range(room) for polygon in polygons],
             "particles", (1.0, 1.0, 1.0), 89.5))
     with open(cache, "wb") as handle:
-        handle.write(lw_mcp_snapshot.point_cache([frame / timing["fps"] for frame in frames],
+        handle.write(lw_mcp_snapshot.point_cache([frame / read["fps"] for frame in frames],
                                                  shapes))
     note = "drawn as plain white balls"
     if any(size is None for here in seen for _, size in here):
         note += ", %.3g m in radius where the emitter gives no size" % plain
     if any(count > share for count in alive.values()):
         note += "; only %d of each emitter's, evenly picked" % share
-    return mesh, cache, alive, note, None
+    return mesh, cache, note
 
 
 def _render_copy(folder, renderer, content, frames, camera, width, timeout_seconds, only=None):
@@ -11317,17 +11357,22 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
     if caches:
         text = lw_mcp_snapshot.use_point_caches(text, _parse_scene_plugins(text), caches,
                                                 meshes)
-    mesh, cache, particles, how, why = _particle_object(
-        text, folder, range(first, last + 1, step), info["camera"], timeout_seconds, only)
+    read, why = _read_fx_frames(text, range(first, last + 1, step), info["camera"],
+                                timeout_seconds, only)
     if why:
         return failed(why)
+    if read["motions"]:
+        text = lw_mcp_snapshot.use_motions(text, _parse_scene_plugins(text), read["motions"])
+    mesh, cache, how = _particle_object(read, folder, range(first, last + 1, step))
     edited, info, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera, copies, only)
     if why:
         return failed(why)
     if mesh:
         edited, _ = lw_mcp_snapshot.add_cached_object(edited, mesh, cache)
-    if particles:
-        info["particles"] = particles
+    if read["linked"]:
+        info["fx_motions"] = read["linked"]
+    if read["alive"]:
+        info["particles"] = read["alive"]
     if how:
         info["particles_note"] = how
     # The dynamic range limits come from the frame before, at first the current one.
@@ -11428,6 +11473,9 @@ def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
     as last calculated (run lw_calculate_fx first, or they are flat);
     `fx_shapes` lists them. The playhead moves while their shapes are read and
     is put back. Any that can't be drawn that way are in `not_shown`.
+
+    Items that FX_Link and its relatives move, such as a box on a particle, are
+    drawn where Layout has them (`fx_motions`).
 
     Particles of FX emitters are drawn as plain balls, whatever is meant to
     render them later; `particles` says how many are alive (for a range, the most
