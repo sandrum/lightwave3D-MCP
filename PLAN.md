@@ -3439,9 +3439,9 @@ logged but are no-ops: the panel's fog belongs to the Volume Integrator
 plug-in (the Volumetrics tab's "Volumetric" dropdown), whose settings
 aren't reachable through those commands. This also explains the
 original `FogColor` observation, and means the earlier note that
-`FogType 1` "correctly showed Linear" can't be reproduced. `lw_set_fog`
-is kept in `server.py` for reference but no longer registered as a
-tool; `lw_get_fog` is shipped, confirmed to follow hand changes.
+`FogType 1` "correctly showed Linear" can't be reproduced. `lw_get_fog`
+is shipped, confirmed to follow hand changes. `lw_set_fog` was withdrawn
+and is back with another way of writing: "Scene-wide settings".
 
 ## Per-object global illumination (ROADMAP3.md Known misses #3)
 
@@ -4848,8 +4848,8 @@ types. A wrong name does nothing.
 - Scene-wide envelopes also appeared in the scene file: `BackgroundColor`,
   `DynamicRangeMin`, `DynamicRangeLimit`, `FogMinDistance`, `FogMaxDistance`,
   `FogMinAmount`, `FogMaxAmount` and `RadiosityIntensity`. Which name made
-  which was not pinned down, and they are on no item, so `lw_set_envelope_key`
-  cannot key them.
+  which was not pinned down at first, and most turned out to do nothing: see
+  "Scene-wide settings".
 
 **Crash during this survey.** Layout crashed with the same fault as in "Crash
 after a write then a read". The ring had just handled `set_envelope_key` and
@@ -5698,3 +5698,45 @@ for 0.067 s): sound minus picture time was -0.01 to 0.07 s, so the right picture
 Correcting the sound towards the pictures instead, as first written, could leave them 0.1 s
 apart. In a hidden or covered browser window the pictures nearly stop while the sound goes
 on; measurements from there mean nothing.
+
+## Scene-wide settings
+
+`AddEnvelope` also takes names that belong to no item: `Background`, `MinimumFogDistance`,
+`MaximumFogDistance`, `MinimumFogAmount`, `MaximumFogAmount`, `RadiosityIntensity`,
+`DynamicRangeMin` and `DynamicRangeMax`. Each adds an envelope to the scene, and
+`RemoveEnvelope` takes it away. `RadiosityMultiplier`, `CausticIntensity`,
+`FGImageDissolve`, `GlowIntensity`, `GlowRadius` and `ColorSaturation` did nothing (not
+tried with their features switched on).
+
+**Most of these are leftovers.** Rendering edited scene copies with `lwsn`:
+
+| Scene line | Effect on the picture |
+| --- | --- |
+| `BackgroundColor` | none; the flat backdrop is `BackdropColor`, which turns black if given an envelope. `ZenithColor` ignores one |
+| `FogType`, `FogMaxDistance`, `FogColor` ... | none |
+| `RadiosityIntensity` | none, 0 and 5 look the same |
+| `DynamicRangeLimit` | works, also with an envelope, while `LimitDynamicRange 1` is there |
+
+The settings that count are inputs in two plug-in blocks every scene has:
+`Plugin VolumeIntegratorHandler 1 VolumeIntegrator` ("Fog Type", "Min Distance", "Max
+Distance", "Min Amount", "Max Amount", "Fog Color", "Use Backdrop Color") and `Plugin
+GlobalIlluminationHandler 1 MonteCarlo` ("Intensity"; the second MonteCarlo block did
+nothing). They have the format of surface node inputs, `Envelopes` block included.
+
+- Fog keyed from 20 m to 8 m, blue to green, and amount 0 to 0.5, and radiosity intensity
+  0 to 0.5: frames 0 and 30 were the same as renders with those plain values.
+- Written into a scene copy and loaded, Layout kept them, and `lw_get_fog` followed.
+- Fog needs `EnableVolumetric 1`, radiosity `RadiosityEnable0 1`.
+- The indentation of a value matters: a whole number written with less was ignored.
+- **The dynamic range limits come one rendered frame late**, and for the first frame from the
+  scene's current frame (seen in `lwsn`; Layout's own renders were not checked). Offline
+  renders now set the current frame to their first frame, so that one is right.
+- A load can drop a render buffer (`Reflection`) from the scene's list when no object is
+  in it. With an object loaded the list came through whole. That is Layout's own doing.
+
+Tools: `lw_set_fog`, `lw_set_scene_values`, `lw_get_scene_values`.
+
+**The channel tree.** `LWChannelInfo().nextGroup(None, None)` works and lists the groups at
+the top; the scene-wide envelopes are in the group `Global`. The crash in "LWChannelInfo
+crash" came from an item ID in place of the parent group. Tried once in the ring, and
+taken out again because the leftovers are not worth keying.

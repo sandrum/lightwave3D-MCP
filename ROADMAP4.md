@@ -148,7 +148,8 @@ motion file (`lw_get_curves`, `lw_set_curve`, PLAN.md "Animation curves"), so
 `SetTCB` isn't needed. Envelopes on light, camera and object settings are
 done (`lw_add_envelope`, `lw_remove_envelope`, `lw_set_envelope_key`,
 `lw_delete_envelope_key`, PLAN.md "Envelopes on settings" and "Envelope
-channel names"; scene-wide envelopes can't be keyed yet). Surface node inputs
+channel names"). Fog, radiosity intensity and the dynamic range limits can be
+animated too (`lw_set_fog`, `lw_set_scene_values`, PLAN.md "Scene-wide settings")). Surface node inputs
 can be animated too (`lw_set_node_envelope`, `lw_remove_node_envelope`, PLAN.md
 "Surface node envelopes"). Path alignment and
 splines are done (`lw_set_path_alignment`, `lw_set_spline`,
@@ -382,5 +383,5 @@ PLAN.md "Values of simple nodes".
 
 Render presets and buffer sets are done (category 1).
 
-What is left is smaller or less certain: keying scene-wide envelopes.
-Modeler stays paused.
+Scene-wide settings are done as far as LightWave allows: the backdrop colours
+cannot be animated. Nothing is left in this order. Modeler stays paused.

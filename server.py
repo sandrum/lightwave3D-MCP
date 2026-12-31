@@ -8229,6 +8229,24 @@ def _attr_blocks(lines, start, end):
             yield from _attr_blocks(lines, first, last)
 
 
+def _keys_problem(keys):
+    """What is wrong with a list of {frame, value, shape}, or None."""
+    if not isinstance(keys, list) or not keys:
+        return "keys must be a list of {frame, value, shape}"
+    for key in keys:
+        if not isinstance(key, dict) or set(key) - {"frame", "value", "shape"} \
+                or not _is_number(key.get("frame")) or "value" not in key:
+            return "each key needs a frame and a value, and may have a shape: %r" % (key,)
+        parts = key["value"] if isinstance(key["value"], list) else [key["value"]]
+        if not parts or not all(_is_number(p) for p in parts):
+            return "values must be numbers: %r" % (key["value"],)
+        if key.get("shape", "tcb") not in _NODE_KEY_SHAPES:
+            return "shape must be tcb, linear or stepped"
+    if len({float(k["frame"]) for k in keys}) != len(keys):
+        return "two keys are at the same frame"
+    return None
+
+
 def _find_node_input(lines, node, input_name):
     """Where one input's value and envelopes are in a saved node graph:
     {"kind", "block" (the outer Value block), "numbers" (line indexes of the
@@ -8255,12 +8273,17 @@ def _find_node_input(lines, node, input_name):
                              % (input_name, node))
         return {"kind": simple["type"], "stored": simple["value"], "curves": simple["curves"],
                 "simple": simple}
+    return _attr_value(lines, attr, "%s on %s" % (input_name, node))
+
+
+def _attr_value(lines, attr, label):
+    """The value and envelopes of one Attr block, as _find_node_input returns them."""
     block = next(((a, b) for a, b, header in _child_blocks(lines, *attr) if header == "{ Value"), None)
     kind = None
     if block is not None:
         kind = next((lines[i].strip().strip('"') for i in _own_lines(lines, *block)), None)
     if kind not in ("vparam", "vparam3"):
-        raise ValueError("%s on %s is not a value that can have an envelope" % (input_name, node))
+        raise ValueError("%s is not a value that can have an envelope" % label)
     found = {"kind": kind, "block": block, "span": None, "curves": []}
     for first, last, header in _child_blocks(lines, *block):
         if header == "{ Value":
@@ -8277,7 +8300,7 @@ def _find_node_input(lines, node, input_name):
                     found["curves"].append({"keys": keys,
                                             "behaviors": (int(behaviors[1]), int(behaviors[2]))})
     if "numbers" not in found:
-        raise ValueError("no stored value for input %s on %s" % (input_name, node))
+        raise ValueError("no stored value for input %s" % label)
     return found
 
 
@@ -8415,20 +8438,9 @@ def lw_set_node_envelope(node: str, input_name: str, keys: list = None,
         if behavior is not None and behavior not in _CURVE_BEHAVIORS:
             return json.dumps({"error": "behaviors are: %s" % ", ".join(_CURVE_BEHAVIORS)})
     if keys is not None:
-        if not isinstance(keys, list) or not keys:
-            return json.dumps({"error": "keys must be a list of {frame, value, shape}"})
-        for key in keys:
-            if not isinstance(key, dict) or set(key) - {"frame", "value", "shape"} \
-                    or not _is_number(key.get("frame")) or "value" not in key:
-                return json.dumps({"error": "each key needs a frame and a value, and may have "
-                                            "a shape: %r" % (key,)})
-            parts = key["value"] if isinstance(key["value"], list) else [key["value"]]
-            if not parts or not all(_is_number(p) for p in parts):
-                return json.dumps({"error": "values must be numbers: %r" % (key["value"],)})
-            if key.get("shape", "tcb") not in _NODE_KEY_SHAPES:
-                return json.dumps({"error": "shape must be tcb, linear or stepped"})
-        if len({float(k["frame"]) for k in keys}) != len(keys):
-            return json.dumps({"error": "two keys are at the same frame"})
+        why = _keys_problem(keys)
+        if why:
+            return json.dumps({"error": why})
     lines, found, fps, error = _node_envelope_context(surface, node, input_name)
     if error:
         return error
@@ -10188,15 +10200,8 @@ def lw_toggle_volumetrics() -> str:
     confirmed live to be a real argument-less TOGGLE. No way to read
     current state back, so this flips rather than sets.
 
-    Real precondition confirmed live for the whole Volumetrics panel,
-    including Fog (lw_set_fog): every field under this checkbox
-    (Fog Type, Fog Color, etc.) reads/shows as disabled/default until
-    this is checked - sending Fog settings before checking this has no
-    visible effect, confirmed live by sending FogType/FogColor before
-    enabling Volumetrics and seeing no change, then resending the exact
-    same values after enabling it and seeing FogType correctly update
-    to "Linear". Call this once before lw_set_fog if Volumetrics isn't
-    already enabled."""
+    Fog (lw_set_fog) is only rendered while this is on; lw_set_fog warns when
+    it is off."""
     try:
         _layout().EnableVolumetrics()
         return json.dumps({"result": "toggled EnableVolumetrics"})
@@ -10240,10 +10245,8 @@ def lw_get_fog() -> str:
     `color` ([r, g, b], 0-1), evaluated at the live playhead.
 
     Confirmed live to follow the Volumetrics panel: setting Fog Type to
-    Linear by hand read back as type 1. Read-only - there is no working
-    way to set fog from here: the Fog* commands are accepted but have no
-    effect in LightWave 2019, and a hand change in the panel logs no
-    command at all."""
+    Linear by hand read back as type 1. lw_set_fog changes it;
+    lw_get_scene_values shows its keys."""
     return json.dumps(_query("get_fog"))
 
 
@@ -10252,66 +10255,274 @@ def lw_get_fog() -> str:
 # confirmed live against lw_get_fog, both with and without "Use Legacy
 # Volumetrics". See PLAN.md "Fog commands have no effect". Kept for
 # reference; use lw_get_fog to read the fog and the UI to set it.
-def lw_set_fog(fog_type: int = None, min_distance: float = None, max_distance: float = None,
-               min_amount: float = None, max_amount: float = None, color: list = None) -> str:
-    """Set scene fog (Render Properties > Volumetrics > Fog Type/Min-Max
-    Distance/Min-Max Amount/Fog Color) (ROADMAP3.md item 4). `color` is
-    [r, g, b], 0.0-1.0. Requires "Enable Volumetrics" checked first (see
-    lw_toggle_volumetrics) - confirmed live that Fog settings sent
-    before enabling it have no visible effect, even though they're
-    accepted without error and logged in Cmd History.
+# Scene-wide settings that can be animated (PLAN.md "Scene-wide settings"). Fog and
+# the radiosity intensity belong to plug-ins the scene always has, and are inputs in
+# their settings; the dynamic range limits are lines of the scene.
+# name -> (plug-in block or None, input or scene line, lowest, highest)
+_VOLUMES = "VolumeIntegratorHandler 1 VolumeIntegrator"
+_SCENE_VALUES = {
+    "fog_type": (_VOLUMES, "Fog Type", 0, 4),
+    "fog_min_distance": (_VOLUMES, "Min Distance", 0, None),
+    "fog_max_distance": (_VOLUMES, "Max Distance", 0, None),
+    "fog_min_amount": (_VOLUMES, "Min Amount", 0, 1),
+    "fog_max_amount": (_VOLUMES, "Max Amount", 0, 1),
+    "fog_color": (_VOLUMES, "Fog Color", 0, None),
+    "fog_use_backdrop_color": (_VOLUMES, "Use Backdrop Color", 0, 1),
+    "radiosity_intensity": ("GlobalIlluminationHandler 1 MonteCarlo", "Intensity", 0, None),
+    "dynamic_range_min": (None, "DynamicRangeMin", 0, None),
+    "dynamic_range_max": (None, "DynamicRangeLimit", 0, None),
+}
+_FOG_TYPES = ("off", "linear", "nonlinear1", "nonlinear2", "realistic")
+_SCENE_CHOICES = ("fog_type", "fog_use_backdrop_color")      # whole numbers, no envelope
 
-    `fog_type` confirmed live and its enum mapping confirmed by
-    selecting the matching UI dropdown entry after sending it:
-    `fog_type=1` correctly showed "Linear" in the dropdown (0 is
-    presumably "Off", matching the dropdown's default/unset state, but
-    that specific value was never explicitly sent and confirmed - the
-    dropdown also lists "Nonlinear 1"/"Nonlinear 2"/"Realistic", whose
-    numeric values were not tested). `min_distance`/`max_distance`/
-    `min_amount`/`max_amount` (FogMinDistance/FogMaxDistance/
-    FogMinAmount/FogMaxAmount) were NOT independently tested live -
-    same confirmed-`*args` signature shape as every other command in
-    this survey, shipped by pattern-confidence, not verified. After
-    sending, the fog is read back (lw_get_fog) and returned as `state`,
-    so each of these can now be checked against what LightWave holds.
 
-    `color` (FogColor) has a real, unresolved gap: sent successfully
-    (logged cleanly in Cmd History, no error) both before AND after
-    enabling Volumetrics, but the Fog Color swatch never visibly updated
-    from its default white (255/255/255) in either case, unlike
-    BackdropColor/SkyColor/FogType, which all updated correctly under
-    the same connector. Left shipped rather than removed, since the
-    command is accepted without error and the failure mode is
-    ambiguous (could be a UI redraw lag rather than a real no-op,
-    similar to FogType's own initial-looking staleness that turned out
-    to just need a UI interaction to redraw) - but treat this
-    specifically as unconfirmed, not working, until verified further."""
-    lw = _layout()
-    sent = []
-    try:
-        if fog_type is not None:
-            lw.FogType(fog_type)
-            sent.append("FogType")
-        if min_distance is not None:
-            lw.FogMinDistance(min_distance)
-            sent.append("FogMinDistance")
-        if max_distance is not None:
-            lw.FogMaxDistance(max_distance)
-            sent.append("FogMaxDistance")
-        if min_amount is not None:
-            lw.FogMinAmount(min_amount)
-            sent.append("FogMinAmount")
-        if max_amount is not None:
-            lw.FogMaxAmount(max_amount)
-            sent.append("FogMaxAmount")
-        if color is not None:
-            lw.FogColor(*color)
-            sent.append("FogColor")
-    except Exception as exc:  # noqa: BLE001
-        return json.dumps({"error": str(exc), "sent": sent})
-    time.sleep(0.3)
-    state = _query("get_fog")
-    return json.dumps({"sent": sent, "state": state.get("result", state)})
+def _scene_value_place(lines, name):
+    """Where one of _SCENE_VALUES is in a scene's lines, as _attr_value returns it;
+    kind "int" and "line" have "at", the line that holds the value."""
+    plugin, label = _SCENE_VALUES[name][:2]
+    if plugin is None:
+        at = next((i for i, line in enumerate(lines) if line.split(" ")[0] == label), None)
+        if at is None:
+            raise ValueError("the scene has no %s" % label)
+        found = {"kind": "line", "at": at, "end": at, "curves": []}
+        if lines[at].endswith("(envelope)"):
+            found["end"] = _block_end(lines, at + 1)
+            rows = [line.split() for line in lines[at + 2:found["end"]]]
+            found["curves"] = [{"keys": [{"value": float(r[1]), "time": float(r[2]),
+                                          "shape": int(r[3])} for r in rows if r[0] == "Key"],
+                                "behaviors": next((int(r[1]), int(r[2])) for r in rows
+                                                  if r[0] == "Behaviors")}]
+        else:
+            found["stored"] = [float(lines[at].split()[1])]
+        return found
+    start = next((i for i, line in enumerate(lines) if line == "Plugin " + plugin), None)
+    if start is None:
+        raise ValueError("the scene has no %s settings" % plugin.split()[-1])
+    end = lines.index("EndPlugin", start)
+    attr = next(((a, b) for a, b in _attr_blocks(lines, start, end)
+                 if any(lines[i].strip() == 'Name "%s"' % label for i in _own_lines(lines, a, b))),
+                None)
+    if attr is None:
+        raise ValueError("%s has no %s" % (plugin.split()[-1], label))
+    if name in _SCENE_CHOICES:
+        block = next((a for a, _, header in _child_blocks(lines, *attr) if header == "{ Value"), None)
+        if block is None or lines[block + 1].strip() != '"int"':
+            raise ValueError("%s is not stored as expected" % label)
+        return {"kind": "int", "at": block + 2, "stored": [int(lines[block + 2])], "curves": []}
+    return _attr_value(lines, attr, label)
+
+
+def _scene_value(lines, name, fps):
+    """A setting as the tools report it: a number, [r, g, b], or {"keys": [...]}."""
+    found = _scene_value_place(lines, name)
+    curves = found["curves"]
+
+    def plain(parts):
+        return list(parts) if len(parts) > 1 else parts[0]
+    if not curves:
+        value = plain(found["stored"])
+        return _FOG_TYPES[value] if name == "fog_type" else \
+            bool(value) if name in _SCENE_CHOICES else value
+    names = {code: shape for shape, code in _NODE_KEY_SHAPES.items()}
+    if len({tuple(key["time"] for key in curve["keys"]) for curve in curves}) > 1:
+        return {"curves": curves}            # the parts of a colour were keyed apart by hand
+    return {"keys": [{"frame": round(keys[0]["time"] * fps, 4),
+                      "value": plain([key["value"] for key in keys]),
+                      "shape": names.get(keys[0]["shape"], keys[0]["shape"])}
+                     for keys in zip(*(curve["keys"] for curve in curves))]}
+
+
+def _scene_value_problem(name, value):
+    """What is wrong with a new value, or None."""
+    low, high = _SCENE_VALUES[name][2:]
+    if name in _SCENE_CHOICES:
+        if name == "fog_type" and value not in _FOG_TYPES:
+            return "type must be one of: " + ", ".join(_FOG_TYPES)
+        return None if name == "fog_type" or isinstance(value, bool) else "%s must be true or false" % name
+    keyed = isinstance(value, list) and any(isinstance(part, dict) for part in value)
+    if keyed:
+        why = _keys_problem(value)
+        if why:
+            return "%s: %s" % (name, why)
+    size = 3 if name == "fog_color" else 1
+    for one in ([key["value"] for key in value] if keyed else [value]):
+        parts = one if isinstance(one, list) else [one]
+        if isinstance(one, list) != (size == 3) or len(parts) != size \
+                or not all(_is_number(part) for part in parts):
+            return "%s takes %s, or a list of keys {frame, value, shape}" % (
+                name, "[r, g, b]" if size == 3 else "a number")
+        if any(part < low or (high is not None and part > high) for part in parts):
+            return "%s must be %s" % (name, "%s or more" % low if high is None
+                                      else "from %s to %s" % (low, high))
+    return None
+
+
+def _with_scene_value(lines, name, value, fps):
+    """The scene's lines with one setting changed. A plain value removes the keys."""
+    found = _scene_value_place(lines, name)
+    if found["kind"] == "int":
+        at, lines = found["at"], list(lines)
+        number = _FOG_TYPES.index(value) if name == "fog_type" else int(value)
+        lines[at] = lines[at][:len(lines[at]) - len(lines[at].lstrip())] + str(number)
+        return lines
+    keyed = isinstance(value, list) and isinstance(value[0], dict)
+    ordered = sorted(value, key=lambda key: float(key["frame"])) if keyed else []
+    rows = [key["value"] if isinstance(key["value"], list) else [key["value"]] for key in ordered]
+    curves = [{"behaviors": (1, 1),
+               "keys": [{"value": float(part), "time": float(key["frame"]) / fps,
+                         "shape": _NODE_KEY_SHAPES[key.get("shape", "tcb")]}
+                        for key, part in zip(ordered, parts)]} for parts in zip(*rows)]
+    if found["kind"] != "line":
+        return _with_envelopes(lines, found, curves,
+                               rows[0] if keyed else value if isinstance(value, list) else [value])
+    label = _SCENE_VALUES[name][1]
+    if keyed:
+        new = [label + " (envelope)", "{ Envelope", "  %d" % len(ordered)]
+        new += ["  Key %r %r %d 0 0 0 0 0 0" % (key["value"], key["time"], key["shape"])
+                for key in curves[0]["keys"]]
+        new += ["  Behaviors 1 1", "}"]
+    else:
+        new = ["%s %r" % (label, value)]
+    return lines[:found["at"]] + new + lines[found["end"] + 1:]
+
+
+def _same_scene_value(wanted, got):
+    """Whether a value read back is the one asked for."""
+    if isinstance(wanted, (str, bool)):
+        return wanted == got
+    if isinstance(wanted, list) and wanted and isinstance(wanted[0], dict):
+        keys = got.get("keys") if isinstance(got, dict) else None
+        ordered = sorted(wanted, key=lambda key: float(key["frame"]))
+        return bool(keys) and len(keys) == len(ordered) and all(
+            abs(a["frame"] - b["frame"]) < 0.01 and a.get("shape", "tcb") == b["shape"]
+            and _same_scene_value(a["value"], b["value"]) for a, b in zip(ordered, keys))
+    if isinstance(got, dict) or isinstance(wanted, list) != isinstance(got, list):
+        return False
+    pairs = zip(wanted, got) if isinstance(wanted, list) else [(wanted, got)]
+    return all(abs(a - b) <= 1e-5 * max(1.0, abs(a)) for a, b in pairs)
+
+
+def _change_scene_values(changes):
+    """Write settings {name: value or keys} into the scene, all with one reload."""
+    if not changes:
+        return json.dumps({"error": "give at least one setting"})
+    for name, value in changes.items():
+        why = _scene_value_problem(name, value)
+        if why:
+            return json.dumps({"error": why})
+    if not _host_is_local():
+        return json.dumps({"error": "this edits a scene copy and loads it, which needs "
+                                    "LightWave on the same machine as the server"})
+
+    def edit(text):
+        ending = "\r\n" if "\r\n" in text else "\n"
+        lines, fps = text.split(ending), lw_mcp_scenefile.frames_per_second(text) or 30.0
+        try:
+            if all(_same_scene_value(value, _scene_value(lines, name, fps))
+                   for name, value in changes.items()):
+                return None, {"result": {"changed": False, "note": "already so; nothing was loaded"}}
+            for name, value in changes.items():
+                lines = _with_scene_value(lines, name, value, fps)
+        except (ValueError, IndexError, StopIteration) as exc:
+            return None, {"error": "nothing was changed: %s" % exc}
+        return ending.join(lines), None
+
+    stopped, warning = _reload_edited_copy(edit)
+    if stopped is not None:
+        return json.dumps(stopped)
+    values, switches, why = _read_scene_values()
+    if why:
+        return json.dumps({"error": "loaded, but could not read it back: %s" % why})
+    now = {name: values.get(name) for name in changes}
+    wrong = sorted(name for name in changes if not _same_scene_value(changes[name], now[name]))
+    if wrong:
+        return json.dumps({"error": "loaded, but read back differently: " + ", ".join(wrong),
+                           "read_back": now, "warning": warning})
+    notes = []
+    if any(name.startswith("fog_") for name in changes):
+        if not switches["volumetrics"]:
+            notes.append("fog does not show: Enable Volumetrics is off (lw_toggle_volumetrics)")
+        elif values.get("fog_type") == "off":
+            notes.append("fog does not show: its type is off")
+    if "radiosity_intensity" in changes and not switches["global_illumination"]:
+        notes.append("the radiosity intensity does nothing while global illumination is off "
+                     "(lw_toggle_global_illumination)")
+    if any(name.startswith("dynamic_range") for name in changes) and not switches["limit_dynamic_range"]:
+        notes.append("the limits do nothing while limit_dynamic_range is off (lw_set_render_flag)")
+    result = {"changed": True, "values": now, "warning": warning}
+    if notes:
+        result["not_visible"] = notes
+    return json.dumps({"result": result})
+
+
+def _read_scene_values():
+    """({name: value}, {switch: on}, None) from a saved copy, or (None, None, reason)."""
+    text, why = _scene_text()
+    if text is None:
+        return None, None, why
+    lines, fps = text.splitlines(), lw_mcp_scenefile.frames_per_second(text) or 30.0
+    values = {}
+    for name in _SCENE_VALUES:
+        try:
+            values[name] = _scene_value(lines, name, fps)
+        except (ValueError, IndexError, StopIteration):
+            pass                                  # not in this scene
+    return values, {"volumetrics": "EnableVolumetric 1" in lines,
+                    "global_illumination": "RadiosityEnable0 1" in lines,
+                    "limit_dynamic_range": "LimitDynamicRange 1" in lines}, None
+
+
+@mcp.tool()
+def lw_get_scene_values() -> str:
+    """Read the scene-wide settings that can be animated: fog, radiosity
+    intensity and the dynamic range limits, each as its value or its `keys`,
+    and whether the switches they need are on. From a saved scene copy."""
+    values, switches, why = _read_scene_values()
+    if why:
+        return json.dumps({"error": why})
+    return json.dumps({"result": {"values": values, "switches": switches}})
+
+
+@mcp.tool()
+def lw_set_fog(type: str = None, min_distance: Union[float, list] = None,
+               max_distance: Union[float, list] = None, min_amount: Union[float, list] = None,
+               max_amount: Union[float, list] = None, color: list = None,
+               use_backdrop_color: bool = None) -> str:
+    """Set or animate the scene's fog (Render Properties > Volumetrics). `type`
+    is off, linear, nonlinear1, nonlinear2 or realistic. Fog goes from
+    `min_amount` at `min_distance` to `max_amount` at `max_distance` (metres from
+    the camera; amounts 0-1). `color` is [r, g, b], 0-1. Leave out what should stay.
+
+    To animate a distance, amount or the color, give a list of keys instead:
+    [{"frame": 0, "value": 20}, {"frame": 30, "value": 5, "shape": "linear"}]
+    (shape tcb, linear or stepped). They replace its keys; a plain value removes
+    them. Needs Enable Volumetrics on; `not_visible` says so if it is off.
+
+    LightWave has no working command for this, so it reloads the scene from an
+    edited copy, like lw_set_plugin_settings: unsaved work is kept, but the
+    scene's filename becomes a deleted temporary copy (use lw_save_scene_as) and
+    the undo history is lost. Give all changes in one call: one reload."""
+    given = {"fog_type": type, "fog_min_distance": min_distance, "fog_max_distance": max_distance,
+             "fog_min_amount": min_amount, "fog_max_amount": max_amount, "fog_color": color,
+             "fog_use_backdrop_color": use_backdrop_color}
+    return _change_scene_values({name: v for name, v in given.items() if v is not None})
+
+
+@mcp.tool()
+def lw_set_scene_values(radiosity_intensity: Union[float, list] = None,
+                        dynamic_range_min: Union[float, list] = None,
+                        dynamic_range_max: Union[float, list] = None) -> str:
+    """Set or animate the radiosity intensity (1 = 100%) and the dynamic range
+    limits. Each is a number or a list of keys, as in lw_set_fog, and like it
+    this reloads the scene from an edited copy. For limits that do not change
+    over time use lw_set_global_render_settings, which needs no reload.
+
+    LightWave applies animated dynamic range limits one rendered frame late.
+    The backdrop colours cannot be animated: LightWave 2019 ignores the
+    envelope it accepts for them."""
+    given = {"radiosity_intensity": radiosity_intensity, "dynamic_range_min": dynamic_range_min,
+             "dynamic_range_max": dynamic_range_max}
+    return _change_scene_values({name: v for name, v in given.items() if v is not None})
 
 
 @mcp.tool()
@@ -10969,6 +11180,8 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
     edited, info, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera, copies, only)
     if why:
         return failed(why)
+    # The dynamic range limits come from the frame before, at first the current one.
+    edited = re.sub(r"(?m)^CurrentFrame .*$", "CurrentFrame %d" % first, edited)
     scene = os.path.join(folder, "scene.lws")
     with open(scene, "w", encoding="utf-8") as handle:
         handle.write(edited)

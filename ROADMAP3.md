@@ -465,8 +465,8 @@ re-discovering them from scratch.
    LightWave 2019 (confirmed live against the new `lw_get_fog`
    reader, with and without "Use Legacy Volumetrics"). The panel's fog
    belongs to the Volume Integrator plug-in and logs no command when
-   changed by hand. `lw_set_fog` was withdrawn; `lw_get_fog` reads the
-   fog. See `PLAN.md` "Fog commands have no effect".
+   changed by hand. `lw_set_fog` was withdrawn (it is back since, by another
+   route: PLAN.md "Scene-wide settings"); `lw_get_fog` reads the fog. See `PLAN.md` "Fog commands have no effect".
 3. **`ObjGIRadiosityTolerance`'s precondition - RESOLVED.** It's a
    per-object setting: "Monte Carlo Interpolated" is an option of the
    object's own Global Illumination Mode (Object Properties > Global

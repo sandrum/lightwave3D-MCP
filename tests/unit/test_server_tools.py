@@ -22,14 +22,12 @@ def reply(result_json):
 
 # --- registration ---------------------------------------------------------
 
-def test_every_tool_function_is_registered_except_the_withdrawn_ones(server):
+def test_every_tool_function_is_registered(server):
     registered = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
     defined = {name for name, obj in vars(server).items()
                if inspect.isfunction(obj) and obj.__module__ == "server"
                and (name.startswith("lw_") or name.startswith("modeler_"))}
-    # lw_set_fog is kept for reference but withdrawn: the Fog* commands are
-    # no-ops in LightWave 2019 (PLAN.md "Fog commands have no effect").
-    assert defined - registered == {"lw_set_fog"}
+    assert defined == registered
 
 
 def test_no_tool_advertises_an_output_schema(server):

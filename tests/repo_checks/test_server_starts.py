@@ -34,4 +34,3 @@ def test_server_starts_and_lists_its_tools():
     assert name == "lightwave"
     for expected in ("lw_ping", "lw_get_scene_info", "lw_connect_nodes", "lw_set_node_key"):
         assert expected in tools
-    assert "lw_set_fog" not in tools  # withdrawn - see PLAN.md

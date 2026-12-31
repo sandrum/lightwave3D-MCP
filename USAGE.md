@@ -269,7 +269,10 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_toggle_gradient_backdrop()` | Flip "Gradient Backdrop". |
 | `lw_toggle_volumetrics()` | Flip the scene's "Enable Volumetrics" (Fog panel gate). |
 | `lw_toggle_volumetric_lights()` | Flip the scene-wide "Enable Volumetric Lights". |
-| `lw_get_fog()` | Read the scene fog: type, distance range, amount range, and color. (Fog can't be *set* from here - see below.) |
+| `lw_get_fog()` | Read the scene fog: type, distance range, amount range, and color. |
+| `lw_set_fog(type=, min_distance=, max_distance=, min_amount=, max_amount=, color=, use_backdrop_color=)` | Set the fog, or animate it by giving a list of keys for a distance, an amount or the color. Reloads the scene from an edited copy. |
+| `lw_set_scene_values(radiosity_intensity=, dynamic_range_min=, dynamic_range_max=)` | Set or animate the radiosity intensity and the dynamic range limits. Reloads the scene like `lw_set_fog`. |
+| `lw_get_scene_values()` | Read fog, radiosity intensity and dynamic range limits with their keys, and whether the switches they need are on. |
 
 **Animation**
 
@@ -951,16 +954,9 @@ this is distilled from.
   **not** reliable proof a command takes an argument; the arg-count
   test is.
 
-  **Fog is read-only.** The `Fog*` commands (`FogType`,
-  `FogMinDistance`, `FogMaxDistance`, `FogMinAmount`, `FogMaxAmount`,
-  `FogColor`) are accepted and logged in Cmd History but change
-  nothing in LightWave 2019 - confirmed live with Volumetrics enabled,
-  both with and without "Use Legacy Volumetrics". The panel's fog
-  belongs to the Volume Integrator plug-in, and changing it by hand
-  logs no command at all. `lw_get_fog()` reads it correctly (it
-  followed a hand change to Linear), so the former `lw_set_fog` was
-  withdrawn rather than left reporting "sent" for changes that never
-  happen. See `PLAN.md` "Fog commands have no effect".
+  **Fog.** The `Fog*` commands change nothing in LightWave 2019: the panel's fog
+  belongs to the Volume Integrator plug-in. `lw_set_fog` writes that plug-in's settings
+  by reloading the scene from an edited copy. See `PLAN.md` "Scene-wide settings".
 - **Bones by name** - the tools that read or set a transform, keys, curves, envelopes
   and motion options take a bone's name or its id. If bones of different objects share
   the name, the answer lists their ids. Other tools take a bone only by id.
