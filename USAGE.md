@@ -167,7 +167,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 
 | Tool | Description |
 | --- | --- |
-| `lw_get_camera_info(name=)` | Get resolution, focal length, f-stop, FOV, and shutter properties. |
+| `lw_get_camera_info(name=)` | Get resolution, focal length, f-stop, field of view (degrees), and shutter properties. |
 | `lw_set_camera(camera, zoom_factor=, f_stop=, aperture_height=, shutter_open=, shutter_efficiency=, rolling_shutter=)` | Set a camera's zoom, DOF, and motion-blur shutter properties. |
 | `lw_set_camera_resolution(width, height)` | Set the scene's render resolution. |
 

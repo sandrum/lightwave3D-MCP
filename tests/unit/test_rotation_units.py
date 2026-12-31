@@ -84,11 +84,16 @@ def test_bone_rest_rotations_read_in_degrees(server, fake_query):
     assert out["bones"][1]["rest_rotation_error"] == "unreadable"
 
 
-def test_the_diaphragm_rotation_reads_in_degrees(server, fake_query):
+def test_camera_angles_read_in_degrees(server, fake_query):
     fake_query.replies["get_camera_properties"] = {"result": {
-        "diaphragm": [5, math.radians(20)], "fov_angles": [0.8, 0.6]}}
+        "diaphragm": [5, math.radians(20)], "fov_angles": rad(45, 30), "zoom_factor": 3.2}}
     out = reply(server.lw_get_camera_properties("Camera"))["result"]
-    assert out == {"diaphragm": [5, 20], "fov_angles": [0.8, 0.6]}
+    assert out == {"diaphragm": [5, 20], "fov_angles": [45, 30], "fov_unit": "degrees", "zoom_factor": 3.2}
+    fake_query.replies["get_camera_info"] = {"result": {"fov_angles_h_v": rad(45, 30), "f_stop": 4.0}}
+    assert reply(server.lw_get_camera_info())["result"] == {
+        "fov_angles_h_v": [45, 30], "fov_unit": "degrees", "f_stop": 4.0}
+    fake_query.replies["get_camera_info"] = {"result": {"error": "camera not found: X"}}
+    assert reply(server.lw_get_camera_info("X")) == {"result": {"error": "camera not found: X"}}
     fake_query.replies["get_camera_properties"] = {"result": {"diaphragm_error": "no"}}
     assert reply(server.lw_get_camera_properties("Camera"))["result"] == {"diaphragm_error": "no"}
 

@@ -8814,10 +8814,21 @@ def lw_remove_from_selection(item: str) -> str:
         return json.dumps({"error": str(exc)})
 
 
+def _camera_in_degrees(result):
+    """A camera reply with its angles in degrees."""
+    out = _in_degrees(result, "fov_angles", "fov_angles_h_v")
+    if "fov_angles" in result or "fov_angles_h_v" in result:
+        out["fov_unit"] = "degrees"
+    diaphragm = result.get("diaphragm")
+    if isinstance(diaphragm, list) and len(diaphragm) == 2:
+        out["diaphragm"] = [diaphragm[0], _degrees(diaphragm[1])]
+    return out
+
+
 @mcp.tool()
 def lw_get_camera_info(name: str = "Camera") -> str:
-    """Get a camera's resolution, focal length, f-stop, field of view,
-    zoom factor, shutter open time, shutter efficiency, and rolling
+    """Get a camera's resolution, focal length, f-stop, field of view
+    (`fov_angles_h_v`, horizontal and vertical, in degrees), zoom factor, shutter open time, shutter efficiency, and rolling
     shutter skew. Animatable values (focal length, f-stop, fov, zoom,
     and the shutter fields) are evaluated at LightWave's actual live
     playhead position (ROADMAP.md's long-standing "querying current
@@ -8829,7 +8840,7 @@ def lw_get_camera_info(name: str = "Camera") -> str:
     docs the way the other fields were - if one is missing from a
     response, look for a "<field>_error" key instead; it degrades
     gracefully rather than breaking the whole query."""
-    return json.dumps(_query("get_camera_info", name))
+    return _reply_in_degrees(_query("get_camera_info", name), _camera_in_degrees)
 
 
 @mcp.tool()
@@ -9666,19 +9677,15 @@ def lw_get_camera_properties(name: str = "Camera") -> str:
     """Read a camera's properties through LWCameraInfo: `zoom_factor`,
     `focal_length`, `focal_distance`, `f_stop`, `blur_length`, `flags`
     (stereo, limited_region, depth_of_field, particle_blur, field...),
-    `resolution`, `pixel_aspect`, `film_size`, `fov_angles`,
+    `resolution`, `pixel_aspect`, `film_size`,
+    `fov_angles` [horizontal, vertical] in degrees,
     `eye_separation`, `region_limits`, `motion_blur_mode`,
     `motion_blur_passes`, `field_rendering`, `noise_sampler`,
     `antialiasing`, `oversampling`, `diaphragm` [sides, rotation in degrees],
     `convergence_point`, `using_convergence_point`, `convergence_toe_in` and
     the shutter values. Animatable values are read at the playhead; a field
     that fails comes back as `<field>_error`. Read-only. Confirmed live."""
-    def convert(result):
-        diaphragm = result.get("diaphragm")
-        if not isinstance(diaphragm, list) or len(diaphragm) != 2:
-            return result
-        return dict(result, diaphragm=[diaphragm[0], _degrees(diaphragm[1])])
-    return _reply_in_degrees(_query("get_camera_properties", name), convert)
+    return _reply_in_degrees(_query("get_camera_properties", name), _camera_in_degrees)
 
 
 @mcp.tool()

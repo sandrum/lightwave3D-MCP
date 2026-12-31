@@ -5183,14 +5183,16 @@ Rotations were set in degrees and read back in the SDK's radians. The read
 tools now convert, and say so with `rotation_unit` (or `unit` on a channel):
 `lw_get_transform`, `lw_get_motion_options` (offset, limits, pivot),
 `lw_get_channels` (Rotation.H/P/B), `lw_get_bones` and `lw_add_bone` (rest
-rotation), and the diaphragm rotation in `lw_get_camera_properties`.
+rotation), and the diaphragm rotation in `lw_get_camera_properties`. The field of
+view in both camera reads followed (`fov_unit`); 45.24 degrees for a 24 mm lens
+on 20 mm film is what the lens formula gives.
 
 - The conversion is in `server.py`; the ring still sends radians, so it needs
   no reload, and baking and the write tools' checks use its numbers as before.
 - Values are rounded to four decimals: the SDK's are single precision, so 45
   arrives as 45.0000013.
 - Still radians: angles that are also set in radians (dynamics settings,
-  envelope keys such as ConeAngle), and `fov_angles` in the camera read.
+  envelope keys such as ConeAngle).
   (`cone_angles` followed later, see "Backdrop warning and cone angles".)
 
 Confirmed live on temporary items: a rotation of 10, -20, -780, its keys, a
