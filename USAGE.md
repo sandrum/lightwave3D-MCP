@@ -32,6 +32,8 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_export_object(item, filename, format=, overwrite=)` | Export one object as LWO copy, LWO2, transformed LWO, OBJ or transformed OBJ; checks the file appeared. |
 | `lw_set_obj_export_scale(scale)` | Set the scale applied to OBJ exports. |
 | `lw_toggle_obj_export_option(option)` | Flip one OBJ export option (write normals, merge points, ...). |
+| `lw_get_scene_file_items(filename)` | List the objects, lights and cameras in a scene file without opening it, and any files LightWave would not find. |
+| `lw_load_from_scene(filename, items=, kinds=, attended=, timeout_seconds=)` | Add items from another scene to the open one, with motion, bones and settings. Pick by name, id or kind, or take everything. Items bring their children and parents. The open scene's settings and the Content Directory stay as they are. Older scene formats and missing files make Layout ask a question, so those need `attended=true` and someone to click No. |
 | `lw_load_scene(filename)` | Load a scene file, replacing the current scene. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |
@@ -415,8 +417,8 @@ this is distilled from.
   (then `AutoConfirm 1` answers Layout's prompt and is switched back). OBJ
   paths must not contain spaces. `lw_revert_scene` refuses a scene that is
   outside the Content Directory (Layout would ask to change it).
-  Not wrapped: `LoadFromScene` and `LoadElementsFromScene` (they open
-  interactive panels and pickers), `SaveAllObjects` (an "Are you sure"
+  Not wrapped: `LoadFromScene` (a panel; `lw_load_from_scene` does the same
+  without it), `SaveAllObjects` (an "Are you sure"
   dialog), `SaveFrozenLwo`/`SaveFrozenWavefrontObj` (wrote empty meshes).
 - **Global render settings** - `lw_get_render_globals`,
   `lw_set_global_render_settings`, `lw_set_render_flag` (ROADMAP4 category 7).

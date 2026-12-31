@@ -63,6 +63,7 @@ import lw_mcp_fx  # FX settings and windows
 import lw_mcp_lwo  # reading object files for lw_get_bounds
 import lw_mcp_nodevalues  # values of simple nodes in a saved graph
 import lw_mcp_projection  # the picture in a light's node graph
+import lw_mcp_scenefile  # items in a scene file, for lw_load_from_scene
 import lw_mcp_snapshot  # scene rewriting for lw_snapshot
 
 HOST = lw_mcp_config.HOST
@@ -608,6 +609,9 @@ def lw_clear_items(kind: str, object: str = None, auto_confirm: bool = True) -> 
         if object_id is None:
             return json.dumps({"error": "could not resolve object", "detail": id_resp})
     before = _hierarchy_rows()
+    if key == "objects" and before is not None and not any(row.get("type") == "OBJECT" for row in before):
+        # sent anyway, Layout stops at "There are no objects in the scene."
+        return json.dumps({"result": {"sent": None, "removed": []}})
 
     def action(lw):
         if object_id is not None:
@@ -7810,6 +7814,207 @@ def lw_load_scene(filename: str) -> str:
         return json.dumps({"result": "sent LoadScene %s" % filename})
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"error": str(exc)})
+
+
+def _read_scene_file(filename):
+    """(text, items, None) of a scene file, or (None, None, reason)."""
+    if not _host_is_local():
+        return None, None, "this reads the scene file, which needs LightWave on the same machine as the server"
+    if not filename or not _is_abs_path(filename):
+        return None, None, "filename must be an absolute path"
+    try:
+        with open(filename, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError as exc:
+        return None, None, "could not read %s: %s" % (filename, exc)
+    if not lw_mcp_scenefile.readable(text):
+        return None, None, "not a LightWave scene of version 6 or later: %s" % filename
+    return text, lw_mcp_scenefile.items(text), None
+
+
+@mcp.tool()
+def lw_get_scene_file_items(filename: str) -> str:
+    """List what is in a scene file on disk without opening it: every object,
+    light and camera with id, name, kind, layer, parent and bone count, plus
+    `missing`: object files and their pictures that LightWave would not find.
+    Use it before lw_load_from_scene. Objects are named after their file, so
+    layers of one object share a name; tell them apart by id. LightWave isn't
+    involved, except for its Content Directory."""
+    _text, found, error = _read_scene_file(filename)
+    if error:
+        return json.dumps({"error": error})
+    names = {item["id"]: item["name"] for item in found}
+    rows = []
+    for item in found:
+        row = {"id": item["id"], "name": item["name"], "kind": item["kind"]}
+        if item["layer"]:
+            row["layer"] = item["layer"]
+        if item["parent"]:
+            row["parent"] = "%s %s" % (item["parent"], names.get(item["parent"], "?"))
+        if item["bones"]:
+            row["bones"] = item["bones"]
+        rows.append(row)
+    return json.dumps({"result": {
+        "items": rows, "missing": lw_mcp_scenefile.missing(found, filename, _content_directory())}})
+
+
+def _wanted_items(found, items, kinds):
+    """(ids asked for, None) or (None, reason)."""
+    if items is None and kinds is None:
+        return {item["id"] for item in found}, None
+    kinds = [str(kind).lower().rstrip("s") for kind in ([kinds] if isinstance(kinds, str) else kinds or [])]
+    unknown = [kind for kind in kinds if kind not in lw_mcp_scenefile.KINDS]
+    if unknown:
+        return None, "kinds are objects, lights and cameras, not %s" % ", ".join(unknown)
+    wanted = {item["id"] for item in found if item["kind"] in kinds}
+    for name in [items] if isinstance(items, str) else items or []:
+        same = [item for item in found if name in (item["id"], item["name"])]
+        if not same:
+            return None, "no item named %s in that scene" % name
+        if len(same) > 1:
+            return None, "%d items are named %s; give an id: %s" % (
+                len(same), name, ", ".join(item["id"] for item in same[:20]))
+        wanted.add(same[0]["id"])
+    return (wanted, None) if wanted else (None, "nothing to load: the scene has none of those")
+
+
+# Windows LightWave opens while loading, and the answer that carries on. AutoConfirm must be
+# off: it says Yes to the second one, which then asks for a folder.
+_LOAD_QUESTIONS = {"File Not Found": "No to All (the item then becomes an empty stand-in)",
+                   "Load Older Scene Version": "No (Yes copies the scene and its files to another folder)",
+                   "Browse For Folder": "Cancel"}
+
+
+def _wait_for_items(before, count, timeout, attended):
+    """Wait until `count` items more than `before` are in the scene; a reason if not.
+    With `attended`, questions are left for the person at the screen."""
+    end = time.monotonic() + timeout
+    while True:
+        question = next((title for title in lw_mcp_fx.window_titles() if title in _LOAD_QUESTIONS), None)
+        if question and (not attended or time.monotonic() > end):
+            return ("LightWave is waiting in its %s window. Click %s there. The items are then added, but "
+                    "ones that were not asked for are not removed" % (question, _LOAD_QUESTIONS[question]))
+        rows = None if question else _hierarchy_rows()
+        if rows is not None and len(rows) >= before + count:
+            return None
+        if time.monotonic() > end:
+            return "the items had not all appeared after %d seconds" % timeout
+        time.sleep(0.5)
+
+
+@mcp.tool()
+def lw_load_from_scene(filename: str, items: list = None, kinds: list = None,
+                       attended: bool = False, timeout_seconds: float = 60) -> str:
+    """Add items from another scene file to the open scene, with their motion,
+    surfaces, bones and settings (LoadElementsFromScene). The open scene's own
+    items, frame range, render settings and backdrop stay as they are, and so
+    does the Content Directory.
+
+    `items`: names or ids from lw_get_scene_file_items. `kinds`: any of
+    objects, lights, cameras. Neither: everything. An item always comes with
+    its children and its parents (`brought_along`), so it keeps its place.
+    Links to items that stay behind, such as a camera's target, are removed and
+    listed in `lost_links`.
+
+    LightWave stops and asks about two things, so this refuses them unless
+    `attended` is true, meaning someone is at the screen to click within
+    `timeout_seconds`. A scene in an older format (seen with 2015 and before): click No in "Load
+    Older Scene Version". A file that is neither in the Content Directory nor in
+    that scene's own project (they are listed): click No to All.
+    Picking items that use files loads the whole scene and deletes the rest
+    again, so that takes as long as the whole scene."""
+    text, found, error = _read_scene_file(filename)
+    if error:
+        return json.dumps({"error": error})
+    wanted, error = _wanted_items(found, items, kinds)
+    if error:
+        return json.dumps({"error": error})
+    keep = lw_mcp_scenefile.family(found, wanted)
+    whole = len(keep) == len(found)
+    trim = not whole and not lw_mcp_scenefile.needs_files(text, found, keep)
+    loading = [item for item in found if item["id"] in keep] if trim else found
+    lost = lw_mcp_scenefile.missing(loading, filename, _content_directory())
+    if lost and not attended:
+        return json.dumps({"error": "nothing was loaded: LightWave would stop and ask for files it can't "
+                                    "find. With someone there to click No to All, pass attended=true",
+                           "missing": lost[:50], "missing_count": len(lost)})
+    if lw_mcp_scenefile.version(text) < 8 and not attended:
+        return json.dumps({"error": "nothing was loaded: this scene is from an older LightWave, so Layout "
+                                    "would stop and ask about a safe copy. With someone there to click No, "
+                                    "pass attended=true"})
+    text_before, reason = _scene_text()
+    if text_before is None:
+        return json.dumps({"error": reason})
+    old = lw_mcp_scenefile.items(text_before)
+    folder = tempfile.mkdtemp(prefix="lwmcp_items_") if trim else None
+    try:
+        source = os.path.normpath(filename)
+        if trim:
+            # LightWave looks through the folder above the scene's, so not straight in Temp
+            source = os.path.join(folder, "project", "Scenes", "items.lws")
+            os.makedirs(os.path.dirname(source))
+            with open(source, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(lw_mcp_scenefile.trimmed(text, found, keep))
+        numbers = {lw_mcp_scenefile.KINDS[item["kind"]] for item in loading}
+        _layout()._send_command("LoadElementsFromScene", [sum(numbers), source])
+        time.sleep(0.5)
+        error = _wait_for_items(len(old), len(loading), timeout_seconds, attended)
+        if error:
+            return json.dumps({"error": error})
+        text_after, reason = _scene_text()
+        if text_after is None:
+            return json.dumps({"error": "loaded, but the scene could not be read back: %s" % reason})
+        known = {item["id"] for item in old}
+        new = [item for item in lw_mcp_scenefile.items(text_after) if item["id"] not in known]
+        pairs = []       # LightWave lists new items of a kind in the file's order
+        for kind in lw_mcp_scenefile.KINDS:
+            pairs += zip([item for item in loading if item["kind"] == kind],
+                         [item for item in new if item["kind"] == kind])
+        if len(pairs) != len(loading) or len(new) != len(loading) \
+                or any((a["name"], a["layer"]) != (b["name"], b["layer"]) for a, b in pairs):
+            return json.dumps({"error": "the items were added, but could not all be matched with the file "
+                                        "(files that were not found leave stand-ins)%s"
+                                        % ("" if trim or whole else ", so the ones not asked for were not "
+                                           "removed again"), "added": [item["name"] for item in new]})
+        spare = {b["id"] for a, b in pairs if a["id"] not in keep}
+        if spare:
+            for kind in lw_mcp_scenefile.KINDS:     # one kind at a time; children go with their parent
+                top = [item["id"] for item in new if item["id"] in spare and item["kind"] == kind
+                       and item["parent"] not in spare]
+                if top:
+                    _delete_together(top)
+            left = {item["id"] for item in lw_mcp_scenefile.items(_scene_text()[0] or text_after)}
+            kept = {b["id"] for a, b in pairs if a["id"] in keep}
+            if not (kept | known) <= left or spare & left:
+                return json.dumps({"error": "removing the items that were not asked for went wrong; compare "
+                                            "the scene with lw_get_hierarchy", "still_there": len(spare & left),
+                                   "lost": len((kept | known) - left)})
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    finally:
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
+    result = {"loaded": [{"id": b["id"], "name": b["name"], "kind": b["kind"]}
+                         for a, b in pairs if a["id"] in keep],
+              "brought_along": [item["name"] for item in found if item["id"] in keep - wanted],
+              "lost_links": lw_mcp_scenefile.lost_links(found, keep)}
+    rates = [lw_mcp_scenefile.frames_per_second(part) for part in (text, text_before)]
+    if None not in rates and rates[0] != rates[1]:
+        result["warning"] = ("that scene runs at %g frames per second, this one at %g: motion keeps its "
+                             "speed, so its keys can fall between frames" % tuple(rates))
+    return json.dumps({"result": result})
+
+
+def _delete_together(ids):
+    """Delete several items of one kind (and their children) in one step."""
+    def action(lw):
+        lw.SelectItem(ids[0])
+        for item_id in ids[1:]:
+            lw.AddToSelection(item_id)
+        time.sleep(0.6)
+        lw.ClearSelected()
+        time.sleep(1.5)
+    _run_confirmed(True, action)
 
 
 @mcp.tool()

@@ -4558,9 +4558,9 @@ LWS).
   nothing for other objects.
 
 **Dead ends and limits.**
-- `LoadFromScene` opens a panel and `LoadElementsFromScene` opens a file
-  picker; neither can be driven from the Command Port, so they are not
-  wrapped.
+- `LoadFromScene` opens a panel. `LoadElementsFromScene` opened a file picker
+  when given an item name; with a number it works ("Loading items from another
+  scene").
 - `SaveFrozenLwo` and `SaveFrozenWavefrontObj` wrote empty meshes, so they
   are not offered (and `SaveFrozenLwo <file>` without an id opens a picker).
 - `SaveAllObjects` shows an "Are you sure" dialog that blocks Layout, so it
@@ -5623,3 +5623,43 @@ load), last frame, backdrop.
 The files are `FORM PST_` with `NAME`, `DESC`, `CMNT`, `THUM` (a blank thumbnail), `POWN`,
 `PSUB` (kind), `PDAT` (values) and `PARM` (tab names). The same settings give the same
 `PDAT` each time, so `lw_load_render_settings` saves before and after a load and compares.
+
+## Loading items from another scene
+
+`LoadElementsFromScene <number> <path>`: 1 objects, 2 lights, 4 cameras, added together;
+the path without quotes, spaces are fine. Found in LightWave's own scripts
+(`add_moveme_camera.py`). It had been written off after one try with an item name.
+
+What it does, compared line by line with the source scene:
+
+- Items arrive with motion, bones, parents and settings; links point at the new copies,
+  also when the same scene is loaded twice. Frame range, frame rate, render settings,
+  backdrop, Content Directory and the Recent Scenes list don't change.
+- **A camera loaded without objects keeps its target's old number**, which can be any
+  object of the open scene. A light in the same position loses its parent instead.
+- Files are looked for in the Content Directory and in the scene's own project: the folder
+  above the scene's, or above a "Scenes" folder it is somewhere inside. Two pictures with
+  the same name in different projects were kept apart. From a copy of the scene somewhere
+  else pictures are not found, even when they were loaded before.
+- A file that is not found stops Layout at "File Not Found"; No leaves an empty stand-in.
+  `AutoConfirm` does not answer it.
+- A scene in format 3 or 5 (LightWave 6 to 2015) stops it at "Load Older Scene Version".
+  No loads it. **`AutoConfirm` answers Yes**, which asks for a folder to copy everything to.
+
+So `lw_load_from_scene` works like this. Everything, or items that use files: the scene
+file itself is loaded, then the new items that were not asked for are deleted. Lights,
+cameras and nulls only: a trimmed copy in a temporary folder, with links to the rest taken
+out. An item brings its children and parents, because deleting an object deletes its
+children too, and without its parents it would move. Missing files and old formats are
+refused unless `attended`.
+
+Scenes in format 3 have no item numbers; links count the objects, lights or cameras from
+0, so a trimmed copy has them counted again. Of 1,685 scenes read on this machine 1,256
+were format 3, 118 format 5 and 311 format 8.
+
+Not covered: picture sequences and files named in light or plug-in settings are not
+checked beforehand, so Layout may still ask for those (the tool then says so). Links inside
+plug-in settings to items that stay behind are not reported.
+
+Found on the way: `ClearAllObjects` in a scene without objects stops at an error window;
+`lw_clear_items` no longer sends it then.
