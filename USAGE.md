@@ -146,6 +146,8 @@ overstretched), `sub_structure` 500, `collision_offset` 0.02. Keep the pinned ed
 shoulder joints: its corners follow the chest, so a moving shoulder goes into them.
 If a fast movement overstretches the cloth, try a `resolution` of 0.005 or 0.0025. Leave it at 0.01 otherwise:
 the finer values stretched the same cape more at normal speed.
+Long stiff hair over a cape: model it clear of the cape, and put `FX_Collision` on a simple closed slab
+along its inner side, on the head bone, rather than on the strands.
 
 **A character from an FBX file**: load it as a scene (Layout's "FBX Import", or `LoadScene`), not as an
 object, which brings the mesh without its bones. LightWave asks about the Content Directory (No keeps it)

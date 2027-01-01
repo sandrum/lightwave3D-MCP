@@ -6229,7 +6229,6 @@ cuffs are an object of their own, two closed shapes of 1,500 polygons on the for
 - **Disabling `FX_Collision` does nothing** to the calculation: every point came out the same. Taking
   the plug-in off is what stops it.
 
-**Not tried**: collision with the hair.
 
 ### The same movement, two and three times as fast
 
@@ -6251,3 +6250,21 @@ measured at 2 and 3 times the speed, every second one at normal speed. Longest e
   beside it move alike, so it is the cloth, not a fault.
 - Layout crashed once while a run was set up (scene loaded, an object deleted, a cloth setting
   changed). The same steps one at a time went well, twice, so the cause is not known.
+
+### Stiff hair over the cape
+
+Jan 1 2027. The hair is 42 closed strands on the head bone, about 20 of them down the back, where the
+cape is: 4 went through it at rest and 4 to 6 in every frame of the step with the arms. Measured as
+strands with an edge through one of the cape's polygons, every second frame of 44.
+
+- The strands behind the back were moved out by up to 12.5 cm in a copy of the mesh. None went
+  through the cape at rest then, and one did in one frame of the movement.
+- With `FX_Collision` on a slab of 508 polygons along their inner side, on the head bone as well, none
+  did. Nothing was in the body or the cuffs. One edge was stretched to 1.54 in one frame, at the
+  cape's side between a cuff and the slab; it was 1.11 without the slab.
+- With the head turned 20 degrees each way none went through either, and the longest edge was 1.09.
+  Up to 4 of the 1,347 lower hair points went into the body.
+- An object file with a wrong chunk size opens "Error on object loading", and Layout crashed after
+  its OK. Check a file that was made by hand before loading it.
+
+**Not tried**: larger turns, a nod, and soft hair. Stiff strands swing with the head as one piece.
