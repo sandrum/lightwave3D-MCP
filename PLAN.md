@@ -6174,3 +6174,27 @@ three plates with FX_HardLink. 40 frames, measured at 0, 10, 20, 30 and 40.
   body. `object_advanced` was like `object`. None let it in.
 
 The points were measured, not the middles of the polygons, and not every frame.
+
+## A real character from an FBX file, and calculations that stopped early
+
+Dec 31 2026. A character of 1.33 million polygons and 653 bones, rigged in Blender. Loaded as an
+object it came in without bones, and measuring it kept Layout busy for minutes. A copy cut in
+Blender to 92,266 polygons and the 73 bones that carry the mesh was loaded with `LoadScene`.
+
+- **The importer** (joints as LightWave Bones, rotations baked, no scaling) writes a scene and an
+  object into a folder beside the file and opens them. The bones sit on a null,
+  `fbx_bone_hierarchy_standin`, and the mesh has `UseBonesFrom` it. Size, points and weight maps
+  were right, and the bones bend the mesh. `LoadScene` opens two windows that need a click.
+- **The cape**: 12 by 18 polygons parented to the upper chest bone, colliding with a closed shell of
+  5,000 polygons made from the body and clothes, on the same bones. A 0.5 m step with a bend
+  forward and one leg back, 30 frames, every third measured, points and polygon middles. With
+  collision 1 of 463 was inside, at one frame, by 1 mm; without it up to 148, up to 9.7 cm deep.
+  The pinned edge kept its place on the chest to 0.1 mm. Edges stretched up to 1.28 times.
+- **Not tried**: collision with the hair or the arm cuffs, a fast movement, textures.
+
+**FX stops at the furthest frame the playhead has been on**, whatever the scene's range is. The cape
+stood still after frame 20, the last one visited, in a scene of 30 frames, and `lw_calculate_fx`
+reported 0 to 30. Three runs predicted from this came out as expected (43 visited: still at 50; 70
+visited: moving at 66, still at 74; 100 visited: moving at 97), and a range of 10 frames went on past
+40 for the same reason. `lw_calculate_fx` now goes to the last frame, then the first, before it
+starts. Results that were calculated before this may stop early: calculate them again.

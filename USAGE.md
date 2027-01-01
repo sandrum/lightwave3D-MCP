@@ -140,6 +140,11 @@ point set; `lw_set_parent` the cape to the *bone* it hangs from (use the bone's 
 give the cape `FX_MotionDrive` with `fix` the point set, a `gravity` and `collision_detect` "all"; give
 the body `FX_Collision` with `type` "object", or "object_subdiv" if it is subdivided. Straps
 (`FX_MetaLink`) and plates (`FX_HardLink`) are parented to the cape. Then `lw_calculate_fx`.
+For a detailed character, put `FX_Collision` on a simple closed copy of the body that uses the same bones.
+
+**A character from an FBX file**: load it as a scene (Layout's "FBX Import", or `LoadScene`), not as an
+object, which brings the mesh without its bones. LightWave asks about the Content Directory (No keeps it)
+and then shows the importer's window: "Import Joints as" LightWave Bones. Someone has to click both.
 
 **Item queries & hierarchy**
 

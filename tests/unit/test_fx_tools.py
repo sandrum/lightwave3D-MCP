@@ -170,6 +170,14 @@ def test_nothing_is_sent_while_it_calculates(server, layout):
     assert layout.log.index("ask ping") > back
 
 
+def test_the_playhead_visits_the_last_frame_first(server, layout):
+    # LightWave calculates no further than the last frame it has been on.
+    server.lw_calculate_fx()
+    moves = [entry for entry in layout.log if entry.startswith("GoToFrame")]
+    assert moves == ["GoToFrame 60", "GoToFrame 0", "GoToFrame 12"]
+    assert layout.log.index("GoToFrame 0") < layout.log.index("Generic_FX_Start")
+
+
 def test_a_calculation_too_quick_to_see_still_finishes(server, layout):
     layout.windows = [[]]
     assert "result" in json.loads(server.lw_calculate_fx())

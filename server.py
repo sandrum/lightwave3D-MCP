@@ -4275,6 +4275,9 @@ def lw_calculate_fx(timeout_seconds: int = 600) -> str:
     started = time.monotonic()
     try:
         lw = _layout()
+        # LightWave calculates no further than the last frame the playhead has been on.
+        lw.GoToFrame(int(timing["last_frame"]))
+        time.sleep(0.9)
         lw.GoToFrame(int(timing["first_frame"]))
         time.sleep(0.9)
         # After the move: with a one-time morph the object keeps the shape it has now.
