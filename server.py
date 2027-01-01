@@ -4275,11 +4275,13 @@ def lw_calculate_fx(timeout_seconds: int = 600) -> str:
     started = time.monotonic()
     try:
         lw = _layout()
-        _, old_links, problem = _relink_meta(text, lw)
-        if problem:
-            return json.dumps({"error": problem})
         lw.GoToFrame(int(timing["first_frame"]))
         time.sleep(0.9)
+        # After the move: with a one-time morph the object keeps the shape it has now.
+        _, old_links, problem = _relink_meta(text, lw)
+        if problem:
+            lw.GoToFrame(int(timing["frame"]))
+            return json.dumps({"error": problem})
         lw._send_command("Generic_FX_Start", [])
         problem = _wait_for_fx(timeout_seconds)
         if problem:
@@ -4422,7 +4424,8 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
     along): smoothing. A coarse cloth makes it kink and drift: subdivide the cloth.
     It ignores the object's own morphs, bones and displacements unless
     FX_MetaLink_Morph is added too: kind "metalink_morph": morph_mode (off,
-    one_time for a morph, every_time for what changes, like waves).
+    every_time, which is how it starts, or one_time: the object keeps the shape it has
+    at the first frame, so animated bones and morphs stand still).
     kind "soft" (FX_Distortion, jiggle): operator1_map - the points that move,
     a weight map, point set or surface name, "all" or "none" - with
     operator1_size_percent, operator1_wave_cycle and operator1_wave_size in
@@ -7449,7 +7452,8 @@ def lw_add_envelope(item: str, channel: str) -> str:
     - camera: ZoomFactor, FocalDistance, FStop, BlurLength, ShutterOpen,
       ShutterEfficiency, RollingShutter, OverSampling, Threshold,
       EyeSeparation, ConvergencePoint, ConvergenceToeIn
-    - object: Dissolve, PolygonSize, ShadowOffset
+    - object: Dissolve, PolygonSize, ShadowOffset, MorphAmount (after lw_set_morph has
+      given it a target)
     - any item: IK.FKBlending, IK.InitFrame, IK.SoftMin, IK.SoftMax,
       IK.GoalStrength, Ctrl.PosItemBlend, Ctrl.RotItemBlend,
       Ctrl.ScaleItemBlend"""

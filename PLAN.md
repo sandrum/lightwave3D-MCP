@@ -6139,8 +6139,18 @@ corners in a side wind, frames 15 and 30:
 - Adding a null or an object to the scene did not disturb it.
 - It ignores the object's own morph. With **FX_MetaLink_Morph** (`ver 1` and the mode: 0 off,
   1 one time, 2 every time, which is how it starts) a morph of 10 cm put the strap 13 cm from
-  the cloth in both modes. Not tried: bones, waves, or a morph that changes over time.
+  the cloth in both modes.
+- **What changes over time needs "every time".** Two bones in the strap, the second lifting its
+  far half by 30 degrees until frame 15, put the far end 38 cm from the cloth at frame 15 both
+  without a cloth and riding on it (22 cm at frame 8). A morph animated from 0 to 100% gave 3, 8.5
+  and 13 cm at frames 0, 8 and 15. Both together add up, and a cape moved and turned by its own
+  keys carries the strap along.
+- "One time" keeps the shape the object has when it is linked: bones and an animated morph then
+  stand still. That was the shape at the playhead, so `lw_calculate_fx` goes to the first frame
+  before it refreshes the links.
+- Not tried: waves and other displacement plug-ins.
 
 **`lw_set_morph` did nothing visible until now.** The morph is a step of its own on the object,
 `_Morphing`, and was off on the objects tried. The tool now switches it on. Amounts 0.5 and 1
-moved a strap 5 and 10 cm towards a target 10 cm higher.
+moved a strap 5 and 10 cm towards a target 10 cm higher. The amount can be animated:
+`lw_add_envelope(item, "MorphAmount")`, then `lw_set_envelope_key`.

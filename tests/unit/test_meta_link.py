@@ -43,7 +43,7 @@ def calculate(server, fake_layout, fake_query, monkeypatch):
 
 def test_it_is_put_back_before_the_calculation(calculate):
     out, sent = calculate(META)
-    assert sent.index("RemoveServerByItemID 10000001 DisplacementHandler 7") \
+    assert sent.index("GoToFrame 0") < sent.index("RemoveServerByItemID 10000001 DisplacementHandler 7") \
         < sent.index("ApplyServerByItemID 10000001 DisplacementHandler FX_MetaLink") \
         < sent.index("Generic_FX_Start")
     assert "old_metalinks" not in out["result"]
