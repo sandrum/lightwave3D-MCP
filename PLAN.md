@@ -6267,4 +6267,26 @@ strands with an edge through one of the cape's polygons, every second frame of 4
 - An object file with a wrong chunk size opens "Error on object loading", and Layout crashed after
   its OK. Check a file that was made by hand before loading it.
 
-**Not tried**: larger turns, a nod, and soft hair. Stiff strands swing with the head as one piece.
+**Not tried**: larger turns and a nod. Stiff strands swing with the head as one piece.
+
+### Soft hair over the cape
+
+Jan 1 2027. The 20 strands down the back, each following a guide on the head bone (`FX_MetaLink`);
+the others stay stiff. Strands that lie close together are in 3 objects, so that none follows a
+neighbour's guide. The step with the arms, the head turned 20 degrees each way.
+
+- **Ribbons 1.8 cm wide as guides failed.** With `collision_detect` "all" they were flung up and
+  crumpled. Taking `FX_Collision` off the body or off the cuffs left the first 8 frames the same, so
+  they collide with themselves. Shortening them to start outside the scalp did not help, and a
+  `collision_offset` of 2 to 8.5 mm only some. A time step of 0.002 was no better.
+- With "none" they hung well, but up to 698 of the hair's points went into the body.
+- `collision_detect` does not take the name of a collision object ("shell" came back as "none").
+- **Chains of 2-point polygons work.** Spring 5000 stretched them by half; 60000 by 1 to 11 % on
+  average. With a `collision_offset` of 1 cm up to 9 strands grazed the cape, which has `FX_Collision`
+  too; with 2.5 cm, as thick as the strands, 1 to 3 did, in 6 of 23 frames. No hair was in the body, and
+  the cape's longest edge was 1.13. One short piece of a strand was stretched to 2.17.
+- With the head straight 1 to 3 strands did in 7 of 23 frames, none was in the body, and the cape's
+  longest edge was 1.21.
+- Calculating the same settings again gave slightly different hair.
+
+**Not tried**: faster movement, larger turns, a nod, and soft hair at the sides.

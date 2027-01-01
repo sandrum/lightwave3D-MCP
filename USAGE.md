@@ -148,6 +148,11 @@ If a fast movement overstretches the cloth, try a `resolution` of 0.005 or 0.002
 the finer values stretched the same cape more at normal speed.
 Long stiff hair over a cape: model it clear of the cape, and put `FX_Collision` on a simple closed slab
 along its inner side, on the head bone, rather than on the strands.
+Soft hair: guide each strand with a chain of 2-point polygons parented to the head bone, with its first
+points fixed and outside the scalp. Put `FX_MotionDrive` on the chains (spring 60000, viscosity 10,
+sub_structure 500, gravity -4, `collision_detect` "all", collision_offset as thick as a strand) and
+`FX_MetaLink` on the strands, parented to the chains; give the cape `FX_Collision` of type object as well.
+Ribbons of polygons do not work as guides: they collide with themselves and are flung about.
 
 **A character from an FBX file**: load it as a scene (Layout's "FBX Import", or `LoadScene`), not as an
 object, which brings the mesh without its bones. LightWave asks about the Content Directory (No keeps it)

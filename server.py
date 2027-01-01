@@ -4389,7 +4389,10 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
     stretch_limit_percent, bound_percent, friction_percent,
     fix_force_percent; `fix` - the points that stay put: the name of a point
     set or surface of the object, "all" or "none"; `collision_detect` - "all"
-    to collide with FX_Collision objects (it starts as "none"), or a name.
+    to collide with FX_Collision objects (it starts as "none"). The cloth then
+    collides with its own polygons too, so narrow strips are flung about: use
+    chains of 2-point polygons for hair. The name of a collision object is not
+    taken here.
     kind "collision" (FX_Collision): type (sphere, box, plane, object,
     object_subdiv, infinite, object_advanced), mode (bounce, stick, erase,
     event, scatter, attract), radius in metres, bounce_percent,
