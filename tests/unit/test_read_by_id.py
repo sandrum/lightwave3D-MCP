@@ -99,7 +99,7 @@ def test_the_server_names_an_id(server, names):
     assert server._shown_name("Lamp", "light") == ("Lamp", None)
     assert server._shown_name("20000001", "light") == ("Key", None)
     assert server._shown_name("20000009", "light")[1] == "light not found: 20000009"
-    assert "not the id of a light" in server._shown_name("10000000", "light")[1]
+    assert "not the ID of any light" in server._shown_name("10000000", "light")[1]
 
 
 def test_a_lens_flare_by_id(server, names, monkeypatch):

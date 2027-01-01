@@ -2674,6 +2674,7 @@ def _get_hierarchy():
             entry = {
                 "name": ii.name(it),
                 "type": label,
+                "id": lwsdk.itemid_to_str(it),
                 "parent": _resolve_name(ii, ii.parent(it)),
             }
             for key, getter in (("target", ii.target), ("goal", ii.goal), ("pole", ii.pole)):

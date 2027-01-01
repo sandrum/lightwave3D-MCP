@@ -194,10 +194,10 @@ def test_export_refuses_overwrite_ids_non_objects_and_unknown_formats(server, lo
     existing = tmp_path / "a.lwo"
     existing.write_bytes(b"old")
     assert "already exists" in reply(server.lw_export_object("box", str(existing)))["error"]
-    assert "ID" in reply(server.lw_export_object("10000002", str(tmp_path / "b.lwo")))["error"]
+    assert "ID of any object" in server.lw_export_object("20000002", str(tmp_path / "b.lwo"))
     assert "format" in reply(server.lw_export_object("box", str(tmp_path / "b.lwo"), format="frozen_lwo"))["error"]
     box.replies["ids"] = {"box": "20000001"}          # a light's id
-    assert "not an object" in reply(server.lw_export_object("box", str(tmp_path / "b.lwo")))["error"]
+    assert "no object is called box" in server.lw_export_object("box", str(tmp_path / "b.lwo"))
     box.replies["ids"] = {}
     assert "could not resolve" in reply(server.lw_export_object("box", str(tmp_path / "b.lwo")))["error"]
     assert layout.calls == []

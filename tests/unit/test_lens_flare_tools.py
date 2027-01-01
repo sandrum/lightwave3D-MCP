@@ -102,7 +102,7 @@ def model(server, monkeypatch, fake_layout):
     monkeypatch.setattr(fake_layout, "_send_command", record)
     monkeypatch.setattr(server, "_scene_text", state.text)
     monkeypatch.setattr(server, "_resolve_item_id",
-                        lambda name: ({"Light": "1", "Fill": "2"}.get(name), {}))
+                        lambda name, kind=None: ({"Light": "1", "Fill": "2"}.get(name), {}))
     return state
 
 
@@ -135,7 +135,7 @@ def test_no_edited_elements_reads_as_none(server):
 
 
 @pytest.mark.parametrize("light,words", [("Nope", "no light"), ("20000009", "not found"),
-                                         ("10000000", "not the id of a light")])
+                                         ("10000000", "not the ID of any light")])
 def test_reading_refuses_a_bad_light(server, model, light, words):
     assert words in reply(server.lw_get_lens_flare(light))["error"]
 

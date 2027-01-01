@@ -224,5 +224,5 @@ def test_use_convergence_point_is_refused_without_stereo(server, fake_layout, ca
 def test_flag_tool_refuses_unknown_flags_and_ids(server, fake_layout, cam):
     cam.replies["get_camera_properties"] = props()
     assert "error" in reply(server.lw_set_camera_flag("Camera", "dolly", True))
-    assert "error" in reply(server.lw_set_camera_flag("30000000", "stereo", True))
+    assert "error" in reply(server.lw_set_camera_flag("20000000", "stereo", True))
     assert fake_layout.calls == []

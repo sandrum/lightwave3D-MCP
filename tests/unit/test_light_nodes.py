@@ -156,7 +156,7 @@ def lamp(server, monkeypatch, fake_layout, tmp_path):
     monkeypatch.setattr(server, "_query", lambda command, arg="", timeout=5.0: {
         "result": {"type": box.kind} if arg == "Light" else {"error": "light not found"}})
     monkeypatch.setattr(server, "_hierarchy_rows", lambda: [{"name": "Light", "type": "LIGHT"}])
-    monkeypatch.setattr(server, "_resolve_item_id", lambda item, bones=False: ("20000000", {}))
+    monkeypatch.setattr(server, "_resolve_item_id", lambda item, bones=False, kind=None: ("20000000", {}))
     monkeypatch.setattr(server, "lw_load_image", lambda name: json.dumps(
         {"result": {"image": {"size": box.size}}}))
     monkeypatch.setattr(server, "lw_set_light_flag", switch)
@@ -196,19 +196,11 @@ def test_removing_a_projection(server, lamp):
 
 @pytest.mark.parametrize("arguments, words", [
     ({"image": "slide.png"}, "absolute"), ({"size": 0}, "above 0"),
-    ({"size": True}, "above 0"), ({"light": "20000000"}, "not an ID"),
+    ({"size": True}, "above 0"), 
     ({"light": "Nobody"}, "could not read light")])
 def test_refused_before_anything_is_sent(server, lamp, fake_layout, arguments, words):
     given = dict({"light": "Light", "image": lamp.picture_file}, **arguments)
     assert words in reply(server.lw_set_light_projection(**given))["error"]
-    assert fake_layout.calls == []
-
-
-def test_a_name_shared_with_another_item_is_refused(server, lamp, fake_layout, monkeypatch):
-    monkeypatch.setattr(server, "_hierarchy_rows", lambda: [
-        {"name": "Light", "type": "OBJECT"}, {"name": "Light", "type": "LIGHT"}])
-    assert "also the name" in reply(
-        server.lw_set_light_projection("Light", lamp.picture_file))["error"]
     assert fake_layout.calls == []
 
 

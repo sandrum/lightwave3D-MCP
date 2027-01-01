@@ -189,7 +189,7 @@ def test_a_flag_already_in_the_wanted_state_sends_nothing(server, fake_layout, b
 def test_flag_refuses_unknown_names_ids_and_unreadable_objects(server, fake_layout, box):
     box.replies["get_object_properties"] = props()
     assert "error" in reply(server.lw_set_object_flag("Box", "morph_surfaces", True))
-    assert "error" in reply(server.lw_set_object_flag("10000003", "matte", True))
+    assert "error" in reply(server.lw_set_object_flag("20000003", "matte", True))
     box.replies["get_object_properties"] = {"result": {"error": "object not found: Box"}}
     assert "error" in reply(server.lw_set_object_flag("Box", "matte", True))
     assert fake_layout.calls == []

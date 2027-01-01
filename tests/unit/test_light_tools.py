@@ -138,7 +138,7 @@ def test_flag_refuses_unknown_names_ids_and_unreadable_lights(server, fake_layou
     lamp.replies["get_light_properties"] = props()
     assert "error" in reply(server.lw_set_light_flag("Lamp", "double_sided", True))
     assert "error" in reply(server.lw_set_light_flag("Lamp", "affect_caustics", True))
-    assert "error" in reply(server.lw_set_light_flag("20000003", "volumetric", True))
+    assert "error" in reply(server.lw_set_light_flag("10000003", "double_sided", True))
     lamp.replies["get_light_properties"] = {"result": {"error": "light not found: Lamp"}}
     assert "error" in reply(server.lw_set_light_flag("Lamp", "volumetric", True))
     assert fake_layout.calls == []

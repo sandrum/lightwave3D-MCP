@@ -5980,7 +5980,15 @@ ID and by name for an object, lights and cameras that share names, and refused I
 kind. IDs do not follow the order in the file: there the first light, "Light (1)", is
 `20000005`.
 
-Seven writing tools still refuse an ID, because the ring could not read it back:
-`lw_set_object_properties`, `lw_set_object_flag`, `lw_set_light_properties`,
-`lw_set_light_flag`, `lw_set_camera_properties`, `lw_set_camera_flag` and
-`lw_export_object`, and so do the light node tools.
+**Writing by ID and by a shared name.** Eight places refused an ID because the ring could not
+read it back (object, light and camera properties and switches, `lw_export_object`, the light
+node tools). They take one now. Layout numbers only items of the same kind, so an object, a
+light and a camera can all be called "Lamp", and the ring's lookup stops at the object:
+`lw_set_light("Lamp")` selected the object and sent it the light command. Tools for one kind
+now say so (`_resolve_item_id(..., kind="light")`): another kind's ID is refused, and a shared
+name is looked up among the IDs that `lw_get_hierarchy` gives for every item since this
+change. Tools for any item, such as `lw_set_keyframe`, still take the first item of a name,
+objects first; give them the ID.
+
+Checked live with three items called "Lamp": each tool changed the right one, by ID and by
+name, and was refused with another kind's ID.

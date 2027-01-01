@@ -413,11 +413,9 @@ def lw_set_light_type(light: str, light_type: str) -> str:
     key = str(light_type).lower()
     if key not in _LIGHT_TYPES:
         return json.dumps({"error": "light_type must be one of: " + ", ".join(_LIGHT_TYPES)})
-    item_id, id_resp = _resolve_item_id(light)
+    item_id, id_resp = _resolve_item_id(light, kind="light")
     if item_id is None:
         return json.dumps({"error": "could not resolve light", "detail": id_resp})
-    if not item_id.startswith("2"):
-        return json.dumps({"error": "%s is not a light (lights have IDs starting 2)" % light})
     command, expected = _LIGHT_TYPES[key]
     try:
         lw = _layout()
@@ -428,9 +426,8 @@ def lw_set_light_type(light: str, light_type: str) -> str:
         return json.dumps({"error": str(exc)})
     time.sleep(0.7)
     result = {"sent": command, "id": item_id, "expected_type": expected}
-    if not _is_id(light):
-        info = _query("get_light_info", light)
-        result["type"] = info.get("result", {}).get("type")
+    info = _query("get_light_info", light)
+    result["type"] = info.get("result", {}).get("type")
     return json.dumps({"result": result})
 
 
@@ -1001,8 +998,6 @@ def lw_set_object_properties(item: str, dissolve: float = None, fog_level: float
     BumpDisplacementOrder, DisplacementMapOrder, SubdivisionOrder and
     PolygonSize. SubPatchUV doesn't exist in 2019.1.5 ("Unknown
     command")."""
-    if _is_id(item):
-        return json.dumps({"error": "give the object's name, not an ID"})
     spec = {}
     checks = (
         ("dissolve", dissolve, 0, 1), ("fog_level", fog_level, 0, 1),
@@ -1052,7 +1047,7 @@ def lw_set_object_properties(item: str, dissolve: float = None, fog_level: float
         if key in spec and not ok:
             return json.dumps({"error": "%s refused: %s" % (key, why)})
 
-    item_id, id_resp = _resolve_item_id(item)
+    item_id, id_resp = _resolve_item_id(item, kind="object")
     if item_id is None:
         return json.dumps({"error": "could not resolve object", "detail": id_resp})
     plain = (("dissolve", "ObjectDissolve"), ("fog_level", "FogLevel"),
@@ -1184,8 +1179,6 @@ def lw_set_object_flag(item: str, flag: str, enabled: bool) -> str:
     key = str(flag).lower()
     if key not in _OBJECT_FLAG_COMMANDS:
         return json.dumps({"error": "flag must be one of: " + ", ".join(_OBJECT_FLAG_COMMANDS)})
-    if _is_id(item):
-        return json.dumps({"error": "give the object's name, not an ID"})
     command, group, field = _OBJECT_FLAG_COMMANDS[key]
     before = _object_properties(item)
     if before is None:
@@ -1193,7 +1186,7 @@ def lw_set_object_flag(item: str, flag: str, enabled: bool) -> str:
     current = bool(before.get(group, {}).get(field))
     result = {"flag": key, "was": current}
     if current != bool(enabled):
-        item_id, id_resp = _resolve_item_id(item)
+        item_id, id_resp = _resolve_item_id(item, kind="object")
         if item_id is None:
             return json.dumps({"error": "could not resolve object", "detail": id_resp})
         try:
@@ -1253,8 +1246,6 @@ def lw_set_light_properties(light: str, shadow_type: str = None, shadow_color: l
     SaveLight, ProjectionImage, and the buffer-group commands. The stub's
     DoubleSidedAreaLights and AffectCaustics don't exist in 2019.1.5
     ("Unknown command")."""
-    if _is_id(light):
-        return json.dumps({"error": "give the light's name, not an ID"})
     spec = {}
     if shadow_type is not None:
         key = str(shadow_type).lower()
@@ -1278,7 +1269,7 @@ def lw_set_light_properties(light: str, shadow_type: str = None, shadow_color: l
     if "edge_angle" in spec and now.get("type") != 2:
         return json.dumps({"error": "edge_angle only applies to a spotlight (this light's type is %s)"
                                     % now.get("type")})
-    item_id, id_resp = _resolve_item_id(light)
+    item_id, id_resp = _resolve_item_id(light, kind="light")
     if item_id is None:
         return json.dumps({"error": "could not resolve light", "detail": id_resp})
     sent = []
@@ -1352,8 +1343,6 @@ def lw_set_light_flag(light: str, flag: str, enabled: bool) -> str:
     key = str(flag).lower()
     if key not in _LIGHT_FLAG_COMMANDS:
         return json.dumps({"error": "flag must be one of: " + ", ".join(_LIGHT_FLAG_COMMANDS)})
-    if _is_id(light):
-        return json.dumps({"error": "give the light's name, not an ID"})
     command, group, field, inverted = _LIGHT_FLAG_COMMANDS[key]
 
     def state(props):
@@ -1366,7 +1355,7 @@ def lw_set_light_flag(light: str, flag: str, enabled: bool) -> str:
     current = state(before)
     result = {"flag": key, "was": current}
     if current != bool(enabled):
-        item_id, id_resp = _resolve_item_id(light)
+        item_id, id_resp = _resolve_item_id(light, kind="light")
         if item_id is None:
             return json.dumps({"error": "could not resolve light", "detail": id_resp})
         try:
@@ -1420,19 +1409,12 @@ def _light_for_nodes(light):
         return None, None, json.dumps({"error": "this exchanges the light's nodes as a file, "
                                                 "which needs LightWave on the same machine as "
                                                 "the server"})
-    if _is_id(light):
-        return None, None, json.dumps({"error": "give the light's name, not an ID"})
     info = _query("get_light_info", light).get("result") or {}
     if "type" not in info:
         return None, None, json.dumps({"error": "could not read light %s" % light,
                                        "detail": info})
-    row = next((row for row in _hierarchy_rows() or [] if row["name"] == light
-                and row["type"] != "LIGHT"), None)
-    if row:
-        return None, None, json.dumps({"error": "%s is also the name of another item; rename "
-                                                "one first" % light})
-    light_id, id_resp = _resolve_item_id(light)
-    if light_id is None or light_id[0] != "2":
+    light_id, id_resp = _resolve_item_id(light, kind="light")
+    if light_id is None:
         return None, None, json.dumps({"error": "%s is not a light" % light, "detail": id_resp})
     return light_id, info["type"], None
 
@@ -1636,8 +1618,6 @@ def lw_set_camera_properties(camera: str, focal_distance: float = None, diaphrag
 
     Not offered, no readable effect: NoiseSampler, EnhancedAA, SoftFilter,
     StereoTrackedEye, OverscanMode on its own."""
-    if _is_id(camera):
-        return json.dumps({"error": "give the camera's name, not an ID"})
     given = {"focal_distance": focal_distance, "diaphragm_sides": diaphragm_sides,
              "diaphragm_rotation": diaphragm_rotation, "pixel_aspect": pixel_aspect,
              "film_height": film_height, "blur_length": blur_length,
@@ -1689,7 +1669,7 @@ def lw_set_camera_properties(camera: str, focal_distance: float = None, diaphrag
                                             "LightWave raises a blocking dialog" % (key, " and ".join(missing))})
     if "region" in spec and not now["flags"]["limited_region"]:
         return json.dumps({"error": "region needs limited_region on first (lw_set_camera_flag)"})
-    item_id, id_resp = _resolve_item_id(camera)
+    item_id, id_resp = _resolve_item_id(camera, kind="camera")
     if item_id is None:
         return json.dumps({"error": "could not resolve camera", "detail": id_resp})
     sent = []
@@ -1778,8 +1758,6 @@ def lw_set_camera_flag(camera: str, flag: str, enabled: bool) -> str:
     key = str(flag).lower()
     if key not in _CAMERA_FLAG_COMMANDS:
         return json.dumps({"error": "flag must be one of: " + ", ".join(sorted(_CAMERA_FLAG_COMMANDS))})
-    if _is_id(camera):
-        return json.dumps({"error": "give the camera's name, not an ID"})
     command, how, read = _CAMERA_FLAG_COMMANDS[key]
     before = _camera_properties(camera)
     if before is None:
@@ -1789,7 +1767,7 @@ def lw_set_camera_flag(camera: str, flag: str, enabled: bool) -> str:
     if key == "use_convergence_point" and bool(enabled) and not before["flags"]["stereo"]:
         return json.dumps({"error": "use_convergence_point needs stereo on first"})
     if current != bool(enabled):
-        item_id, id_resp = _resolve_item_id(camera)
+        item_id, id_resp = _resolve_item_id(camera, kind="camera")
         if item_id is None:
             return json.dumps({"error": "could not resolve camera", "detail": id_resp})
         try:
@@ -2184,12 +2162,10 @@ def lw_export_object(item: str, filename: str, format: str = "lwo_copy", overwri
     if key not in _OBJECT_EXPORTS:
         return json.dumps({"error": "format must be one of: " + ", ".join(_OBJECT_EXPORTS)})
     command, with_id, magic = _OBJECT_EXPORTS[key]
-    if _is_id(item):
-        return json.dumps({"error": "give the object's name, not an ID"})
     error = _file_target_error(filename, overwrite, no_spaces=with_id)
     if error:
         return json.dumps({"error": error})
-    item_id, id_resp = _resolve_item_id(item)
+    item_id, id_resp = _resolve_item_id(item, kind="object")
     if item_id is None:
         return json.dumps({"error": "could not resolve object", "detail": id_resp})
     if not str(item_id).startswith("1"):
@@ -5958,7 +5934,7 @@ def _close(a, b):
 
 
 def _select_light_for_flare(light):
-    item_id, id_resp = _resolve_item_id(light)
+    item_id, id_resp = _resolve_item_id(light, kind="light")
     if item_id is None:
         return None, json.dumps({"error": "could not resolve light", "detail": id_resp})
     lw = _layout()
@@ -11027,7 +11003,7 @@ def lw_set_antialiasing(camera: str = "Camera", min_samples: int = None,
     trust that, not just the "sent" list. The reconstruction filter
     (Render Properties > Buffers) is not settable here: changing it by
     hand logs no command at all."""
-    camera_id, id_resp = _resolve_item_id(camera)
+    camera_id, id_resp = _resolve_item_id(camera, kind="camera")
     if not camera_id:
         return json.dumps({"error": "could not resolve camera: %s" % camera, "detail": id_resp})
     lw = _layout()
@@ -11104,7 +11080,7 @@ def lw_set_camera(camera: str, zoom_factor: float = None, f_stop: float = None,
     lw_run_command("MotionBlur", [1]) once per session before relying
     on these three properties, the same way lw_run_command
     ("DepthOfField", []) is needed once before f_stop."""
-    camera_id, id_resp = _resolve_item_id(camera)
+    camera_id, id_resp = _resolve_item_id(camera, kind="camera")
     if not camera_id:
         return json.dumps({"error": "could not resolve camera: %s" % camera, "detail": id_resp})
     lw = _layout()
@@ -11186,7 +11162,7 @@ def lw_set_light(light: str, intensity: float = None, color: list = None,
     was completely unreachable before this fix."""
     if falloff_type is not None and falloff_type not in (0, 1):
         return json.dumps({"error": "falloff_type must be 0 (Off) or 1 (Inv Distance^2)"})
-    light_id, id_resp = _resolve_item_id(light)
+    light_id, id_resp = _resolve_item_id(light, kind="light")
     if not light_id:
         return json.dumps({"error": "could not resolve light: %s" % light, "detail": id_resp})
     lw = _layout()
@@ -12060,6 +12036,7 @@ def _is_id(text):
 
 
 _KIND_DIGIT = {"object": "1", "light": "2", "camera": "3"}
+_NOT_THAT_KIND = "%s is not the ID of any %s"
 
 
 def _shown_name(name, kind):
@@ -12068,14 +12045,14 @@ def _shown_name(name, kind):
     if not _is_id(name):
         return name, None
     if name[0] != _KIND_DIGIT[kind]:
-        return None, "%s is not the id of a %s" % (name, kind)
+        return None, _NOT_THAT_KIND % (name, kind)
     result = _query("get_item_id", name).get("result") or {}
     if not result.get("id"):
         return None, "%s not found: %s" % (kind, name)
     return result["name"], None
 
 
-def _resolve_item_id(name, bones=False):
+def _resolve_item_id(name, bones=False, kind=None):
     """Shared by lw_set_parent/lw_set_target/lw_set_goal/lw_set_pole/
     lw_set_ik_options/lw_toggle_ik_flag - all these native commands
     share the same "wants a numeric ID, not a name" quirk (see
@@ -12086,15 +12063,28 @@ def _resolve_item_id(name, bones=False):
     rather than looked up by name, which is how every tool can take a bone.
     A bone's NAME is accepted only with `bones`, for the tools that do the
     same thing to a bone as to any item; elsewhere the answer names the id, so
-    a command meant for an object never lands on a bone by accident."""
+    a command meant for an object never lands on a bone by accident.
+
+    With `kind` ("object", "light" or "camera") the answer is an item of that kind
+    or nothing: an object "Lamp" is no light, but a light of that name is found."""
     if _is_id(name):
+        if kind and name[0] != _KIND_DIGIT[kind]:
+            return None, {"error": _NOT_THAT_KIND % (name, kind)}
         return name, {"result": {"name": name, "id": name}}
     id_resp = _query("get_item_id", name)
     result = id_resp.get("result") or {}
     if result.get("bone_of") and not bones:
         return None, {"error": "%s is a bone of %s. To use this tool on it anyway, give its "
                                "id: %s" % (name, result["bone_of"], result.get("id"))}
-    return result.get("id"), id_resp
+    item_id = result.get("id")
+    if kind and item_id and item_id[0] != _KIND_DIGIT[kind]:
+        # The ring's lookup stops at the first item of that name, objects first.
+        row = next((row for row in _hierarchy_rows() or [] if row.get("name") == name
+                    and row.get("type") == kind.upper() and row.get("id")), None)
+        if row is None:
+            return None, {"error": "no %s is called %s (%s is)" % (kind, name, item_id)}
+        return row["id"], {"result": {"name": name, "id": row["id"]}}
+    return item_id, id_resp
 
 
 def _set_reference_item(command, item, reference):
@@ -12777,7 +12767,7 @@ def lw_get_hierarchy() -> str:
     """Get parent/child and IK (target/goal/pole) relationships for every
     object, light, and camera in the scene - e.g. before rigging on top
     of an object that's already parented to something else. Each item
-    reports its own name/type plus the name of its parent (None if it
+    reports its own name/type/id plus the name of its parent (None if it
     has none), and its IK target/goal/pole items if any are set. Uses
     LWItemInfo.parent()/target()/goal()/pole(), confirmed via NewTek's
     official SDK docs - the same LWItemInfo class already proven safe
