@@ -87,6 +87,21 @@ def _sorted_out(data):
     return rest, surfaces
 
 
+def same_as_file(saved, copy):
+    """True when LightWave's copy of an object in the scene says what its file does, so
+    reading the file again would lose nothing. Only sure for objects whose nodes
+    LightWave writes back unchanged; pictures must be listed alike, as surfaces may
+    refer to them by number. The subdivision levels in an APSL map are left out:
+    LightWave puts the scene's there when it loads the object."""
+    def held(data):
+        rest, surfaces = _sorted_out(data)
+        pictures = [body for tag, body in chunks(data)
+                    if tag == b"CLIP" or tag == b"FORM" and body[:4] == b"CLIP"]
+        return [chunk for chunk in rest
+                if not (chunk[0] == b"VMAD" and chunk[1][:4] == b"APSL")], surfaces, pictures
+    return held(saved) == held(copy)
+
+
 def same_besides_graphs(before, after, checked):
     """True when two copies of an object say the same. For the surfaces in `checked`,
     whose node graphs were compared already, only their other settings count, and

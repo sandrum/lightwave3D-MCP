@@ -176,6 +176,64 @@ def test_objects_are_compared_by_content():
     assert not lwo.same_besides_graphs(before, lwo3([], [(b"s", [smooth], b"1234")], b"\1" * 12), ["s"])
 
 
+@pytest.fixture
+def saved(scene, server, monkeypatch, tmp_path):
+    """The object files are really there, holding what the scene has now."""
+    os.makedirs(tmp_path / "Objects")
+    for name, found in scene.disk.items():
+        (tmp_path / "Objects" / (name + ".lwo")).write_bytes(mesh(3, surfaces=sorted(found.items())))
+    monkeypatch.setattr(server, "_content_directory", lambda: str(tmp_path))
+    monkeypatch.setattr(server, "_files_from_content", lambda text, content: [])
+    scene.copied = []
+    copy = server._copy_scene_objects
+
+    def record(text, folder, only=None):
+        copies, why = copy(text, folder, only)
+        scene.copied.append(sorted(copies or ()))
+        return copies, why
+    monkeypatch.setattr(server, "_copy_scene_objects", record)
+    return scene
+
+
+def test_an_object_as_its_file_says_is_copied_once(saved):
+    saved.live["ball"]["skin"] = b"red"
+    _, warning = saved.reload()
+    assert saved.live["ball"]["skin"] == b"red" and "ball.lwo were put back" in warning
+    ball, floor = "Objects/ball.lwo", "Objects/floor.lwo"
+    assert saved.copied == [[ball, floor], [ball], [ball]]
+    assert not [entry for entry in saved.log if entry.endswith("wood")]
+
+
+def test_nothing_unsaved_at_all_is_one_round_of_copies(saved):
+    stopped, warning = saved.reload()
+    assert stopped is None and "Unsaved" not in warning and "LOST" not in warning
+    assert len(saved.copied[0]) == 2 and not any(saved.copied[1:])
+    assert saved.log == ["load"]
+
+
+def test_a_name_shared_with_an_unchanged_object_is_still_not_guessed(saved, tmp_path):
+    for found in (saved.disk, saved.live):
+        found["floor"] = {"skin": b"brown"}
+    (tmp_path / "Objects" / "floor.lwo").write_bytes(mesh(3, surfaces=[("skin", b"brown")]))
+    saved.live["ball"]["skin"] = b"red"
+    _, warning = saved.reload()
+    assert "CHANGES LOST" in warning and "ball.lwo" in warning and "floor.lwo" not in warning
+    assert saved.imports() == []
+
+
+def test_same_as_file():
+    def lwo3(*parts):
+        body = b"LWO3" + b"".join(lwo._chunk(tag, value) for tag, value in parts)
+        return b"FORM" + len(body).to_bytes(4, "big") + body
+    points, one, two = (b"PNTS", b"\0" * 12), (b"FORM", b"CLIP    one."), (b"FORM", b"CLIP    two.")
+    level = [(b"VMAD", b"APSL\0\1APS.Level\0" + value) for value in (b"\2", b"\3")]
+    saved = lwo3(points, one, two, level[0])
+    assert lwo.same_as_file(saved, lwo3(points, one, two, level[1]))
+    assert not lwo.same_as_file(saved, lwo3(points, two, one, level[0]))
+    assert not lwo.same_as_file(saved, lwo3((b"PNTS", b"\1" * 12), one, two, level[0]))
+    assert not lwo.same_as_file(saved, lwo3(points, one, two, (b"VMAD", b"TXUV\0\1uv")))
+
+
 def test_what_cannot_be_put_back_is_kept_and_named(scene):
     scene.live["ball"]["skin"], scene.live["floor"]["wood"] = b"red", b"green"
     scene.broken.add("skin")

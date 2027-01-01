@@ -9,6 +9,7 @@ Two kinds of check:
 - command sequences: the exact commands a tool sends, in the form Cmd
   History shows them, as confirmed live (see PLAN.md).
 """
+import os
 import asyncio
 import inspect
 import json
@@ -48,7 +49,7 @@ def test_a_reply_is_sent_once_as_plain_json(server, fake_layout, fake_query):
 
 def test_mtime_of_a_missing_file_is_none(server, tmp_path):
     # The reply file briefly doesn't exist while the plug-in replaces it.
-    assert server._mtime(str(tmp_path / "nope.json")) is None
+    assert server._file_version(str(tmp_path / "nope.json")) is None
 
 
 # --- bones ----------------------------------------------------------------
@@ -270,3 +271,31 @@ def test_bad_alert_level_or_nothing_sends_nothing(server, fake_layout):
     assert "error" in reply(server.lw_set_dialog_handling(alert_level="loud"))
     assert "error" in reply(server.lw_set_dialog_handling())
     assert fake_layout.calls == []
+
+
+def test_an_answer_within_the_same_clock_tick_is_seen(server, fake_layout, monkeypatch, tmp_path):
+    """Two answers can carry the same time; each is a new file."""
+    path = tmp_path / "answer.json"
+    path.write_text("1")
+    os.utime(path, ns=(10 ** 18, 10 ** 18))
+    monkeypatch.setattr(server, "RESPONSE_PATH", str(path))
+
+    def ring(topic, command):
+        new = tmp_path / "answer.tmp"
+        new.write_text("2")
+        os.utime(new, ns=(10 ** 18, 10 ** 18))
+        os.replace(new, path)
+    monkeypatch.setattr(server, "_layout", lambda: type("L", (), {"Ring": staticmethod(ring)}))
+    assert server._ask_ring("ping", timeout=0.5) == 2
+
+
+def test_node_changes_keep_their_slower_pace(server, monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "RESPONSE_PATH", str(tmp_path / "never.json"))
+    monkeypatch.setattr(server, "_layout", lambda: type("L", (), {"Ring": staticmethod(lambda *a: None)}))
+    monkeypatch.setitem(server._undo_hazard, "ring_write", False)
+    monkeypatch.setitem(server._last_command, "at", None)
+    for command, pace in (("ping", 0.005), ("import_node_graph", 0.1)):
+        pauses = []
+        monkeypatch.setattr(server.time, "sleep", pauses.append)
+        server._ask_ring(command, timeout=0.01)
+        assert set(pauses) == {pace}

@@ -5992,3 +5992,27 @@ objects first; give them the ID.
 
 Checked live with three items called "Lamp": each tool changed the right one, by ID and by
 name, and was refused with another kind's ID.
+
+## Faster settings changes
+
+Dec 31 2026. `lw_set_fog` on the heavy copy, with two unsaved material changes, took 90
+seconds; 35 of them were LightWave loading the scene. It takes 67 now:
+
+- **The server looked for the ring's answer every 0.1 seconds**, and the ring answers in
+  about 2 ms. It looks every 5 ms now, which helps every reading tool: 1,950 questions in 20
+  seconds, none wrong or missing. Answers are told apart by the file's ID too
+  (`_file_version`), as two can carry the same time. The commands that change nodes keep the
+  slower pace, because the unsolved crashes followed quick runs of those.
+- **Objects that are as their files say are copied once, not twice**, and their nodes are not
+  exported: a reload can't lose anything of them (`same_as_file`). The 287 MB object in this
+  scene takes LightWave 11 seconds to write. The subdivision levels in the copy differ from
+  the file and are left out of the comparison: all 78 went from 2 to 3, the scene's
+  `SubPatchLevel 3 3`.
+
+Objects with textures are always copied twice, since LightWave writes their nodes back a
+little differently. What is left is mostly LightWave's own: the load, and one copy of each
+object. That copy can't be skipped, as nothing else tells whether an object has unsaved
+changes.
+
+Checked live: both material changes back, the pictures of eight surfaces, all 290 items and
+the folder settings as before.

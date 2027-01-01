@@ -3754,12 +3754,21 @@ def _put_graph_back(name, kept):
     return _same_graph(kept, _whole_graph(name))
 
 
+def _is_as_saved(path, copy):
+    """True when an object in the scene, saved to `copy`, is what its file holds."""
+    try:
+        return lw_mcp_lwo.same_as_file(_read_bytes(path), _read_bytes(copy))
+    except (OSError, ValueError, struct.error):
+        return False
+
+
 def _keep_unsaved(text, folder):
     """Before a reload, which reads every object from its file again and so
     drops surface changes that were never saved: copy each object as it is now
     and export its surfaces' node graphs. Returns ((copies, graphs), None) or
     (None, reason); graphs is {surface: (object path, graph)}. A surface name
-    used by several objects can't be told apart by the ring, so it has none."""
+    used by several objects can't be told apart by the ring, so it has none.
+    Objects that are as their files say can't lose anything and are left out."""
     copies, why = _copy_scene_objects(text, os.path.join(folder, "before"))
     if why:
         return None, why
@@ -3767,9 +3776,13 @@ def _keep_unsaved(text, folder):
     for path, copy in copies.items():
         for name in lw_mcp_lwo.surface_names(_read_bytes(copy)):
             owners.setdefault(name, []).append(path)
+    content = _content_directory() or ""
+    copies = {path: copy for path, copy in copies.items()
+              if not _is_as_saved(os.path.join(content, _full_path(path)), copy)}
     graphs = {}
     for name, paths in owners.items():
-        graph = _whole_graph(name) if len(paths) == 1 and "|" not in name else None
+        known = len(paths) == 1 and paths[0] in copies and "|" not in name
+        graph = _whole_graph(name) if known else None
         if graph:
             graphs[name] = (paths[0], graph)
     return (copies, graphs), None
@@ -3796,7 +3809,7 @@ def _restore_unsaved(text, folder, kept):
     left = list(copies)
     back = []
     try:
-        now, why = _copy_scene_objects(text, os.path.join(folder, "after"))
+        now, why = _copy_scene_objects(text, os.path.join(folder, "after"), list(copies))
         if why:
             raise OSError(why)
         differ = [path for path in now if _read_bytes(now[path]) != _read_bytes(copies[path])]
@@ -8902,17 +8915,6 @@ def lw_set_keyframe(name: str, frame: int, position: list = None, rotation: list
 RING_TOPIC = "MCP"
 
 
-def _mtime(path):
-    """A file's modification time, or None if it doesn't exist - including
-    the moment lw_mcp_ring.py replaces the reply file (it removes the old
-    one, then renames the new one in), which used to surface as a
-    FileNotFoundError from a bare exists()/getmtime() pair."""
-    try:
-        return os.path.getmtime(path)
-    except OSError:
-        return None
-
-
 def _query(command, arg="", timeout=5.0):
     """Ask the ring. If a crash left the Content Directory on a temporary
     folder, that is put right first."""
@@ -8944,6 +8946,17 @@ def _with_known_names(reply):
     return reply
 
 
+def _file_version(path):
+    """Changes whenever the file is written anew, even twice within one tick of the
+    clock: the ring's answer is a new file each time. None when it isn't there, as in
+    the moment the ring replaces it."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found.st_mtime_ns, found.st_ino, found.st_size
+
+
 def _ask_ring(command, arg="", timeout=5.0):
     """Read path over LWComRing. Requires lw_mcp_ring.py to be loaded AND
     activated (Utilities > Master Plugins) in the current Layout session -
@@ -8953,22 +8966,23 @@ def _ask_ring(command, arg="", timeout=5.0):
     if command in _RING_WRITE_COMMANDS:
         _undo_hazard["ring_write"] = True
     _settle()
-    before_mtime = _mtime(RESPONSE_PATH)
+    before = _file_version(RESPONSE_PATH)
+    # The ring answers in about 2 ms. Commands that change nodes keep a slower pace:
+    # quick runs of them have been followed by crashes.
+    pause = 0.1 if command in _RING_WRITE_COMMANDS else 0.005
 
     cmd_string = ("%s %s" % (command, arg)).strip()
     _layout().Ring(RING_TOPIC, cmd_string)
 
     deadline = time.time() + timeout
     while time.time() < deadline:
-        mtime = _mtime(RESPONSE_PATH)
-        if mtime is not None:
-            if before_mtime is None or mtime > before_mtime:
-                try:
-                    with open(RESPONSE_PATH) as f:
-                        return json.load(f)
-                except (ValueError, OSError):
-                    pass
-        time.sleep(0.1)
+        if _file_version(RESPONSE_PATH) not in (None, before):
+            try:
+                with open(RESPONSE_PATH) as f:
+                    return json.load(f)
+            except (ValueError, OSError):
+                pass
+        time.sleep(pause)
 
     return {"error": "timed out - is lw_mcp_ring.py loaded AND activated in Master Plugins this session?"}
 
