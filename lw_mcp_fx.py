@@ -99,6 +99,12 @@ KINDS = {
         "plugin": "FX_Gravity", "header": "format 1", "starts": {2: "g0"},
         "fields": {"gravity": _vector(2, 1)},
     },
+    # Header, number of links, one line per link, piece mode. Written by
+    # server._put_hard_link, as another mode needs an empty list of links.
+    "hardlink": {
+        "plugin": "FX_HardLink", "header": "ver 3", "starts": {},
+        "fields": {"piece_mode": _choice(-1, 0, ("parts", "one_piece", "point_set"))},
+    },
     "wind": {
         "plugin": "FX_Wind", "header": "format 1",
         "starts": {1: "windflag", 2: "w0", 3: "ts", 4: "tv"},
@@ -349,6 +355,8 @@ def _expect(kind, lines):
     for number, word in spec["starts"].items():
         if lines[number].split()[:1] != [word]:
             raise problem
+    if kind == "hardlink" and lines[1].strip() != str(len(lines) - 3):
+        raise problem
     if kind == "cloth":
         values = _value_lines(lines)
         basic = lines[5].split()

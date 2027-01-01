@@ -2347,7 +2347,11 @@ def lw_apply_plugin(plugin_class: str, name: str, item: str = "") -> str:
     reports the new 1-based `index`, or `applied: false` if it did not
     appear (a class that doesn't fit the item, say). Confirmed live for all
     eight classes, with no dialogs; the plug-in's own panel is not opened
-    (EditServer would, and is not offered)."""
+    (EditServer would, and is not offered).
+
+    FX_HardLink is added by loading an edited copy of the scene, with the side
+    effects of lw_set_plugin_settings: applied the plain way it makes every
+    save of the scene enormous."""
     plugin_class, name, item = str(plugin_class).strip(), str(name).strip(), str(item or "").strip()
     item_id, error = _plugin_target(plugin_class, item)
     if error:
@@ -2362,9 +2366,21 @@ def lw_apply_plugin(plugin_class: str, name: str, item: str = "") -> str:
     before = _plugins_on(item, plugin_class)
     if before is None:
         return json.dumps({"error": "could not read the plug-ins first"})
+    warning = None
+    if name == "FX_HardLink":
+        if not _host_is_local():
+            return json.dumps({"error": "FX_HardLink is added by loading an edited scene copy, which "
+                                        "needs LightWave on the same machine as the server"})
+        if any(entry["name"] == name for entry in before):
+            return json.dumps({"error": "%s already has FX_HardLink" % item})
+        stopped, warning = _put_hard_link(item_id)
+        if stopped is not None:
+            return json.dumps(stopped)
     try:
         lw = _layout()
-        if item_id:
+        if warning is not None:
+            pass
+        elif item_id:
             lw._send_command("ApplyServerByItemID", [item_id, plugin_class, name])
         else:
             lw._send_command("ApplyServer", [plugin_class, name])
@@ -2380,6 +2396,9 @@ def lw_apply_plugin(plugin_class: str, name: str, item: str = "") -> str:
         if result["applied"]:
             result["index"] = after[-1]["index"]
         result["plugins"] = [e["name"] for e in after]
+    if warning is not None:
+        result.update(sent="loaded a scene copy with %s" % name, warning=warning,
+                      note=_HARD_LINK_NOTE)
     return json.dumps({"result": result})
 
 
@@ -4048,6 +4067,10 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
             return None, {"error": "lines must have %d entries (the block's current "
                                    "length), got %d" % (len(block["body"]), len(lines)),
                           "current": block["body"]}
+        if block["name"] == "FX_HardLink" and lines[1].strip() != block["body"][1].strip():
+            return None, {"error": "the second line is how many links follow and can't be changed: "
+                                   "a wrong number hangs LightWave. lw_set_fx_settings changes the "
+                                   "piece mode"}
         if _same_settings(lines, block["body"]):
             return None, {"result": {"changed": False, "note": "lines already match; "
                                                                "nothing was loaded"}}
@@ -4093,6 +4116,43 @@ def _fx_blocks(text):
 def _plugin_class_of(block):
     return next((plugin_class for plugin_class, names in _SETTINGS_FILE_CLASSES.items()
                  if block["file_class"] in names), block["file_class"])
+
+
+def _put_hard_link(item_id, mode=0):
+    """Put FX_HardLink on an object, or give the one it has another piece mode, by loading
+    an edited copy of the scene. Returns (error answer or None, warning).
+
+    Not with ApplyServer: the plug-in then starts with whatever memory held as its number of
+    links, and LightWave writes that many lines at every save (385 million once, 1.1 GB).
+    Without links in the file it finds them when the simulation is calculated."""
+    def edit(text):
+        block = next((b for b in _parse_scene_plugins(text) if b["name"] == "FX_HardLink"
+                      and str(b["item_id"]).upper() == str(item_id).upper()), None)
+        lines = text.splitlines(keepends=True)
+        end = "\r\n" if "\r\n" in text else "\n"
+        body = ["ver 3" + end, "0" + end, "%d %s" % (mode, end)]
+        if block:
+            first = block["first_line"]
+            lines[first:first + len(block["body"])] = body
+            return "".join(lines), None
+        inside, last = False, 0
+        for number, line in enumerate(lines):
+            section = _ITEM_SECTION.match(line)
+            if section and not line.startswith("AddBone "):
+                inside = section.group(1).upper() == str(item_id).upper()
+            elif inside and line.startswith("Plugin DisplacementHandler "):
+                last = int(line.split()[2])
+            elif inside and line.startswith("UseObjGI "):
+                lines[number:number] = ["Plugin DisplacementHandler %d FX_HardLink%s"
+                                        % (last + 1, end)] + body + ["EndPlugin" + end]
+                return "".join(lines), None
+        return None, {"error": "could not find the object's place in the saved scene"}
+
+    return _reload_edited_copy(edit)
+
+
+_HARD_LINK_NOTE = ("parent the object to one that cloth (FX_MotionDrive) moves, usually a chain "
+                   "of 2-point polygons, then run lw_calculate_fx; a hard body moves nothing")
 
 
 def _fx_on_item(item):
@@ -4145,7 +4205,9 @@ def lw_calculate_fx(timeout_seconds: int = 600) -> str:
     FX_Distortion (SoftFX) or FX_Break (HardFX) on an object;
     CustomObjHandler FX_Collision on an object to collide with, FX_Gravity or
     FX_Wind on a null, FX_Emitter on a null for particles. Then
-    lw_set_fx_settings. Nothing falls without gravity: an FX_Gravity null, or
+    lw_set_fx_settings. To carry a detailed object on a simple cloth, parent it
+    to the cloth and give it FX_HardLink (rigid pieces) or FX_MetaLink (bends
+    along). Nothing falls without gravity: an FX_Gravity null, or
     a cloth's own `gravity`. A cloth collides with nothing until its
     `collision_detect` is set. Read the result with lw_get_bounds at the
     frames of interest (a cloth that stayed flat did not simulate), or look
@@ -4206,7 +4268,7 @@ def lw_calculate_fx(timeout_seconds: int = 600) -> str:
 def lw_get_fx_settings(item: str) -> str:
     """Read the FX plug-ins on an item with their settings by name, where
     known: `cloth` (ClothFX), `soft` (SoftFX), `hard` (HardFX), `particles`
-    (emitter), `collision`, `wind` and `gravity`, as lw_set_fx_settings takes
+    (emitter), `collision`, `wind`, `gravity` and `hardlink`, as lw_set_fx_settings takes
     them. A block with an envelope or texture may be refused; read its raw
     lines with lw_get_plugin_settings. Read from a saved copy of the scene."""
     blocks, problem = _fx_on_item(item)
@@ -4298,6 +4360,10 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
     (starts at 0: negative falls), bounce_percent, collision_by (node, box,
     sphere), self_interaction and interaction between pieces, velocity
     [x, y, z], rotation_percent, axis, impact_effect.
+    kind "hardlink" (FX_HardLink, on an object parented to a cloth, usually a
+    chain of 2-point polygons): piece_mode - parts (each connected piece follows
+    the nearest polygon of the cloth and stays rigid), one_piece (the whole
+    object follows one) or point_set (each point set moves as one).
     kind "soft" (FX_Distortion, jiggle): operator1_map - the points that move,
     a weight map, point set or surface name, "all" or "none" - with
     operator1_size_percent, operator1_wave_cycle and operator1_wave_size in
@@ -4321,6 +4387,22 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
         lines = lw_mcp_fx.encode(kind, block["body"], settings)
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
+    if kind == "hardlink" and lines != block["body"]:
+        if not _host_is_local():
+            return json.dumps({"error": "this loads an edited scene copy, which needs LightWave "
+                                        "on the same machine as the server"})
+        stopped, warning = _put_hard_link(block["item_id"], int(lines[-1].split()[0]))
+        if stopped is not None:
+            return json.dumps(stopped)
+        blocks, problem = _fx_on_item(item)
+        found = next((b for b in blocks or [] if b["name"] == plugin), None)
+        if found is None or found["body"][-1].split() != lines[-1].split():
+            return json.dumps({"error": "loaded, but the setting did not read back: %s"
+                                        % (problem or (found and found["body"])),
+                               "warning": warning})
+        return json.dumps({"result": {"changed": True, "item": item, "kind": kind,
+                                      "settings": lw_mcp_fx.decode(kind, found["body"]),
+                                      "warning": warning, "note": _HARD_LINK_NOTE}})
     answer = json.loads(lw_set_plugin_settings(_plugin_class_of(block), block["index"],
                                                lines, item))
     if answer.get("read_back"):

@@ -5816,8 +5816,7 @@ Confirmed live:
 
 **FX_MetaLink** on an object parented to a cloth follows the cloth (box and sheet both from
 1.2 m to -0.582 m by frame 20). Under a hard body it does nothing. It is exported and drawn
-like cloth now. **FX_HardLink** is treated the same way, but was never seen to do anything:
-parenting to the hard body was not enough, and what else it needs is unknown.
+like cloth now. **FX_HardLink** is treated the same way; it needs a cloth too ("FX_HardLink").
 
 **Do not change the number in FX_HardLink's second line.** It is a count, not an item id.
 268,435,456 there kept Layout busy for about 8 minutes on a load (20 million took 37 s in
@@ -6072,3 +6071,33 @@ loaded with `attended=True`:
   `python27.dll+0xae5da`, the unsolved fault above. The ring had been asked for the open
   scene every second while the other plug-in ran. Whether that is the cause is not known, but
   an attended load now leaves the ring alone while one of the windows is open. Not tried again.
+
+## FX_HardLink
+
+Dec 31 2026. It carries a detailed object on a simple one: each piece stays rigid and follows
+one polygon of the object it is parented to. That one has to be moved by cloth dynamics; the
+manual's example is a chain of 2-point polygons (LightWave 2019 manual, "FX Linker"). Under a
+hard body it did nothing.
+
+Its lines: `ver 3`, the number of links, one line per link (the polygon that piece follows,
+from 0; -1 was seen in an extra entry with point sets), and the piece mode: 0 parts, 1 one
+piece, 2 point set. With no links in the file, the calculation finds the nearest ones and fills
+them in.
+
+**Never add it with `ApplyServer`.** The number of links then starts as whatever memory held.
+-10987428 did no harm; 385193320 made Layout write that many lines at a save: a 1.1 GB scene
+file, more than a minute, and "Can't open scene file" from the saves that had been given up on
+meanwhile. Every save would do it again. So `lw_apply_plugin` writes the block into a scene copy
+with 0 links and loads that, and `lw_set_plugin_settings` refuses another number.
+
+Confirmed live with four boxes on a chain of four lines, pinned at one end, 40 frames:
+
+- Parts: each box's middle was on its line's middle at frames 0, 10, 20 and 40, turned with it.
+- One piece: all four stayed in a row, on the third line. Point set: each pair moved as one.
+- Links 3, 2, 1, 0 written with `lw_set_plugin_settings` were kept by the calculation, and the
+  boxes followed those lines.
+- A snapshot of frame 20 shows the boxes on the chain.
+
+Changing the piece mode (`lw_set_fx_settings`, kind `hardlink`) empties the links. Loading the
+scene again drops the calculated motion, as with the other FX plug-ins: calculate after the
+last change. Not tried: a cloth with surfaces as the parent.

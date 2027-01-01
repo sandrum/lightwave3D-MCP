@@ -72,7 +72,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_remove_image(name)` | Remove an image from the Image Editor (done by the ring). |
 | `lw_get_item_plugins(item=)` | Read the plug-ins applied to an item (displacement, motion, custom object, object replacement) with their 1-based indexes and disabled flags; with no item, the scene-wide ones (image/pixel filters, volumetrics, environments, masters, generics). |
 | `lw_list_plugins(plugin_class)` | List every plug-in registered under a class, with its file path. |
-| `lw_apply_plugin(plugin_class, name, item=)` | Apply a plug-in with default settings; reports the new index. |
+| `lw_apply_plugin(plugin_class, name, item=)` | Apply a plug-in with default settings; reports the new index. `FX_HardLink` (rigid pieces carried by a cloth chain) reloads the scene. |
 | `lw_remove_plugin(plugin_class, index, item=)` | Remove the plug-in at an index. |
 | `lw_set_plugin_enabled(plugin_class, index, enabled, item=)` | Enable or disable a plug-in; reads the flag back. |
 | `lw_reorder_plugin(item, plugin_class, position, index= or name=)` | Move an item's plug-in to a position in its list. |
