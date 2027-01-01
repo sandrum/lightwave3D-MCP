@@ -59,6 +59,7 @@ from lwcommandport.layout import Layout
 from lwcommandport.modeler import Modeler
 
 import lw_mcp_audio  # WAV files
+import lw_mcp_compare  # a picture against the scene
 import lw_mcp_config  # shared ports/exchange folder - see .env.example
 import lw_mcp_fx  # FX settings and windows
 import lw_mcp_lwo  # reading object files for lw_get_bounds
@@ -11962,7 +11963,7 @@ def _particle_object(read, folder, frames):
 
 
 def _render_copy(folder, renderer, content, frames, camera, width, timeout_seconds, only=None,
-                 quick=False):
+                 quick=False, height=None):
     """Render `frames` (first, last, step; None for the current frame) from a
     copy of the scene. Returns ({frame: path}, info, None) or (None, None,
     error reply); the pictures are in `folder`."""
@@ -11985,7 +11986,7 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
     out_dir = os.path.join(folder, "out")
     os.makedirs(out_dir)
     # Check the request before asking Layout to save any object.
-    _, info, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera)
+    _, info, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera, height=height)
     if why:
         return failed(why)
     copies, why = _copy_scene_objects(text, folder)
@@ -12007,7 +12008,8 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
     if read["motions"]:
         text = lw_mcp_snapshot.use_motions(text, _parse_scene_plugins(text), read["motions"])
     mesh, cache, how = _particle_object(read, folder, range(first, last + 1, step))
-    edited, info, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera, copies, only)
+    edited, info, why = lw_mcp_snapshot.edit_scene(text, out_dir, width, camera, copies, only,
+                                                   height)
     if why:
         return failed(why)
     if mesh:
@@ -12148,6 +12150,108 @@ def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
         info["frame"] = number
         return [json.dumps({"result": info}), Image(data=_read_bytes(path), format="png")]
     return _with_renderer(width, timeout_seconds, render)
+
+
+@mcp.tool()
+def lw_compare_image(image: str, render: str = None, frame: int = None, camera: str = None,
+                     size: int = 480, only: list = None, quick: bool = False,
+                     timeout_seconds: int = 180, save_as: str = None, overwrite: bool = False):
+    """Compare a picture (a photo, painting, screenshot or earlier render) with the
+    scene, to rebuild it in Layout. Returns one sheet of four parts of the same
+    size: the picture and the scene above; both blended over each other, and
+    their outlines, below: the picture's orange, the scene's blue, white where
+    they meet.
+
+    `image` is the absolute path of any picture Windows can read (jpg, png, bmp,
+    tif, gif...). `render` is a picture file to compare it with instead of the
+    scene, such as a finished render: it is stretched to the image's shape.
+    `size` is the longer side of each part in pixels, 64 to 960.
+
+    The scene is rendered in the image's shape, whatever the camera's own is, as
+    the two cannot be laid over each other otherwise. Only the width of the view
+    changes for that. If the shapes differ, `shape_note` says what resolution to
+    give the camera (lw_set_camera_resolution) before a real render.
+
+    The numbers are for telling whether a change brought the scene closer, not
+    marks: `brightness` is 0 to 100 in 3 x 3 parts, top row first, and
+    `outlines` how much of the one's outlines lie near the other's (100 all, 0 no
+    more than by chance). Texture, shadows and things missing from either count as
+    outlines too, so expect far less than 100. Work in this order: camera and placement by the outlines, light
+    by the brightness, then materials.
+
+    `frame`, `camera`, `only`, `quick` and `timeout_seconds` are as in
+    lw_snapshot, and so is how it renders: a copy, with unsaved changes, and
+    nothing of yours touched. `save_as` also writes the sheet to a .png file."""
+    if not _host_is_local():
+        return json.dumps({"error": "this reads the picture on this machine, which needs "
+                                    "LightWave on the same machine as the server"})
+    for label, path in (("image", image), ("render", render)):
+        if path is None and label == "render":
+            continue
+        if not path or not _is_abs_path(str(path)):
+            return json.dumps({"error": "%s must be an absolute path" % label})
+        if not os.path.isfile(path):
+            return json.dumps({"error": "no such file: %s" % path})
+    if isinstance(size, bool) or not isinstance(size, int) or not 64 <= size <= 960:
+        return json.dumps({"error": "size must be a whole number from 64 to 960"})
+    if render is not None and (frame is not None or camera is not None or only is not None or quick):
+        return json.dumps({"error": "frame, camera, only and quick are for rendering the scene; "
+                                    "leave them out with render"})
+    if save_as is not None:
+        why = (_file_target_error(save_as, overwrite) if str(save_as).lower().endswith(".png")
+               else "save_as must end in .png")
+        if why:
+            return json.dumps({"error": why})
+    ids = None
+    if only is not None:
+        ids, why = _object_ids(only)
+        if why:
+            return json.dumps({"error": why})
+
+    def compare(folder, renderer=None, content=None):
+        picture, full, why = lw_mcp_compare.read_picture(image, folder, size=size)
+        if why:
+            return json.dumps({"error": why})
+        width, height = len(picture[0]) // 3, len(picture)
+        if min(width, height) < 16:
+            return json.dumps({"error": "the picture is too narrow to compare (%d x %d)" % full})
+        info = {"image": image, "image_size": list(full)}
+        path = render
+        if render is not None:
+            info["render"] = render
+        else:
+            pictures, shown, error = _render_copy(
+                folder, renderer, content, None if frame is None else (frame, frame, 1), camera,
+                width, timeout_seconds, ids, quick, height)
+            if error:
+                return error
+            number, path = next(iter(pictures.items()))
+            info.update(shown, frame=number)
+            if only is not None:
+                info["only"] = only
+        scene, other, why = lw_mcp_compare.read_picture(path, folder, width=width, height=height)
+        if why:
+            return json.dumps({"error": why})
+        wide, tall = info.pop("camera_size", other)
+        if abs((wide / tall) / (full[0] / full[1]) - 1) > .01:
+            info["shape_note"] = (
+                "render was stretched from %d x %d to the image's shape" % (wide, tall)
+                if render is not None else
+                "the camera is %d x %d; for the image's shape set it to %d x %d" % (
+                    wide, tall, max(1, round(tall * full[0] / full[1])), tall))
+        numbers, lines = lw_mcp_compare.measure(picture, scene)
+        info.update(numbers, width=width, height=height)
+        data = lw_mcp_compare.png(lw_mcp_compare.sheet(picture, scene, lines))
+        if save_as is not None:
+            with open(save_as, "wb") as handle:
+                handle.write(data)
+            info["saved"] = save_as
+        return [json.dumps({"result": info}), Image(data=data, format="png")]
+
+    if render is None:
+        return _with_renderer(size, timeout_seconds, compare)
+    with tempfile.TemporaryDirectory(prefix="lwmcp_") as folder:
+        return compare(folder)
 
 
 # One page holds every picture, so this bounds its size as well as the wait.

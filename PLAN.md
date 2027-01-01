@@ -6317,3 +6317,18 @@ object, the others in 4; measured on the chains, every fourth frame.
   grazed the cape, in 6 frames.
 
 **Not tried**: faster movement, larger turns and a nod.
+
+## Comparing with a picture
+
+Jan 1 2027. `lw_compare_image` renders the scene like `lw_snapshot` and lays it beside and over a picture.
+
+- **Windows reads the pictures** (WPF, started through PowerShell, about 0.4 s each), so nothing has to be
+  installed and every format it can show works. Photos stored lying down are turned (tag 274). Large ones
+  are halved step by step, as scaling in one go skips pixels.
+- **The scene is rendered in the picture's shape**, by changing only the scene copy's `FrameSize`. The height
+  of the view stays the same and its width changes: a 3:4 crop from the middle of a 4:3 render met the
+  scene rendered at 3:4 with 100 and 89 (the picture's outlines, the scene's).
+- **The outline score leaves out chance.** As a plain percentage two unrelated pictures reached 83, since busy
+  ones meet everywhere; with chance taken off they get 0 to 1 and the same picture 100. The same character
+  24 frames later in her walk got 69 and 56.
+- Live on a scene of 24 items: 55 s, 24 of them the render.

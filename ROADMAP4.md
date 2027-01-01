@@ -377,7 +377,7 @@ Without Modeler reads, a result can only be checked by saving the
 
 ## Goal: rebuild a picture from your own models
 
-Asked for on Jan 1 2027, not started. The user shows an image, names the models to use, and the
+Asked for on Jan 1 2027, started the same day. The user shows an image, names the models to use, and the
 server helps rebuild it in Layout. It should be as capable as possible and still general: any
 subject (a room, a vehicle, a character, a landscape), any models and any texture naming. Nothing
 in a tool may assume one character, one folder or one look; what differs goes in as an argument.
@@ -394,7 +394,8 @@ It goes in stages, each ending with a snapshot next to the image:
 
 Tools it needs, in order:
 
-- [ ] **Compare**: the image and a snapshot side by side, overlaid and as outlines, same size.
+- [x] **Compare**: `lw_compare_image` shows the image and a snapshot side by side, blended and as
+      outlines, same size, with numbers (PLAN.md "Comparing with a picture").
 - [ ] **Model catalog**: as in stage 1, for a folder or a list of files.
 - [ ] **Material from texture maps**: from a folder or a list of maps, with naming the caller can
       set, several UV tiles, and a choice of shader node. Color, roughness, metallic, normal and

@@ -160,11 +160,12 @@ def draft(text):
     return re.sub(r"(?m)^(RadiosityEnable\d*|EnableRadiosity) 1\b", r"\1 0", text)
 
 
-def edit_scene(text, out_dir, width, camera=None, objects=None, only=None):
+def edit_scene(text, out_dir, width, camera=None, objects=None, only=None, height=None):
     """(new text, info, None) or (None, None, reason).
 
     `out_dir` receives the picture and every other file the render writes.
-    `width` sets the picture's width, keeping each camera's shape. `camera`
+    `width` sets the picture's width, keeping each camera's shape unless `height`
+    is given too. `camera`
     renders through that camera instead of the current one. `objects` maps an
     object path in the scene to the file to load in its place. `only` is the ids
     of the objects to draw; the others are made inactive, so they still carry
@@ -187,9 +188,9 @@ def edit_scene(text, out_dir, width, camera=None, objects=None, only=None):
     for entry in cameras:
         if "size_line" not in entry:
             continue
-        height = max(1, round(width * entry["height"] / entry["width"]))
-        lines[entry["size_line"]] = "FrameSize %d %d" % (width, height)
-        entry["new_height"] = height
+        tall = height or max(1, round(width * entry["height"] / entry["width"]))
+        lines[entry["size_line"]] = "FrameSize %d %d" % (width, tall)
+        entry["new_height"] = tall
         if "multiplier_line" in entry:
             lines[entry["multiplier_line"]] = "ResolutionMultiplier 1.0"
 
@@ -228,6 +229,8 @@ def edit_scene(text, out_dir, width, camera=None, objects=None, only=None):
                   if line.startswith("CurrentFrame ")), 0)
     info = {"camera": names[current], "width": width,
             "height": cameras[current]["new_height"], "current_frame": frame}
+    if height:
+        info["camera_size"] = [cameras[current]["width"], cameras[current]["height"]]
     return "\n".join(result), info, None
 
 
