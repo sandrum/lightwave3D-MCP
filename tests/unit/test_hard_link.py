@@ -75,6 +75,24 @@ def test_another_piece_mode_starts_without_links(server, scene):
     assert scene.loads == 2
 
 
+def test_the_same_piece_mode_again_finds_the_links_again(server, scene):
+    server.lw_apply_plugin("DisplacementHandler", "FX_HardLink", "links")
+    scene.text = scene.text.replace("ver 3\n0\n0 \n", "ver 3\n2\n0\n1\n0 \n")     # calculated
+    assert reply(server.lw_set_fx_settings("links", "hardlink", {"piece_mode": "parts"}))["result"]["changed"]
+    assert "ver 3\n0\n0 \nEndPlugin" in scene.text and scene.loads == 2
+
+
+def test_calculating_says_when_old_links_were_used(server, scene, fake_layout, fake_query, monkeypatch):
+    monkeypatch.setattr(fx, "window_titles", lambda: [])
+    monkeypatch.setattr(server, "_wait_for_fx", lambda seconds: None)
+    monkeypatch.setattr(server, "_timing", lambda: {"first_frame": 0, "last_frame": 9, "frame": 0})
+    fake_query.replies["ping"] = {"result": "pong"}
+    server.lw_apply_plugin("DisplacementHandler", "FX_HardLink", "links")
+    assert "kept_links" not in reply(server.lw_calculate_fx())["result"]
+    scene.text = scene.text.replace("ver 3\n0\n0 \n", "ver 3\n2\n0\n1\n0 \n")
+    assert "piece_mode again" in reply(server.lw_calculate_fx())["result"]["kept_links"]
+
+
 def test_the_number_of_links_cannot_be_changed(server, scene):
     server.lw_apply_plugin("DisplacementHandler", "FX_HardLink", "links")
     for lines in (["ver 3", "268435456", "0 "],):

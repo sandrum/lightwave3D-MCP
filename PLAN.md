@@ -6100,4 +6100,19 @@ Confirmed live with four boxes on a chain of four lines, pinned at one end, 40 f
 
 Changing the piece mode (`lw_set_fx_settings`, kind `hardlink`) empties the links. Loading the
 scene again drops the calculated motion, as with the other FX plug-ins: calculate after the
-last change. Not tried: a cloth with surfaces as the parent.
+last change.
+
+On a cloth with surfaces (Dec 31 2026): a cape of 8 by 8 polygons, 1.6 m wide, with four
+separate plates, two small ones on one polygon each, one over a corner between polygons and one
+covering several.
+
+- Square polygons pinned along an edge, and triangles pinned at two corners in a side wind, 30
+  frames: every plate kept its size, its height above its polygon and its angle to it. The worst
+  was 1.3 degrees, on the free corner of the squares, which were bent themselves by then.
+- A subdivided cape: the links are to the finely divided surface as triangles (1152 at level 3),
+  not to the cage, and the plates sat on that surface just as exactly.
+- **The links are polygon numbers and outlive a change of the mesh.** Going from level 3 to 4
+  and calculating again put the plates 0.2 to 0.95 m from their places, without a word from
+  LightWave. Setting `piece_mode` again, the same one included, empties the links so that they
+  are found again, and `lw_calculate_fx` says when it used links from before (`kept_links`).
+- A rigid plate does not bend along, so a large one dips into the cloth where that curves.

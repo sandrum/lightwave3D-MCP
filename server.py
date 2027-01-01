@@ -4257,11 +4257,19 @@ def lw_calculate_fx(timeout_seconds: int = 600) -> str:
         return json.dumps({"error": "LightWave did not come through the calculation - check "
                                     "Layout for a crash or a dialog"})
     sections = _scene_sections(text)
-    return json.dumps({"result": {
+    result = {
         "plugins": [{"item": _name_for_id(sections, block["item_id"]), "plugin": block["name"]}
                     for block in blocks],
         "frames": [int(timing["first_frame"]), int(timing["last_frame"])],
-        "seconds": round(time.monotonic() - started, 1)}})
+        "seconds": round(time.monotonic() - started, 1)}
+    kept = [_name_for_id(sections, block["item_id"]) for block in blocks
+            if block["name"] == "FX_HardLink" and len(block["body"]) > 3]
+    if kept:
+        result["kept_links"] = (
+            "%s kept the FX_HardLink links from before. If the cloth's polygons or subdivision "
+            "level changed since, its pieces are now in the wrong places: set piece_mode again "
+            "with lw_set_fx_settings, then calculate" % ", ".join(kept))
+    return json.dumps({"result": result})
 
 
 @mcp.tool()
@@ -4363,7 +4371,9 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
     kind "hardlink" (FX_HardLink, on an object parented to a cloth, usually a
     chain of 2-point polygons): piece_mode - parts (each connected piece follows
     the nearest polygon of the cloth and stays rigid), one_piece (the whole
-    object follows one) or point_set (each point set moves as one).
+    object follows one) or point_set (each point set moves as one). The links are
+    kept as polygon numbers: after changing the cloth's polygons or its subdivision
+    level, set piece_mode again (the same one will do) to have them found again.
     kind "soft" (FX_Distortion, jiggle): operator1_map - the points that move,
     a weight map, point set or surface name, "all" or "none" - with
     operator1_size_percent, operator1_wave_cycle and operator1_wave_size in
@@ -4387,7 +4397,8 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
         lines = lw_mcp_fx.encode(kind, block["body"], settings)
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
-    if kind == "hardlink" and lines != block["body"]:
+    # Setting the mode it has finds the links again.
+    if kind == "hardlink" and (lines != block["body"] or lines[1].strip() != "0"):
         if not _host_is_local():
             return json.dumps({"error": "this loads an edited scene copy, which needs LightWave "
                                         "on the same machine as the server"})
