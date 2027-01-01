@@ -4390,7 +4390,8 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
     object_subdiv, infinite, object_advanced), mode (bounce, stick, erase,
     event, scatter, attract), radius in metres, bounce_percent,
     friction_power, fix_power, roughness_percent, probability_percent. `type`
-    object collides with the object's own surface, sphere with `radius`;
+    object collides with the object's own surface as modelled, object_subdiv with
+    the smooth one of a subdivided object, sphere with `radius`;
     infinite is everywhere, so for a floor use plane or object.
     bounce_percent is also how firmly things are held out: it starts at 200;
     below 100 cloth sinks into the object, and at 10 falls through it.

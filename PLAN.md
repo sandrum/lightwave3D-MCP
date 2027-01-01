@@ -6154,3 +6154,23 @@ corners in a side wind, frames 15 and 30:
 `_Morphing`, and was off on the objects tried. The tool now switches it on. Amounts 0.5 and 1
 moved a strap 5 and 10 cm towards a target 10 cm higher. The amount can be animated:
 `lw_add_envelope(item, "MorphAmount")`, then `lw_set_envelope_key`.
+
+## A cape on a character
+
+Dec 31 2026. Whether the separate parts work together: a round body 1.6 m tall with two bones,
+walking 1 m in 20 frames while the upper one bends forward 35 degrees; a cape of 10 by 14
+polygons parented to the upper bone and pinned along its top; on it a strap with FX_MetaLink and
+three plates with FX_HardLink. 40 frames, measured at 0, 10, 20, 30 and 40.
+
+- An item parented to a bone by `lw_set_parent` stayed exactly where it was, with Layout's Parent
+  in Place on, as it is here. Not tried with it off.
+- The pinned edge was where the bone takes it at every frame, to the millimetre.
+- No point of the cape was inside the body, which is collided with as its bones bend it. With
+  `collision_detect` "none" 39 of 165 points were, up to 24 cm deep.
+- The strap's distance from the cape stayed 2.6 to 3.3 cm (3 at rest), the plates' 2.8 to 3.3 cm,
+  and the plates kept their shape.
+- **Collision with a subdivided body**: type `object` is the cage. On a coarse six-sided one the
+  cape stopped 1.4 to 3 cm short of the skin; with `object_subdiv` it came to 1 cm, as on a plain
+  body. `object_advanced` was like `object`. None let it in.
+
+The points were measured, not the middles of the polygons, and not every frame.

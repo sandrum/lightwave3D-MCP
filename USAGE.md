@@ -135,6 +135,12 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_get_content_directories()` | Read every Preferences > Paths folder (and Content, Temp, Plugins...), by LightWave's internal names. |
 | `lw_set_content_type_directory(content_type, dirname)` | Set one Paths folder ("Objects", "Scenes", "Vertex Cache", ...); reads it back. Refuses the four LightWave ignores. |
 
+**A cape on a character**, tried on a body bent by its bones: pin the cape's top edge with a
+point set; `lw_set_parent` the cape to the *bone* it hangs from (use the bone's id; with Layout's Parent in Place on, it stays where it is);
+give the cape `FX_MotionDrive` with `fix` the point set, a `gravity` and `collision_detect` "all"; give
+the body `FX_Collision` with `type` "object", or "object_subdiv" if it is subdivided. Straps
+(`FX_MetaLink`) and plates (`FX_HardLink`) are parented to the cape. Then `lw_calculate_fx`.
+
 **Item queries & hierarchy**
 
 | Tool | Description |
