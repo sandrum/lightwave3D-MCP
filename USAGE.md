@@ -220,7 +220,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_set_limited_bones(item, number)` | Set the object's Limited Bones number (NumLimitedBones). |
 | `lw_set_bone_source(item, source)` | Make an object use another object's bones (BoneSource), or `none`. |
 | `lw_set_bone_draw_as_joint(item, enabled)` | Draw a bone in the joint style (BoneMayaStyleDraw), by bone id. |
-| `lw_set_morph(item, target=, amount=)` | Set an object-to-object Morph target/amount. |
+| `lw_set_morph(item, target=, amount=)` | Set an object-to-object Morph target/amount, and switch the object's morph step on if it is off. |
 | `lw_save_endomorph(item, name)` | Bake an object's current deformed positions into a new Endomorph vmap. |
 | `lw_toggle_use_morphed_positions()` | Flip "Use Morphed Positions". |
 

@@ -6116,3 +6116,31 @@ covering several.
   LightWave. Setting `piece_mode` again, the same one included, empties the links so that they
   are found again, and `lw_calculate_fx` says when it used links from before (`kept_links`).
 - A rigid plate does not bend along, so a large one dips into the cloth where that curves.
+
+## FX_MetaLink
+
+Dec 31 2026. It bends a detailed object along with the cloth it is parented to. Saved as `ver 1`
+and one number, the Smoothing box; there is no list of links in the file, before or after a
+calculation, so it can't swell a scene as FX_HardLink does.
+
+Confirmed live with a strap of 56 segments, 3 cm above a cape of 4 by 4 polygons hung by two
+corners in a side wind, frames 15 and 30:
+
+- On the 16 polygons themselves it kinks at their edges (24 degrees at worst) and its distance
+  from the cloth runs from 0 to 5.7 cm. With the cape subdivided at level 3 that is 2.4 to
+  3.6 cm and under 10 degrees. Smoothing makes a small difference: 7.9 against 9.1 degrees.
+- **Its links are polygon numbers held in memory, and outlive a change of the cloth.** From
+  level 3 to 5, and back from 5 to 3, a calculation tore the strap apart (1.4 m became 4 and 5.7 m).
+  Adding FX_MetaLink_Morph after it was linked did the same (27 m). Switching it off and on does
+  not help; loading the scene again does, and so does taking it off and putting it back, at once.
+  `lw_calculate_fx` does the latter before each calculation. It leaves alone, and names in
+  `old_metalinks`, one that would come back different: Smoothing off, a description, or another
+  displacement plug-in after it.
+- Adding a null or an object to the scene did not disturb it.
+- It ignores the object's own morph. With **FX_MetaLink_Morph** (`ver 1` and the mode: 0 off,
+  1 one time, 2 every time, which is how it starts) a morph of 10 cm put the strap 13 cm from
+  the cloth in both modes. Not tried: bones, waves, or a morph that changes over time.
+
+**`lw_set_morph` did nothing visible until now.** The morph is a step of its own on the object,
+`_Morphing`, and was off on the objects tried. The tool now switches it on. Amounts 0.5 and 1
+moved a strap 5 and 10 cm towards a target 10 cm higher.

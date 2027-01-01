@@ -99,6 +99,14 @@ KINDS = {
         "plugin": "FX_Gravity", "header": "format 1", "starts": {2: "g0"},
         "fields": {"gravity": _vector(2, 1)},
     },
+    "metalink": {
+        "plugin": "FX_MetaLink", "header": "ver 1", "length": 2, "starts": {},
+        "fields": {"smoothing": _flag(1, 0)},
+    },
+    "metalink_morph": {
+        "plugin": "FX_MetaLink_Morph", "header": "ver 1", "length": 2, "starts": {},
+        "fields": {"morph_mode": _choice(1, 0, ("off", "one_time", "every_time"))},
+    },
     # Header, number of links, one line per link, piece mode. Written by
     # server._put_hard_link, as another mode needs an empty list of links.
     "hardlink": {

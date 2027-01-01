@@ -4118,6 +4118,39 @@ def _plugin_class_of(block):
                  if block["file_class"] in names), block["file_class"])
 
 
+def _relink_meta(text, lw):
+    """Take each FX_MetaLink off its object and put it back. Returns (ids done, ids left
+    alone, problem).
+
+    It keeps which polygons it follows in memory, by number, and nothing but this or loading
+    the scene makes it look again: after another subdivision level the object is torn apart.
+    Only one that comes back the same is touched: as added, and with nothing after it whose
+    turn would change (its morph companion may stand before or after it)."""
+    plugins = [b for b in _parse_scene_plugins(text)
+               if _plugin_class_of(b) == "DisplacementHandler" and b["item_id"]]
+    done, left = [], []
+    for block in plugins:
+        item_id = block["item_id"]
+        if block["name"] != "FX_MetaLink" or not block["enabled"]:
+            continue
+        on_item = [b for b in plugins if b["item_id"] == item_id]
+        after = [b for b in on_item if b["index"] > block["index"] and b["name"] != "FX_MetaLink_Morph"]
+        if (after or block["description"] or item_id in done
+                or [line.split() for line in block["body"]] != [["ver", "1"], ["1"]]):
+            left.append(item_id)
+            continue
+        lw._send_command("RemoveServerByItemID", [item_id, "DisplacementHandler", block["index"]])
+        time.sleep(0.6)
+        lw._send_command("ApplyServerByItemID", [item_id, "DisplacementHandler", "FX_MetaLink"])
+        time.sleep(0.8)
+        now = _plugins_on(item_id, "DisplacementHandler")
+        if not now or now[-1]["name"] != "FX_MetaLink":
+            return done, left, ("FX_MetaLink was taken off object %s to refresh its links and did not "
+                                "come back: add it again with lw_apply_plugin" % item_id)
+        done.append(item_id)
+    return done, left, None
+
+
 def _put_hard_link(item_id, mode=0):
     """Put FX_HardLink on an object, or give the one it has another piece mode, by loading
     an edited copy of the scene. Returns (error answer or None, warning).
@@ -4209,7 +4242,8 @@ def lw_calculate_fx(timeout_seconds: int = 600) -> str:
     to the cloth and give it FX_HardLink (rigid pieces) or FX_MetaLink (bends
     along). Nothing falls without gravity: an FX_Gravity null, or
     a cloth's own `gravity`. A cloth collides with nothing until its
-    `collision_detect` is set. Read the result with lw_get_bounds at the
+    `collision_detect` is set. FX_MetaLink is taken off and put back first, as it
+    otherwise goes on using links to the cloth's old polygons. Read the result with lw_get_bounds at the
     frames of interest (a cloth that stayed flat did not simulate), or look
     with lw_snapshot or lw_preview_animation.
 
@@ -4241,6 +4275,9 @@ def lw_calculate_fx(timeout_seconds: int = 600) -> str:
     started = time.monotonic()
     try:
         lw = _layout()
+        _, old_links, problem = _relink_meta(text, lw)
+        if problem:
+            return json.dumps({"error": problem})
         lw.GoToFrame(int(timing["first_frame"]))
         time.sleep(0.9)
         lw._send_command("Generic_FX_Start", [])
@@ -4269,6 +4306,12 @@ def lw_calculate_fx(timeout_seconds: int = 600) -> str:
             "%s kept the FX_HardLink links from before. If the cloth's polygons or subdivision "
             "level changed since, its pieces are now in the wrong places: set piece_mode again "
             "with lw_set_fx_settings, then calculate" % ", ".join(kept))
+    if old_links:
+        result["old_metalinks"] = (
+            "FX_MetaLink on %s may use links from before, as its settings or the plug-ins after it "
+            "kept it from being refreshed. If the cloth's polygons or subdivision level changed "
+            "since, save and load the scene, then calculate"
+            % ", ".join(_name_for_id(sections, item_id) for item_id in old_links))
     return json.dumps({"result": result})
 
 
@@ -4276,7 +4319,8 @@ def lw_calculate_fx(timeout_seconds: int = 600) -> str:
 def lw_get_fx_settings(item: str) -> str:
     """Read the FX plug-ins on an item with their settings by name, where
     known: `cloth` (ClothFX), `soft` (SoftFX), `hard` (HardFX), `particles`
-    (emitter), `collision`, `wind`, `gravity` and `hardlink`, as lw_set_fx_settings takes
+    (emitter), `collision`, `wind`, `gravity`, `hardlink`, `metalink` and
+    `metalink_morph`, as lw_set_fx_settings takes
     them. A block with an envelope or texture may be refused; read its raw
     lines with lw_get_plugin_settings. Read from a saved copy of the scene."""
     blocks, problem = _fx_on_item(item)
@@ -4374,6 +4418,11 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
     object follows one) or point_set (each point set moves as one). The links are
     kept as polygon numbers: after changing the cloth's polygons or its subdivision
     level, set piece_mode again (the same one will do) to have them found again.
+    kind "metalink" (FX_MetaLink, on an object parented to a cloth; it bends
+    along): smoothing. A coarse cloth makes it kink and drift: subdivide the cloth.
+    It ignores the object's own morphs, bones and displacements unless
+    FX_MetaLink_Morph is added too: kind "metalink_morph": morph_mode (off,
+    one_time for a morph, every_time for what changes, like waves).
     kind "soft" (FX_Distortion, jiggle): operator1_map - the points that move,
     a weight map, point set or surface name, "all" or "none" - with
     operator1_size_percent, operator1_wave_cycle and operator1_wave_size in
@@ -12792,10 +12841,11 @@ def lw_set_morph(item: str, target: str = None, amount: float = None) -> str:
     in the same call - `target` is applied before `amount` here) to
     satisfy it. Confirmed live end to end: sending `MorphTarget` then
     `MorphAmount(0.5)` no longer raised the error and both logged
-    cleanly. No visible geometry change was possible to confirm further
-    in this test scene, since the morph target used
-    (`BoneTestObject`, a Null) has no real mesh to blend toward - a
-    limitation of the test rig, not the command."""
+    cleanly.
+
+    The morph only shows while the object's `_Morphing` step is on, and it can be
+    off; this switches it on. Confirmed live on a mesh: amounts 0.5 and 1 moved it
+    half and all of the way to the target."""
     item_id, id_resp = _resolve_item_id(item)
     if not item_id:
         return json.dumps({"error": "could not resolve item: %s" % item, "detail": id_resp})
@@ -12812,7 +12862,23 @@ def lw_set_morph(item: str, target: str = None, amount: float = None) -> str:
         if amount is not None:
             lw.MorphAmount(amount)
             sent.append("MorphAmount")
-        return json.dumps({"result": "set %s on %s (id %s)" % (sent, item, item_id)})
+        reply = {"result": "set %s on %s (id %s)" % (sent, item, item_id)}
+        # The morph is a step of its own in the object's list, and it can be switched off.
+        time.sleep(0.5)
+        step = next((p for p in _plugins_on(item_id, "DisplacementHandler") or []
+                     if p["name"] == "_Morphing"), None)
+        if step and step["flags"]["disabled"]:
+            lw._send_command("EnableServerByItemID", [item_id, "DisplacementHandler", step["index"], 1])
+            time.sleep(0.6)
+            now = next((p for p in _plugins_on(item_id, "DisplacementHandler") or []
+                        if p["name"] == "_Morphing"), None)
+            if now and not now["flags"]["disabled"]:
+                reply["switched_on"] = "the object's morph step, which was off"
+            else:
+                reply["warning"] = "the object's morph step is off, so the morph does not show"
+        elif step is None:
+            reply["warning"] = "could not read whether the object's morph step is on"
+        return json.dumps(reply)
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"error": str(exc)})
 
