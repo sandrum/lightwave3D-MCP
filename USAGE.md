@@ -153,6 +153,9 @@ points fixed and outside the scalp. Put `FX_MotionDrive` on the chains (spring 6
 sub_structure 500, gravity -4, `collision_detect` "all", collision_offset as thick as a strand) and
 `FX_MetaLink` on the strands, parented to the chains; give the cape `FX_Collision` of type object as well.
 Ribbons of polygons do not work as guides: they collide with themselves and are flung about.
+Hair that is styled to stand out falls with those settings. Add `hold_structure` 500 (5000 is stiffer), which
+pulls it back to its modelled shape, with sub_structure 5000, viscosity 40 and a collision_offset smaller than
+the gaps between the strands (0.01), or they push each other into kinks.
 
 **A character from an FBX file**: load it as a scene (Layout's "FBX Import", or `LoadScene`), not as an
 object, which brings the mesh without its bones. LightWave asks about the Content Directory (No keeps it)

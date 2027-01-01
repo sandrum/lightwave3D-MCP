@@ -4391,8 +4391,10 @@ def lw_set_fx_settings(item: str, kind: str, settings: dict) -> str:
     set or surface of the object, "all" or "none"; `collision_detect` - "all"
     to collide with FX_Collision objects (it starts as "none"). The cloth then
     collides with its own polygons too, so narrow strips are flung about: use
-    chains of 2-point polygons for hair. The name of a collision object is not
-    taken here.
+    chains of 2-point polygons for hair. Strands closer together than
+    collision_offset push each other into kinks. hold_structure pulls the cloth
+    back to its modelled shape (0: not at all; 500 keeps styled hair springy,
+    5000 nearly stiff). The name of a collision object is not taken here.
     kind "collision" (FX_Collision): type (sphere, box, plane, object,
     object_subdiv, infinite, object_advanced), mode (bounce, stick, erase,
     event, scatter, attract), radius in metres, bounce_percent,

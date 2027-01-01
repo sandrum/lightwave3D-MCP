@@ -6289,4 +6289,31 @@ neighbour's guide. The step with the arms, the head turned 20 degrees each way.
   longest edge was 1.21.
 - Calculating the same settings again gave slightly different hair.
 
-**Not tried**: faster movement, larger turns, a nod, and soft hair at the sides.
+**Not tried**: faster movement, larger turns and a nod.
+
+### Soft hair at the sides and front
+
+Jan 1 2027. The 22 strands that stayed stiff above stand out sideways, 30 to 80 cm long, and are styled
+that way. Each got its own guide chain, fixed up to where it is 3 cm from the scalp. The same step with
+the arms, the head turning about 19 degrees each way. The first three rows had all 22 chains in one
+object, the others in 4; measured on the chains, every fourth frame.
+
+| Settings (spring 60000, gravity -4) | Away from the styled shape at frame 44, mean / most | Nodes bent over 40 degrees, per frame |
+|---|---|---|
+| `hold_structure` 0, offset 2.5 cm | 19.5 / 85 cm: hangs down | not counted |
+| `hold_structure` 500, offset 2.5 cm | 4.9 / 14 cm | 33 to 59 |
+| `hold_structure` 5000, offset 2.5 cm | 2.2 / 8 cm | not counted |
+| 500, `sub_structure` 5000, offset 2.5 cm | 4.9 / 12 cm | 23 to 39 |
+| 500, `sub_structure` 5000, no collision | 5.1 / 13 cm | 0 to 12 |
+| 500, `sub_structure` 5000, offset 1 cm | 5.0 / 12 cm | 0 to 16 |
+| the same, viscosity 40 | 4.9 / 11 cm | 0 to 5 |
+
+- **`hold_structure` keeps a styled shape.** At 0 the hair falls; higher values pull it back harder.
+- **The kinks came from the strands pushing each other apart**: many lie closer together than the 2.5 cm
+  offset. Without collision they were nearly gone, but up to 3 nodes went into the body.
+- The last row, on the full character, in all 23 frames (every second): no side strand went through the
+  cape, none was in the cuffs after frame 0, where 19 points are in them as modelled, and 23 to 25 points
+  were in the body, 23 of them as modelled. The longest edge was 1.41. At most one of the 20 back strands
+  grazed the cape, in 6 frames.
+
+**Not tried**: faster movement, larger turns and a nod.
