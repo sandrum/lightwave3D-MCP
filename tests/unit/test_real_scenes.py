@@ -157,6 +157,38 @@ def test_an_attended_load_uses_the_scenes_project(server, lw, fake_layout, fake_
     assert ("content_directory" in result) == relative and len(at) == (1 if relative else 2)
 
 
+def test_an_attended_load_names_the_safe_copy_lightwave_opened(server, lw, fake_layout, fake_query, tmp_path, monkeypatch):
+    monkeypatch.setattr(server.time, "sleep", lambda seconds: None)
+    path = scene(tmp_path, "Objects/body.lwo", version=5)
+    (tmp_path / "copy").mkdir()
+    old, copy = tmp_path / "old.lws", tmp_path / "copy" / "a.lws"
+    for file in (old, copy):
+        file.write_text("LWSC\n8\n")
+    fake_query.replies["get_scene_info"] = [
+        {"result": {"filename": str(old)}}, {"result": {"filename": str(old)}},
+        {"result": {"filename": str(copy), "items": ["body"]}}]
+    result = reply(server.lw_load_scene(path, attended=True))["result"]
+    assert result["loaded"] == str(copy) and "instead" in result["warning"]
+
+
+@pytest.mark.parametrize("version, sent", [(3, False), (5, False), (8, True)])
+def test_saving_over_an_older_scene_needs_leave(server, fake_layout, fake_query, tmp_path, monkeypatch, version, sent):
+    monkeypatch.setattr(server.time, "sleep", lambda seconds: None)
+    path = scene_file(tmp_path, version)
+    fake_query.replies["get_scene_info"] = {"result": {"filename": path}}
+    monkeypatch.setattr(server, "_write_file", lambda path, overwrite, action: fake_layout.calls.append("saved") or {})
+    answer = reply(server.lw_save_scene())
+    assert ("result" in answer) == sent == ("saved" in fake_layout.calls)
+    assert sent or "replace_older" in answer["error"]
+    assert "result" in reply(server.lw_save_scene(replace_older=True))
+
+
+def scene_file(tmp_path, version):
+    path = tmp_path / "mine.lws"
+    path.write_text("LWSC\n%d\n\nAddLight 20000000\n" % version)
+    return str(path)
+
+
 def surfaces(path, *names):
     body = b"LWO3"
     for name in names:

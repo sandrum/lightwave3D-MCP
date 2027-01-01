@@ -2071,6 +2071,15 @@ def lw_save_scene_legacy(filename: str, version: str, overwrite: bool = False) -
     return json.dumps({"result": {"sent": command, "file": report}})
 
 
+def _scene_file_version(path):
+    """The format number a scene file starts with (lw_mcp_scenefile.version), 0 if unknown."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return lw_mcp_scenefile.version(handle.read(100))
+    except OSError:
+        return 0
+
+
 def _scene_file():
     info = _query("get_scene_info")
     result = info.get("result") if isinstance(info, dict) else None
@@ -2081,17 +2090,26 @@ def _scene_file():
 
 
 @mcp.tool()
-def lw_save_scene() -> str:
+def lw_save_scene(replace_older: bool = False) -> str:
     """Save the current scene to the file it already has (the bare SaveScene
     command), answering the "Overwrite existing file?" prompt LightWave
     raises for it. Refuses an unnamed scene - use lw_save_scene_as for the
     first save, since SaveScene on a scene with no file opens a file picker
     that a one-way command can't answer. Reports whether the file was
     rewritten when LightWave runs on this machine. Confirmed live: the file
-    grew when an item had been added."""
+    grew when an item had been added.
+
+    LightWave 2019 saves a scene from an older LightWave in its own format, which the older
+    one can't read, over the old file and without asking. So that is refused unless
+    replace_older=True; lw_save_scene_as keeps the old file."""
     filename, _ = _scene_file()
     if filename is None:
         return json.dumps({"error": "the scene has no file yet - use lw_save_scene_as first"})
+    if not replace_older and _host_is_local() and 0 < _scene_file_version(filename) < 8:
+        return json.dumps({"error": "not saved: %s is from an older LightWave, and saving would "
+                                    "replace it with a LightWave 2019 scene, which older versions "
+                                    "can't read. Use lw_save_scene_as with a new name, or "
+                                    "replace_older=True if the user wants it replaced" % filename})
     try:
         report = _write_file(filename, True, lambda lw: lw.SaveScene())
     except Exception as exc:  # noqa: BLE001
@@ -7969,7 +7987,9 @@ def lw_load_scene(filename: str, change_content_directory: bool = False,
     screen: for scenes older than LightWave 2019, which it asks about, or with files
     that are gone. LightWave also asks about unsaved changes in the open scene first.
     The Content Directory is the scene's project for the load. It is put
-    back unless the scene's files are relative to it; the answer then says so."""
+    back unless the scene's files are relative to it; the answer then says so. Advise No
+    when LightWave offers a safe copy of an older scene: after Yes it opened the copy, which
+    `loaded` then names, but crashed soon after (tried once)."""
     if not _host_is_local():
         try:
             _layout().LoadScene(filename)
@@ -7980,6 +8000,7 @@ def lw_load_scene(filename: str, change_content_directory: bool = False,
     if attended and filename and os.path.isfile(filename):
         lw = _layout()
         # Switched here, not by LightWave, which would move the other folder settings too.
+        before = (_query("get_scene_info", timeout=3.0).get("result") or {}).get("filename")
         content, project = _content_directory(), lw_mcp_scenefile.project_of(filename)
         moved = content is not None and not _same_path(content, project)
         if moved:
@@ -7989,10 +8010,21 @@ def lw_load_scene(filename: str, change_content_directory: bool = False,
         lw.LoadScene(filename)
         end = time.monotonic() + timeout_seconds
         while True:
-            info = _query("get_scene_info", timeout=3.0).get("result") or {}
-            # It has its name before its items, and may still ask about them.
-            waiting = any(title == "Loading Scene" or title in _LOAD_QUESTIONS
-                          for title in lw_mcp_fx.window_titles() or [])
+            time.sleep(1.0)
+            # It has its name before its items, and may still ask about them. The ring is left
+            # alone meanwhile: a safe copy is made by a Python plug-in too.
+            waiting = any(title in ("Loading Scene", "Save and Load Options")
+                          or title in _LOAD_QUESTIONS for title in lw_mcp_fx.window_titles() or [])
+            info = {} if waiting else _query("get_scene_info", timeout=3.0).get("result") or {}
+            opened = info.get("filename") or ""
+            if (not waiting and os.path.isfile(opened) and not _same_path(opened, before or "")
+                    and not _same_path(opened, filename)):
+                return json.dumps({"result": {
+                    "loaded": opened, "items": info.get("items"),
+                    "content_directory": _content_directory(),
+                    "warning": "LightWave opened this file instead, probably the safe copy it "
+                               "offers to make of an older scene. The Content Directory was %s"
+                               % content}})
             if not waiting and _same_path(info.get("filename") or "", filename):
                 if moved and not why and not lw_mcp_scenefile.missing_in(found, project)[1]:
                     lw.ContentDirectory(content)
@@ -8002,7 +8034,6 @@ def lw_load_scene(filename: str, change_content_directory: bool = False,
             if time.monotonic() > end:
                 return json.dumps({"error": "not loaded after %d seconds; a window may be waiting "
                                             "in LightWave" % timeout_seconds, **now})
-            time.sleep(1.0)
     if why:
         return json.dumps({"error": why})
     if lw_mcp_scenefile.version(text) < 8:

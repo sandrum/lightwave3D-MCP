@@ -27,7 +27,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_save_scene_as(filename)` | Save the current scene to a file. |
 | `lw_save_scene_copy(filename, overwrite=)` | Save a copy of the scene without changing which file is current; checks the file appeared. |
 | `lw_save_scene_legacy(filename, version, overwrite=)` | Save the scene in an old format (4.0, 5.6, 6.0, 9.2 or 9.5). |
-| `lw_save_scene()` | Save the scene to its own file (refuses an unnamed scene). |
+| `lw_save_scene(replace_older=)` | Save the scene to its own file (refuses an unnamed scene). A file from an older LightWave is only replaced when asked, because older versions can't read the new one. |
 | `lw_revert_scene(confirm=)` | Reload the scene from disk, discarding changes; needs `confirm=True`. |
 | `lw_export_object(item, filename, format=, overwrite=)` | Export one object as LWO copy, LWO2, transformed LWO, OBJ or transformed OBJ; checks the file appeared. |
 | `lw_set_obj_export_scale(scale)` | Set the scale applied to OBJ exports. |

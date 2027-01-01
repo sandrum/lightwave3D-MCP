@@ -6049,5 +6049,26 @@ nothing to switch:
 
 Checked live, with no folder setting moved: full paths, a project inside another one's
 `Scenes`, `lw_set_fog` in that project, and an attended load answered with Load (the open
-scene had unsaved changes) and No to All (a missing object). Not tried live: an attended
-load of a scene from an older LightWave.
+scene had unsaved changes) and No to All (a missing object).
+
+The Animations folder moves too. `lw_get_content_directories` doesn't show that: compare
+config files instead.
+
+## Scenes from an older LightWave
+
+Dec 31 2026. Test scenes written by `lw_save_scene_legacy` in formats 5 (9.5) and 3 (6.0),
+loaded with `attended=True`:
+
+- **No** to "Load Older Scene Version" loads the scene as it is, with its key and its object,
+  from a full path and from one relative to the project. No folder setting moved and the
+  file wasn't touched. `SaveSceneCopy` writes format 8 from then on, so reading and
+  `lw_set_fog` work as usual.
+- **Save replaces the old file with a format 8 one, without asking**, which an older
+  LightWave can't read. `lw_save_scene` now refuses that unless `replace_older=True`.
+- **Yes** asks for a folder, and LightWave's own Python plug-in (`package_scene.py`) copies
+  the scene and its objects there, loads the copy and moves the Content Directory to it. The
+  tool used to report that nothing was loaded; it now names the file that was opened.
+- **Layout crashed within seconds of that, in the one try**, during the next tools:
+  `python27.dll+0xae5da`, the unsolved fault above. The ring had been asked for the open
+  scene every second while the other plug-in ran. Whether that is the cause is not known, but
+  an attended load now leaves the ring alone while one of the windows is open. Not tried again.
