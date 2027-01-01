@@ -396,7 +396,8 @@ Tools it needs, in order:
 
 - [x] **Compare**: `lw_compare_image` shows the image and a snapshot side by side, blended and as
       outlines, same size, with numbers (PLAN.md "Comparing with a picture").
-- [ ] **Model catalog**: as in stage 1, for a folder or a list of files.
+- [x] **Model catalog**: `lw_catalog_objects`, `lw_find_in_catalog` and `lw_note_in_catalog`, for a
+      folder (PLAN.md "Model catalog"). Not yet: whole models put together by a scene file.
 - [ ] **Material from texture maps**: from a folder or a list of maps, with naming the caller can
       set, several UV tiles, and a choice of shader node. Color, roughness, metallic, normal and
       opacity. It must say which maps it used, left out (all black) or could not find.

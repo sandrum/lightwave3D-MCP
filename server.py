@@ -59,6 +59,7 @@ from lwcommandport.layout import Layout
 from lwcommandport.modeler import Modeler
 
 import lw_mcp_audio  # WAV files
+import lw_mcp_catalog  # a folder of objects
 import lw_mcp_compare  # a picture against the scene
 import lw_mcp_config  # shared ports/exchange folder - see .env.example
 import lw_mcp_fx  # FX settings and windows
@@ -12252,6 +12253,175 @@ def lw_compare_image(image: str, render: str = None, frame: int = None, camera: 
         return _with_renderer(size, timeout_seconds, compare)
     with tempfile.TemporaryDirectory(prefix="lwmcp_") as folder:
         return compare(folder)
+
+
+def _open_catalog(catalog):
+    """(its contents, None) or (None, error reply)."""
+    if not _host_is_local():
+        return None, json.dumps({"error": "catalogs are kept on the server's own machine"})
+    if not catalog or not _is_abs_path(str(catalog)):
+        return None, json.dumps({"error": "catalog must be an absolute folder path"})
+    try:
+        found = lw_mcp_catalog.load(catalog)
+    except (OSError, ValueError) as exc:
+        return None, json.dumps({"error": "could not read the catalog: %s" % exc})
+    if found is None:
+        return None, json.dumps({"error": "no catalog in %s - make one with lw_catalog_objects"
+                                          % catalog})
+    return found, None
+
+
+@mcp.tool()
+def lw_catalog_objects(folder: str, catalog: str, pictures: bool = True,
+                       older_versions: bool = False, seconds: int = 240) -> str:
+    """Catalog the object files in `folder` and below, to know which models there
+    are before building a scene. Only reads the objects, and neither needs nor
+    touches the open scene. `catalog` is a folder to keep the result in (made if
+    needed, outside `folder`): catalog.json, pictures, and index.html to browse.
+
+    For each object: size and centre in metres, layers with pivots and parents
+    (a model in many parts is often one file of named layers), points and
+    polygons, surfaces, UV, weight and morph maps, its images and which of them
+    are missing, and the Content Directory its image names fit. `faces` is a
+    guess from layers called front, back, left and right; correct it with
+    lw_note_in_catalog. Files that differ only in a version number (head_v003) are
+    one family: the one saved last is current, the others are marked as older.
+    Objects of the same shape, such as color variants, name each other.
+
+    `pictures` renders each from four sides (three-quarter, front, side, above)
+    with LightWave's command line renderer, about 5 to 15 seconds an object and
+    three at once. After `seconds` no more are started and `pictures_left` says
+    how many are missing: call again with the same arguments to go on. Calling
+    again later reads and renders only what changed, and keeps your notes.
+    Older versions get no picture unless `older_versions` is true.
+
+    Look things up with lw_find_in_catalog."""
+    if not _host_is_local():
+        return json.dumps({"error": "this reads the files on the server's own machine"})
+    for label, path in (("folder", folder), ("catalog", catalog)):
+        if not path or not _is_abs_path(str(path)):
+            return json.dumps({"error": "%s must be an absolute path" % label})
+    if not os.path.isdir(folder):
+        return json.dumps({"error": "folder does not exist: %s" % folder})
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 10 <= seconds <= 3600:
+        return json.dumps({"error": "seconds must be a whole number from 10 to 3600"})
+    inside = os.path.normcase(os.path.abspath(catalog)) + os.sep
+    if inside.startswith(os.path.normcase(os.path.abspath(folder)).rstrip(os.sep) + os.sep):
+        return json.dumps({"error": "keep the catalog outside the folder of the objects"})
+    try:
+        found = lw_mcp_catalog.load(catalog) or {}
+    except (OSError, ValueError) as exc:
+        return json.dumps({"error": "could not read the catalog there: %s" % exc})
+    source = os.path.normcase(os.path.abspath(folder))
+    if found and os.path.normcase(os.path.abspath(found["source"])) != source:
+        return json.dumps({"error": "that catalog is of %s - use another folder" % found["source"]})
+    if os.path.isdir(catalog) and not found and os.listdir(catalog):
+        return json.dumps({"error": "%s is not empty and holds no catalog" % catalog})
+    renderer = None
+    if pictures:
+        renderer, why = lw_mcp_snapshot.find_renderer()
+        if renderer is None:
+            return json.dumps({"error": why + " - or pass pictures=False"})
+    counts = lw_mcp_catalog.update(found, folder)
+    if not found["objects"]:
+        return json.dumps({"error": "no object files LightWave 2019 can read in %s" % folder,
+                           "unreadable": counts["unreadable"]})
+    os.makedirs(catalog, exist_ok=True)
+    lw_mcp_catalog.save(catalog, found)
+    entries = found["objects"].values()
+    result = {"catalog": catalog, "page": os.path.join(catalog, "index.html"),
+              "objects": len(entries),
+              "older_versions": sum("older_version_of" in entry for entry in entries)}
+    result.update({key: value for key, value in counts.items() if value})
+    missing = [name for name, entry in found["objects"].items()
+               if entry["missing_images"] and "older_version_of" not in entry]
+    if missing:
+        result["with_missing_images"] = missing[:20] + (["..."] if len(missing) > 20 else [])
+    if pictures:
+        names = lw_mcp_catalog.wanting_pictures(found, catalog, older_versions)
+        made, failed = lw_mcp_catalog.make_pictures(
+            found, catalog, names, renderer, folder, seconds)
+        lw_mcp_catalog.save(catalog, found)
+        result["pictures_made"] = made
+        result["pictures_left"] = len(names) - made - len(failed)
+        if failed:
+            result["pictures_failed"] = failed
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_find_in_catalog(catalog: str, words: str = None, object: str = None,
+                       older_versions: bool = False, limit: int = 20):
+    """Look up models in a catalog made by lw_catalog_objects. `words` finds the
+    objects in which every word occurs, in the path, the names of parts and
+    surfaces, the images or the notes; without it, all are listed. `object`, a path
+    as listed, gives everything known of that one and its picture: three-quarter,
+    front, side and top view. Load a model with lw_load_object, by its `file`."""
+    found, error = _open_catalog(catalog)
+    if error:
+        return error
+    if object is not None:
+        entry = found["objects"].get(str(object).replace("\\", "/"))
+        if entry is None:
+            return json.dumps({"error": "not in the catalog: %s" % object,
+                               "similar": lw_mcp_catalog.search(
+                                   found, os.path.splitext(os.path.basename(str(object)))[0], True)[:5]})
+        name = str(object).replace("\\", "/")
+        shown = {key: value for key, value in entry.items()
+                 if key not in ("shape", "picture_key", "modified")}
+        shown.update(object=name, file="%s/%s" % (found["source"], name))
+        if found["notes"].get(name):
+            shown["notes"] = found["notes"][name]
+        text = json.dumps({"result": shown})
+        picture = os.path.join(catalog, entry.get("picture") or "-")
+        if not os.path.isfile(picture):
+            return text
+        return [text, Image(data=_read_bytes(picture), format="png")]
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+        return json.dumps({"error": "limit must be a whole number from 1 to 200"})
+    names = lw_mcp_catalog.search(found, words, older_versions)
+    rows = []
+    for name in names[:limit]:
+        entry = found["objects"][name]
+        row = {"object": name, "size": entry.get("size"), "polygons": entry["polygons"],
+               "layers": len(entry["layers"])}
+        row.update({key: entry[key] for key in ("faces", "older_versions", "older_version_of",
+                                                "same_shape_as") if key in entry})
+        row.update(found["notes"].get(name, {}))
+        rows.append(row)
+    return json.dumps({"result": {"source": found["source"], "found": len(names), "objects": rows}})
+
+
+@mcp.tool()
+def lw_note_in_catalog(catalog: str, object: str, title: str = None, note: str = None,
+                       tags: list = None, faces: str = None) -> str:
+    """Write down what a file can't tell about a model in a catalog: a `title` (what
+    it is), a `note` (which one to use, what it goes with), `tags`, and the side
+    it `faces` ("+Z" or "-Z"), which the next pictures follow. Only what you pass
+    changes; an empty text or list removes it. Notes are searched too, and stay
+    when the catalog is made again. Nothing is written to the object."""
+    found, error = _open_catalog(catalog)
+    if error:
+        return error
+    name = str(object).replace("\\", "/")
+    if name not in found["objects"]:
+        return json.dumps({"error": "not in the catalog: %s" % object})
+    if faces not in (None, "", "+Z", "-Z"):
+        return json.dumps({"error": 'faces must be "+Z" or "-Z"'})
+    if tags is not None and not (isinstance(tags, list) and all(isinstance(t, str) for t in tags)):
+        return json.dumps({"error": "tags must be a list of words"})
+    notes = found["notes"].setdefault(name, {})
+    for key, value in (("title", title), ("note", note), ("tags", tags), ("faces", faces)):
+        if value:
+            notes[key] = value
+        elif value is not None:
+            notes.pop(key, None)
+    if faces:
+        found["objects"][name].update(faces=faces, faces_because="your note")
+    if not notes:
+        del found["notes"][name]
+    lw_mcp_catalog.save(catalog, found)
+    return json.dumps({"result": {"object": name, "notes": notes}})
 
 
 # One page holds every picture, so this bounds its size as well as the wait.

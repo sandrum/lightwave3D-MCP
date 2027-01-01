@@ -6332,3 +6332,25 @@ Jan 1 2027. `lw_compare_image` renders the scene like `lw_snapshot` and lays it 
   ones meet everywhere; with chance taken off they get 0 to 1 and the same picture 100. The same character
   24 frames later in her walk got 69 and 56.
 - Live on a scene of 24 items: 55 s, 24 of them the render.
+
+## Model catalog
+
+Jan 1 2027. `lw_catalog_objects` reads every object file of a folder and renders a picture of each current one,
+without Layout. Tried on a real project: 489 objects, 1.2 GB, read in 5 s; 82 of them were current and got
+pictures in about 3 minutes, three renderers at once. The project folder was the same afterwards, by name,
+size and time of every file.
+
+- **The renderer needs little of a scene file.** `picture_scene` writes one with a buffer list, the layers, two
+  lights and a camera. `EndAttribute` must follow the `BufferList` block: without it the rest of the file is
+  ignored without a word, and the picture is an empty sky.
+- **Layers need their place.** Without an `ObjectMotion` each layer is moved by its pivot and a model in parts
+  falls in on itself. Put at its pivot's position, a layer is where it was modelled.
+- The four views are frames 0 to 3 of one render, so an object is loaded once: 5 s, 15 s for 616,000 polygons.
+- **Facing** comes from layers named front, back, rear, left and right: what has its left at -X faces +Z. When
+  they contradict each other there is no guess. In this project all files that tell agreed, and the others got
+  the same; the pictures showed it was right.
+- **Versions**: `head_v023` and `head` are one family, and the file saved last is current. That was often the
+  highest number and not the plain name, which was an early stage here.
+- Polygons are counted from the surface tags, one each, and three files matched a count one by one.
+- Image names are relative to the Content Directory, which can't be known from the file. The folders above the
+  object are tried, and the one that fits is given as `content_directory`. Here it was two above the objects.
