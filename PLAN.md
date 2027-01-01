@@ -5943,8 +5943,8 @@ Dec 31 2026: a self-contained copy of a real scene with 260 objects, 17 lights, 
   are there. Tools that load a scene went on while it was still loading. They now wait until
   the "Loading Scene" window is gone and the items are there (`_wait_until_loaded`).
 - **Item IDs are hexadecimal.** The eleventh object is `1000000a`; tools that take an ID only
-  knew digits. Checked live with a key on `1000001a`. The ring's own reads, such as
-  `lw_get_transform`, still take names only.
+  knew digits. Checked live with a key on `1000001a`. The ring's own reads took names
+  only; see "Reading items by ID".
 - **UDIM pictures** were not among the pictures `lw_load_scene` checks for, so Layout asked
   for the file. They are now.
 - **Pictures of the scene.** A 480 pixel snapshot took 152 seconds, 102 of them rendering,
@@ -5962,3 +5962,25 @@ Dec 31 2026: a self-contained copy of a real scene with 260 objects, 17 lights, 
   items as before. The whole call takes 90 seconds, 35 of them loading.
 - **Tests looked at the real window list** and failed while Layout was loading. They no
   longer do (`no_open_windows` in `tests/conftest.py`).
+
+## Reading items by ID
+
+Dec 31 2026. The ring found items by name only (bones also by ID), so an ID that the writing
+tools take could not be read back. `_find_item` now takes both, and the answers give the
+item's name. Two more things changed with it:
+
+- **Each reader looks among its own kind only.** Before, an object called "Lamp" was handed
+  to `LWLightInfo` when the light "Lamp" was asked for. Whether that has ever crashed
+  Layout is not known.
+- **What is looked up in a scene file** (`lw_get_lens_flare`, `camera=` in the snapshots) goes
+  through `_shown_name` in the server, which asks the ring for the ID's name.
+
+Checked live on the empty scene and the heavy copy: 18 reading tools gave the same answer by
+ID and by name for an object, lights and cameras that share names, and refused IDs of another
+kind. IDs do not follow the order in the file: there the first light, "Light (1)", is
+`20000005`.
+
+Seven writing tools still refuse an ID, because the ring could not read it back:
+`lw_set_object_properties`, `lw_set_object_flag`, `lw_set_light_properties`,
+`lw_set_light_flag`, `lw_set_camera_properties`, `lw_set_camera_flag` and
+`lw_export_object`, and so do the light node tools.

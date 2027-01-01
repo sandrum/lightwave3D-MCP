@@ -353,7 +353,8 @@ def sdk_bones(ring, monkeypatch):
 
     monkeypatch.setattr(sdk, "LWItemInfo", ItemInfo, raising=False)
     monkeypatch.setattr(sdk, "LWBoneInfo", BoneInfo, raising=False)
-    monkeypatch.setattr(ring, "_find_item", lambda name: "rig" if name == "Rig" else None)
+    monkeypatch.setattr(ring, "_find_item", lambda name, kinds: "rig" if name == "Rig" else None)
+    monkeypatch.setattr(ring, "_item_name", lambda item: "Rig")
     monkeypatch.setattr(ring, "_resolve_name", lambda ii, item: ii.name(item))
     return state
 

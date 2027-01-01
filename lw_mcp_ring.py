@@ -95,16 +95,36 @@ def _write_response(payload):
     os.rename(tmp_path, RESPONSE_PATH)
 
 
-def _find_item(name):
-    """Search all item types for a name. Returns the item ID or None."""
+_ITEM_KINDS = ("object", "light", "camera")
+_ITEM_ID = re.compile(r"[1-3][0-9A-Fa-f]{7}\Z")
+
+
+def _each_item(kinds):
+    """(kind, item) for every item of these kinds, in scene order."""
     ii = lwsdk.LWItemInfo()
-    for item_type in (lwsdk.LWI_OBJECT, lwsdk.LWI_LIGHT, lwsdk.LWI_CAMERA):
-        it = ii.first(item_type, lwsdk.LWITEM_NULL)
+    for kind in kinds:
+        it = ii.first(getattr(lwsdk, "LWI_" + kind.upper()), lwsdk.LWITEM_NULL)
         while it != lwsdk.LWITEM_NULL:
-            if ii.name(it) == name:
-                return it
+            yield kind, it
             it = ii.next(it)
+
+
+def _find_item(name, kinds=_ITEM_KINDS):
+    """The item with this id ("1000001a") or name, or None. A reader for one kind of
+    item must say which, so that LightWave's light calls, say, never get an object."""
+    if _ITEM_ID.match(name):
+        for _, it in _each_item(kinds):
+            if lwsdk.itemid_to_str(it).upper() == name.upper():
+                return it
+    ii = lwsdk.LWItemInfo()
+    for _, it in _each_item(kinds):
+        if ii.name(it) == name:
+            return it
     return None
+
+
+def _item_name(item):
+    return lwsdk.LWItemInfo().name(item)
 
 
 def _find_bone(name):
@@ -219,9 +239,10 @@ def _get_camera_info(name):
     were; tried with the same (id, time) shape as the rest of this
     function, each wrapped separately so a wrong guess for one doesn't
     break the others or the whole query."""
-    cam_id = _find_item(name)
+    cam_id = _find_item(name, ("camera",))
     if cam_id is None:
         return {"error": "camera not found: %s" % name}
+    name = _item_name(cam_id)
     ci = lwsdk.LWCameraInfo()
     t = _current_time()
     result = {
@@ -263,9 +284,10 @@ def _get_antialiasing(name):
     1-5 the header documents as the reconstruction filter (1-3 Box,
     4-6 Gaussian, 7-9 Mitchell, 10-12 Lanczos; standard/sharp/soft).
     Each field is read separately so one failing doesn't hide the rest."""
-    cam_id = _find_item(name)
+    cam_id = _find_item(name, ("camera",))
     if cam_id is None:
         return {"error": "camera not found: %s" % name}
+    name = _item_name(cam_id)
     ci = lwsdk.LWCameraInfo()
     t = _current_time()
     result = {"name": name}
@@ -529,9 +551,10 @@ def _get_bone_mode(name):
     numbering as the BoneMode command and the Bones panel's four-entry
     dropdown - 0 Full, 1 Full (Morphed Positions), 2 Faster, 3 Limited.
     Also reports numLimitedBones."""
-    obj_id = _find_item(name)
+    obj_id = _find_item(name, ("object",))
     if obj_id is None:
         return {"error": "object not found: %s" % name}
+    name = _item_name(obj_id)
     oi = lwsdk.LWObjectInfo()
     result = {"name": name}
     for key, attr in (("bone_mode_raw", "boneMode"), ("limited_bones", "numLimitedBones")):
@@ -557,9 +580,10 @@ def _get_object_gi(name):
     (LWSceneInfo renderOpts' LWROPT_RADIOSITY bit), which every ObjGI*
     setting needs. Each field is read separately so one failing doesn't
     hide the rest."""
-    obj_id = _find_item(name)
+    obj_id = _find_item(name, ("object",))
     if obj_id is None:
         return {"error": "object not found: %s" % name}
+    name = _item_name(obj_id)
     oi = lwsdk.LWObjectInfo()
     result = {"name": name}
     try:
@@ -613,9 +637,10 @@ def _get_object_properties(name):
     out-parameter shape this binding doesn't support) doesn't hide the
     rest; odd returns are reported raw. Animatable values are read at the
     live playhead."""
-    obj_id = _find_item(name)
+    obj_id = _find_item(name, ("object",))
     if obj_id is None:
         return {"error": "object not found: %s" % name}
+    name = _item_name(obj_id)
     oi = lwsdk.LWObjectInfo()
     t = _current_time()
     result = {"name": name, "evaluated_at_time": t}
@@ -680,9 +705,10 @@ def _get_light_properties(name):
     volumetric values. Each getter is wrapped separately so one failing (or
     returning an out-parameter shape this binding handles differently)
     doesn't hide the rest. Animatable values are read at the playhead."""
-    light_id = _find_item(name)
+    light_id = _find_item(name, ("light",))
     if light_id is None:
         return {"error": "light not found: %s" % name}
+    name = _item_name(light_id)
     li = lwsdk.LWLightInfo()
     t = _current_time()
     result = {"name": name, "evaluated_at_time": t}
@@ -737,9 +763,10 @@ def _get_camera_properties(name):
     shutter values. Each getter is wrapped separately so one failing (or
     returning an out-parameter shape this binding handles differently)
     doesn't hide the rest. Animatable values are read at the playhead."""
-    cam_id = _find_item(name)
+    cam_id = _find_item(name, ("camera",))
     if cam_id is None:
         return {"error": "camera not found: %s" % name}
+    name = _item_name(cam_id)
     ci = lwsdk.LWCameraInfo()
     t = _current_time()
     result = {"name": name, "evaluated_at_time": t}
@@ -907,6 +934,7 @@ def _get_item_servers(name):
         item = _find_item(name)
         if item is None:
             return {"error": "item not found: %s" % name}
+        name = _item_name(item)
     else:
         item = lwsdk.LWITEM_NULL
         classes = _GLOBAL_SERVER_CLASSES
@@ -1031,9 +1059,10 @@ def _bone_entry(ii, bi, bone_id):
 def _get_bones_info(name):
     """The bones of the object `name` with their LWBoneInfo settings, in
     chain order. Rotations are radians."""
-    obj = _find_item(name)
+    obj = _find_item(name, ("object",))
     if obj is None:
         return {"error": "object not found: %s" % name}
+    name = _item_name(obj)
     ii = lwsdk.LWItemInfo()
     bi = lwsdk.LWBoneInfo()
     bones = []
@@ -1059,6 +1088,7 @@ def _get_motion_options(name):
     item = _find_item_or_bone(name)
     if item is None:
         return {"error": "item not found: %s" % name}
+    name = _item_name(item)
     ii = lwsdk.LWItemInfo()
     names = {}
     for label in _MOTION_CONTROLLERS:
@@ -1174,9 +1204,10 @@ def _get_light_info(name):
     open panel gets out of step (stops responding), and the reading
     stays stale with it. Every earlier test had the panel open to watch
     the change. See PLAN.md "Light falloff read-back, resolved"."""
-    light_id = _find_item(name)
+    light_id = _find_item(name, ("light",))
     if light_id is None:
         return {"error": "light not found: %s" % name}
+    name = _item_name(light_id)
     li = lwsdk.LWLightInfo()
     t = _current_time()
     return {
@@ -1337,6 +1368,7 @@ def _get_channels(name):
     item = _find_item_or_bone(name)
     if item is None:
         return {"error": "item not found: %s" % name}
+    name = _item_name(item)
     ii = lwsdk.LWItemInfo()
     ci = lwsdk.LWChannelInfo()
     ef = lwsdk.LWEnvelopeFuncs()
@@ -1710,20 +1742,13 @@ def _item_state(item, kind):
 def _get_item_state(name):
     """The state of one object, light or camera, or of all of them. A name
     is matched like _find_item: objects first, then lights, then cameras."""
-    ii = lwsdk.LWItemInfo()
-    items = []
-    for kind, item_type in (("object", lwsdk.LWI_OBJECT), ("light", lwsdk.LWI_LIGHT),
-                            ("camera", lwsdk.LWI_CAMERA)):
-        it = ii.first(item_type, lwsdk.LWITEM_NULL)
-        while it != lwsdk.LWITEM_NULL:
-            if not name:
-                items.append(_item_state(it, kind))
-            elif ii.name(it) == name:
-                return {"items": [_item_state(it, kind)]}
-            it = ii.next(it)
-    if name:
-        return {"error": "item not found: %s" % name}
-    return {"items": items}
+    if not name:
+        return {"items": [_item_state(it, kind) for kind, it in _each_item(_ITEM_KINDS)]}
+    for kind in _ITEM_KINDS:
+        item = _find_item(name, (kind,))
+        if item is not None:
+            return {"items": [_item_state(item, kind)]}
+    return {"error": "item not found: %s" % name}
 
 
 _PARTICLE_ALIVE = 1             # LWPST_ALIVE; 0 is dead, 2 is limbo
@@ -2688,7 +2713,7 @@ def _get_item_id(name):
             return {"error": "item not found: %s" % name}
         return {"name": lwsdk.LWItemInfo().name(bone), "id": lwsdk.itemid_to_str(bone),
                 "bone_of": owner}
-    return {"name": name, "id": lwsdk.itemid_to_str(item)}
+    return {"name": _item_name(item), "id": lwsdk.itemid_to_str(item)}
 
 
 def _get_render_status():

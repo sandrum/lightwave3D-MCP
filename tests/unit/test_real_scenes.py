@@ -188,7 +188,6 @@ def test_ids_are_hexadecimal(server, text, wanted):
 def test_the_eleventh_object_can_be_given_by_id(server, fake_layout, fake_query):
     assert server._resolve_item_id("1000000a")[0] == "1000000a"
     assert fake_query.asked == []
-    assert "not an ID" in reply(server.lw_get_lens_flare("2000000b"))["error"]
 
 
 class Loading:

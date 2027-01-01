@@ -134,7 +134,8 @@ def test_no_edited_elements_reads_as_none(server):
     assert server._parse_flare_scene(scene_of({"Light": DEFAULT}))["elements"] is None
 
 
-@pytest.mark.parametrize("light,words", [("Nope", "no light"), ("20000000", "name")])
+@pytest.mark.parametrize("light,words", [("Nope", "no light"), ("20000009", "not found"),
+                                         ("10000000", "not the id of a light")])
 def test_reading_refuses_a_bad_light(server, model, light, words):
     assert words in reply(server.lw_get_lens_flare(light))["error"]
 

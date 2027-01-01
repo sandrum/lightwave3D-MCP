@@ -218,6 +218,15 @@ def test_an_unknown_camera_saves_no_objects(server, flow):
     assert not [call for call in flow.calls if call[0] == "SaveObjectCopy"]
 
 
+def test_a_camera_by_id(server, flow, monkeypatch):
+    monkeypatch.setattr(server, "_shown_name", lambda name, kind: {
+        "30000000": ("Camera", None)}.get(name, (None, "%s not found: %s" % (kind, name))))
+    assert json.loads(server.lw_snapshot(camera="30000000")[0])["result"]["camera"] == "Camera"
+    runs = len(flow.runs)
+    assert json.loads(server.lw_snapshot(camera="30000009"))["error"] == "camera not found: 30000009"
+    assert len(flow.runs) == runs
+
+
 def test_no_picture_reports_the_renderers_output(server, flow):
     flow.picture = False
     out = json.loads(server.lw_snapshot())

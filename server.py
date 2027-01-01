@@ -2261,7 +2261,7 @@ def lw_toggle_obj_export_option(option: str) -> str:
 
 @mcp.tool()
 def lw_get_item_plugins(item: str = "") -> str:
-    """Read the plug-ins applied to an item: per class (DisplacementHandler,
+    """Read the plug-ins applied to an item (name or id): per class (DisplacementHandler,
     ItemMotionHandler, CustomObjHandler, ObjReplacementHandler)
     a list of `{index, name, flags}` (index is 1-based, the one the
     plug-in commands take; flags has `disabled` and `hidden`). With no
@@ -5344,7 +5344,7 @@ def _read_bones(obj):
 
 @mcp.tool()
 def lw_get_bones(item: str, include_scene_settings: bool = False) -> str:
-    """Read every bone of an object (`item` is the object's name) from the
+    """Read every bone of an object (`item` is its name or id) from the
     SDK's LWBoneInfo: name, id (what the bone tools take), parent, `type`
     (z_axis or joint), `strength`, `rest_length`, `rest_position`,
     `rest_rotation` (degrees), `falloff` (an index; the falloff is one
@@ -5933,8 +5933,9 @@ def _parse_flare(block):
 
 def _read_flare(light):
     """(settings, None) or (None, reason)."""
-    if _is_id(light):
-        return None, "give the light's name, not an ID"
+    light, why = _shown_name(light, "light")
+    if why:
+        return None, why
     text, why = _scene_text()
     if text is None:
         return None, why
@@ -5969,7 +5970,7 @@ def _select_light_for_flare(light):
 @mcp.tool()
 def lw_get_lens_flare(light: str) -> str:
     """Read one light's lens flare settings from a saved copy of the scene
-    (needs LightWave on this machine). `light` is the light's NAME. Returns
+    (needs LightWave on this machine). `light` is its name or id. Returns
     `enabled` (the light's LensFlare switch, set with lw_set_light_flag),
     `switches`, intensity, dissolve (0-1), ring_color, star_filter (0 = off)
     and the other values, plus `scene`: the scene-wide `element_shape`
@@ -5978,8 +5979,9 @@ def lw_get_lens_flare(light: str) -> str:
     out: ring, random-streak, nominal-distance and distortion values are
     written only while their switch is on; `elements` is None until one
     element has been edited."""
-    if _is_id(light):
-        return json.dumps({"error": "give the light's name, not an ID"})
+    light, why = _shown_name(light, "light")
+    if why:
+        return json.dumps({"error": why})
     text, why = _scene_text()
     if text is None:
         return json.dumps({"error": why})
@@ -7437,7 +7439,7 @@ def _read_item_state(item=""):
 
 @mcp.tool()
 def lw_get_item_state(item: str = None) -> str:
-    """Read the per-item settings of one object, light or camera, or of every
+    """Read the per-item settings of one object, light or camera (name or id), or of every
     one: active, locked, visibility, wireframe color (1-14, or "custom") with
     its RGB, icon scale, and whether the Scene Editor shows its children and
     channels."""
@@ -9093,7 +9095,7 @@ def _camera_in_degrees(result):
 
 @mcp.tool()
 def lw_get_camera_info(name: str = "Camera") -> str:
-    """Get a camera's resolution, focal length, f-stop, field of view
+    """Get a camera's (name or id) resolution, focal length, f-stop, field of view
     (`fov_angles_h_v`, horizontal and vertical, in degrees), zoom factor, shutter open time, shutter efficiency, and rolling
     shutter skew. Animatable values (focal length, f-stop, fov, zoom,
     and the shutter fields) are evaluated at LightWave's actual live
@@ -9122,7 +9124,7 @@ def lw_get_antialiasing(camera: str = "Camera") -> str:
 
 @mcp.tool()
 def lw_get_light_info(name: str = "Light") -> str:
-    """Get a light's type, falloff, color (RGB), intensity, and range.
+    """Get a light's type, falloff, color (RGB), intensity, and range. `name` can be an id.
     Same live-playhead evaluation as lw_get_camera_info for the
     animatable values. `falloff` is the Intensity Falloff setting:
     0 = Off, 1 = Inv Distance^2 - the only two options LightWave 2019
@@ -9139,7 +9141,7 @@ def lw_get_light_info(name: str = "Light") -> str:
 @mcp.tool()
 def lw_get_transform(name: str) -> str:
     """Get the position, rotation, and scale of an item or a bone from the live
-    scene. `name` can be a bone's name or its id from lw_get_bones; a name that
+    scene, by name or id ("1000001a"; bones too, see lw_get_bones); a name that
     bones of several objects share is refused with their ids. Position is
     relative to the parent (for a bone: the parent bone, or the object);
     `world_position` is where it is in the scene. For the rest pose see lw_get_bones.
@@ -9322,7 +9324,7 @@ def lw_probe_channels(name: str = "TransformTest") -> str:
 
 @mcp.tool()
 def lw_get_channels(name: str) -> str:
-    """Get the real keyframe/envelope structure of an item, or of a bone (its
+    """Get the real keyframe/envelope structure of an item or bone (its
     name or id) - which channels exist (Position.X, Rotation.H, etc.), and for each, every keyframe's
     frame/time, value, and interpolation shape (ROADMAP2.md item 9).
     Rotation.H/P/B values are in degrees (those channels say `unit`); other
@@ -10149,7 +10151,7 @@ def lw_get_light_properties(name: str) -> str:
 
 @mcp.tool()
 def lw_get_object_properties(name: str) -> str:
-    """Read an object's Object Properties through LWObjectInfo:
+    """Read an object's (name or id) Object Properties through LWObjectInfo:
     `shadow_options` (self/cast/receive), `flags` (unseen by camera/rays/
     radiosity, unaffected by fog, matte, distance dissolve, bump enable,
     morph options...), `dissolve`, `fog_level`, `max_dissolve_distance`,
@@ -11764,6 +11766,10 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
     def failed(why, **more):
         return None, None, json.dumps(dict({"error": why}, **more))
 
+    if camera is not None:
+        camera, why = _shown_name(camera, "camera")
+        if why:
+            return failed(why)
     program, config, plugin_configs = renderer
     source = os.path.join(folder, "source.lws")
     report = _write_file(source, False, lambda lw: lw.SaveSceneCopy(source))
@@ -11891,7 +11897,7 @@ def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
                 timeout_seconds: int = 180, only: list = None, quick: bool = False):
     """See the scene: render one frame and return the picture. Use it to check
     what a change actually looks like; lw_preview_animation does a range of
-    frames. `frame` defaults to the current one, `camera` to the current camera
+    frames. `frame` defaults to the current one, `camera` (name or id) to the current camera
     (name another to look from elsewhere), `width` is in pixels and the height
     follows the camera's shape. `only` is a list of object names to draw alone:
     the others are left out, their shadows and reflections too. Lights and
@@ -12051,6 +12057,22 @@ def _is_id(text):
     """True for an item id as LightWave writes it: hexadecimal, 1 to 4 for the kind and
     seven more digits. The eleventh object of a scene is 1000000a."""
     return re.match(r"[1-4][0-9A-Fa-f]{7}\Z", str(text)) is not None
+
+
+_KIND_DIGIT = {"object": "1", "light": "2", "camera": "3"}
+
+
+def _shown_name(name, kind):
+    """(the name Layout shows, None) for a name or id, or (None, reason), for what is
+    looked up by name in a scene file. `kind` is what the id must belong to."""
+    if not _is_id(name):
+        return name, None
+    if name[0] != _KIND_DIGIT[kind]:
+        return None, "%s is not the id of a %s" % (name, kind)
+    result = _query("get_item_id", name).get("result") or {}
+    if not result.get("id"):
+        return None, "%s not found: %s" % (kind, name)
+    return result["name"], None
 
 
 def _resolve_item_id(name, bones=False):

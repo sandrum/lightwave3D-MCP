@@ -139,7 +139,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 
 | Tool | Description |
 | --- | --- |
-| `lw_get_item_id(name)` | Resolve an item's name to its plain numeric ID. |
+| `lw_get_item_id(name)` | Resolve an item's name to its ID (8 digits, hexadecimal: `1000001a`), or an ID to its name. Every reading tool takes either; IDs are the safe choice when items share a name. |
 | `lw_get_transform(name)` | Get the position/rotation (degrees)/scale of an item or a bone (name or id) at the live playhead, and its position in the scene. |
 | `lw_get_hierarchy()` | Get every item's parent, IK target/goal/pole, and bone chains. |
 | `lw_get_channels(name)` | Get the full keyframe/envelope structure of an item or a bone (name or id). |
