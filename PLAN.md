@@ -6229,4 +6229,25 @@ cuffs are an object of their own, two closed shapes of 1,500 polygons on the for
 - **Disabling `FX_Collision` does nothing** to the calculation: every point came out the same. Taking
   the plug-in off is what stops it.
 
-**Not tried**: collision with the hair, a fast movement.
+**Not tried**: collision with the hair.
+
+### The same movement, two and three times as fast
+
+Jan 1 2027. The keys were moved closer together and eight frames added at the end. Every frame was
+measured at 2 and 3 times the speed, every second one at normal speed. Longest edge, by the cloth's
+`resolution`:
+
+| speed | 0.01 | 0.005 | 0.0025 |
+| --- | --- | --- | --- |
+| normal | 1.11 | 1.37 | 1.62 |
+| 2 times | 1.23 | 1.36 | not run |
+| 3 times | 1.68 | 1.21 | 1.15 |
+
+- No point was in the body or the cuffs, but for one by 1 mm at 3 times and 0.0025.
+- **No value was best at every speed.** The long edges were few (8 of 462 at most over 1.15) and
+  lasted a frame or a few, mostly at the cape's side and hem. Why finer is worse at normal speed is
+  not known.
+- At 3 times the speed the hem whips up to 22 cm in one frame as the leg kicks back. The points
+  beside it move alike, so it is the cloth, not a fault.
+- Layout crashed once while a run was set up (scene loaded, an object deleted, a cloth setting
+  changed). The same steps one at a time went well, twice, so the cause is not known.

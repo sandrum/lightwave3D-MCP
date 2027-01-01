@@ -144,6 +144,8 @@ For a detailed character, put `FX_Collision` on a simple closed copy of the body
 Settings that worked on a 1.9 m character: `spring` 20000 with `viscosity` 10 (without the damping it
 overstretched), `sub_structure` 500, `collision_offset` 0.02. Keep the pinned edge narrower than the
 shoulder joints: its corners follow the chest, so a moving shoulder goes into them.
+If a fast movement overstretches the cloth, try a `resolution` of 0.005 or 0.0025. Leave it at 0.01 otherwise:
+the finer values stretched the same cape more at normal speed.
 
 **A character from an FBX file**: load it as a scene (Layout's "FBX Import", or `LoadScene`), not as an
 object, which brings the mesh without its bones. LightWave asks about the Content Directory (No keeps it)
