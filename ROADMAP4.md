@@ -375,6 +375,43 @@ geometry operations, all reachable through `modeler_run_command`:
 Without Modeler reads, a result can only be checked by saving the
 `.lwo` and reading the file. That's on hold with the rest of Modeler.
 
+## Goal: rebuild a picture from your own models
+
+Asked for on Jan 1 2027, not started. The user shows an image, names the models to use, and the
+server helps rebuild it in Layout. It should be as capable as possible and still general: any
+subject (a room, a vehicle, a character, a landscape), any models and any texture naming. Nothing
+in a tool may assume one character, one folder or one look; what differs goes in as an argument.
+
+It goes in stages, each ending with a snapshot next to the image:
+
+1. **Know the models.** A catalog for a folder: a picture, size, facing, layers, surfaces, UV maps
+   and missing textures of each object, without touching the open scene.
+2. **Block it out.** Camera and placement first. One image does not give the lens or the true
+   distances, so these are estimates to correct by comparing.
+3. **Light it.** Light directions, colors, shadow softness, backdrop.
+4. **Refine.** Materials, poses, motion and effects.
+5. **Compare.** After every stage; the user says what is still off.
+
+Tools it needs, in order:
+
+- [ ] **Compare**: the image and a snapshot side by side, overlaid and as outlines, same size.
+- [ ] **Model catalog**: as in stage 1, for a folder or a list of files.
+- [ ] **Material from texture maps**: from a folder or a list of maps, with naming the caller can
+      set, several UV tiles, and a choice of shader node. Color, roughness, metallic, normal and
+      opacity. It must say which maps it used, left out (all black) or could not find.
+- [ ] **NormalMap picture**: `lw_get_node_values` reads a NormalMap node, but its picture can only be
+      set through the graph's text.
+- [ ] **Place by view**: put an object at a spot in the camera's picture, at a given distance or
+      standing on the ground, and fit the camera around chosen items over a frame range.
+- [ ] **Soft hair and cloth**: the recipes in PLAN.md as a tool for any strands and any body.
+
+Seen once on Jan 1 2027, cause unknown: Layout crashed in `SaveObjectCopy` (`lw_export_object`) right
+after NormalMap nodes were added to two surfaces of a 62 MB object. Look into it first, as the
+snapshot tools save objects the same way.
+
+Start with a small trial: an image with one to three objects, clear lighting and no posed
+character. What it turns out to lack decides the order of the rest.
+
 ## Suggested order
 
 The first pass is done: render output, dialog handling, item management,
@@ -386,4 +423,6 @@ PLAN.md "Values of simple nodes".
 Render presets and buffer sets are done (category 1).
 
 Scene-wide settings are done as far as LightWave allows: the backdrop colours
-cannot be animated. Nothing is left in this order. Modeler stays paused.
+cannot be animated. Modeler stays paused.
+
+Next: "Goal: rebuild a picture from your own models", above.
