@@ -141,6 +141,9 @@ give the cape `FX_MotionDrive` with `fix` the point set, a `gravity` and `collis
 the body `FX_Collision` with `type` "object", or "object_subdiv" if it is subdivided. Straps
 (`FX_MetaLink`) and plates (`FX_HardLink`) are parented to the cape. Then `lw_calculate_fx`.
 For a detailed character, put `FX_Collision` on a simple closed copy of the body that uses the same bones.
+Settings that worked on a 1.9 m character: `spring` 20000 with `viscosity` 10 (without the damping it
+overstretched), `sub_structure` 500, `collision_offset` 0.02. Keep the pinned edge narrower than the
+shoulder joints: its corners follow the chest, so a moving shoulder goes into them.
 
 **A character from an FBX file**: load it as a scene (Layout's "FBX Import", or `LoadScene`), not as an
 object, which brings the mesh without its bones. LightWave asks about the Content Directory (No keeps it)

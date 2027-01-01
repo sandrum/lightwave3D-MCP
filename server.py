@@ -2448,7 +2448,8 @@ def lw_remove_plugin(plugin_class: str, index: int, item: str = "") -> str:
 def lw_set_plugin_enabled(plugin_class: str, index: int, enabled: bool, item: str = "") -> str:
     """Enable or disable the plug-in at 1-based `index` (same class/item
     rules as lw_apply_plugin). Reads the `disabled` flag back. Confirmed
-    live on item and scene-wide plug-ins."""
+    live on item and scene-wide plug-ins. A disabled FX_Collision still
+    collides: take it off with lw_remove_plugin instead."""
     plugin_class, item = str(plugin_class).strip(), str(item or "").strip()
     if not isinstance(index, int) or isinstance(index, bool) or index < 1:
         return json.dumps({"error": "index must be a whole number from 1"})

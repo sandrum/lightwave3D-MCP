@@ -6198,3 +6198,35 @@ reported 0 to 30. Three runs predicted from this came out as expected (43 visite
 visited: moving at 66, still at 74; 100 visited: moving at 97), and a range of 10 frames went on past
 40 for the same reason. `lw_calculate_fx` now goes to the last frame, then the first, before it
 starts. Results that were calculated before this may stop early: calculate them again.
+
+## A stiffer cape, and arm cuffs to collide with
+
+Jan 1 2027. The same character and cape. Spring and damping were chosen on the step without the
+arms (30 frames), by how far the cloth's edges stretch:
+
+| spring | viscosity | sub_structure | longest edge | 99% of edges under |
+| --- | --- | --- | --- | --- |
+| 2000 | 1 | 500 | 1.28 | 1.18 |
+| 5000 | 1 | 500 | 1.21 | 1.11 |
+| 5000 | 1 | 2000 | 2.24 | 1.13 |
+| 10000 | 1 | 500 | 1.16 | 1.07 |
+| 20000 | 1 | 500 | 1.58 | 1.07 |
+| 10000 | 5 | 500 | 1.11 | 1.06 |
+| 20000 | 10 | 500 | 1.10 | 1.04 |
+
+Every third frame was measured; on all 31 the last one's longest edge was 1.16, and at two frames 2
+and 3 of 463 points were in the body, by 3 mm at most. `hold_structure` 100 and
+`stretch_limit_percent` 10 changed little.
+
+Then the arms came down 45 degrees and swung 30 each way, 44 frames, every second one measured. The
+cuffs are an object of their own, two closed shapes of 1,500 polygons on the forearm bones:
+
+- Without `FX_Collision` on them up to 9 of 463 points were in the cuffs, up to 2.9 cm deep. With it,
+  2 and 0.7 cm at a `collision_offset` of 0.01, none at 0.02.
+- One point was 1.8 cm in the body in each of those runs: a pinned corner, 15 cm from the middle,
+  which is where the shoulder joint is. With a top edge of 11 cm each way none was, and the longest
+  edge was 1.11.
+- **Disabling `FX_Collision` does nothing** to the calculation: every point came out the same. Taking
+  the plug-in off is what stops it.
+
+**Not tried**: collision with the hair, a fast movement.
