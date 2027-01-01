@@ -37,7 +37,7 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_load_audio(filename)` | Put a WAV file on the timeline, starting at time 0. It is saved with the scene. |
 | `lw_get_audio(levels=, max_frames=)` | The sound's file and length, the frames where sounds start (`beats`, for putting keys on), and optionally how loud every frame is. |
 | `lw_clear_audio()` | Take the sound off the timeline. |
-| `lw_load_scene(filename, change_content_directory=, attended=)` | Load a scene file, replacing the current scene. Missing files are listed first and nothing is loaded; it waits until every item is there. The Content Directory only changes when asked. |
+| `lw_load_scene(filename, change_content_directory=, attended=)` | Load a scene file, replacing the current scene. Missing files are listed first and nothing is loaded; it waits until every item is there. The Content Directory only changes when asked. A scene whose files are relative to a project folder has to be in a `Scenes` folder there, because LightWave picks that folder itself |
 | `lw_list_surfaces()` | List the surfaces of every object in the scene, by object file. |
 | `lw_clear_scene()` | Clear the scene back to its default empty state. |
 | `lw_set_content_directory(path)` | Set LightWave's base Content Directory. |

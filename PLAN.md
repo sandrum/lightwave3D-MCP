@@ -6016,3 +6016,38 @@ changes.
 
 Checked live: both material changes back, the pictures of eight surfaces, all 290 items and
 the folder settings as before.
+
+## Loading a scene with its project folder
+
+Dec 31 2026. First live test of `change_content_directory` and `attended` in `lw_load_scene`.
+A scene in a `Scenes` folder loaded; one in another folder stopped at File Not Found, though
+its files were in the Content Directory the tool had just set.
+
+Whatever the Content Directory is, LightWave switches it while loading
+(`UseContentDirAutodetect` was 1, the only setting tried): to the folder that holds the
+nearest `Scenes` folder above the scene, in any case of letters, or else to the scene's own
+folder. Seen for a scene in `Scenes`, in a folder below it, in a `Scenes` inside another one,
+and in no `Scenes` at all, from Content Directories above, below and elsewhere.
+
+**When LightWave switches by itself, it also moves the folder settings that lie inside the
+old Content Directory**: Objects, Images and Hierarchies went from the user's project to the
+test folder, and putting the Content Directory back leaves them there. The
+`ContentDirectory` command alone moves nothing. Objects and Images can be set again by
+command; Hierarchies can't, only in the config file while Layout is closed.
+
+So the folder is now always set to the one LightWave would pick (`project_of`), and it has
+nothing to switch:
+
+- `lw_load_scene` refuses a scene whose files are relative to any other folder, and says
+  which folder needs a `Scenes` folder. Before, a scene with full paths in `Scenes` was
+  loaded with `Scenes` itself as the Content Directory, which could move Hierarchies.
+- A settings change in a project that is itself inside a `Scenes` folder loads its copy from
+  a `Scenes` folder in the project, made for the load if there is none.
+- `attended=True` sets the folder before the load too. It is put back unless the scene's
+  files are relative to it, and the answer says when it stays switched. It also waits for
+  File Not Found and Loading Scene to close, as the scene has its name before that.
+
+Checked live, with no folder setting moved: full paths, a project inside another one's
+`Scenes`, `lw_set_fog` in that project, and an attended load answered with Load (the open
+scene had unsaved changes) and No to All (a missing object). Not tried live: an attended
+load of a scene from an older LightWave.

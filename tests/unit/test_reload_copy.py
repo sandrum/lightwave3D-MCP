@@ -64,6 +64,21 @@ def test_the_names_are_reused_in_the_content_directory_too(reload, tmp_path):
     assert len(set(reload.loaded)) == 2 and os.listdir(content) == []
 
 
+@pytest.mark.parametrize("there", [True, False])
+def test_a_project_inside_another_ones_scenes_folder(reload, tmp_path, there):
+    content = tmp_path / "Scenes" / "news"
+    content.mkdir(parents=True)
+    if there:
+        (content / "Scenes").mkdir()
+    reload.content = str(content)
+    reload.text = "LWSC\n5\nLoadObjectLayer 1 10000000 Objects/ball.lwo\n"
+    for _ in range(2):
+        assert reload.run()[0] is None
+    assert {os.path.dirname(path) for path in reload.loaded} == {str(content / "Scenes")}
+    assert os.listdir(content) == (["Scenes"] if there else [])
+    assert not there or os.listdir(content / "Scenes") == []
+
+
 def test_an_unreadable_scene_name_gets_a_new_name(server, reload, fake_query):
     fake_query.replies["get_scene_info"] = {"error": "timed out"}
     number, path = server._open_reload_copy(None)

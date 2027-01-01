@@ -82,7 +82,7 @@ def test_a_scene_with_full_paths_keeps_the_content_directory(server, lw, tmp_pat
     path = scene(tmp_path, tmp_path / "Objects" / "body.lwo")
     assert reply(server.lw_load_scene(path))["result"] == {
         "loaded": path, "items": ["body", "Light", "Camera"]}
-    assert lw.loads == [(str(tmp_path / "Scenes"), False)]
+    assert lw.loads == [(str(tmp_path), False)]
 
 
 def test_a_project_folder_is_named_and_switched_to_only_when_asked(server, lw, tmp_path):
@@ -106,7 +106,23 @@ def test_files_found_only_through_a_folder_the_scene_is_not_in(server, lw, tmp_p
     (other / "Things").mkdir(parents=True)
     (other / "Things" / "b.lwo").write_bytes(b"x")
     error = reply(server.lw_load_scene(scene(tmp_path, "Things/b.lwo")))["error"]
-    assert "outside" in error and lw.loads == []
+    assert str(other) in error and "would not find" in error and lw.loads == []
+
+
+def test_a_scene_outside_a_scenes_folder_is_told_what_lightwave_would_do(server, lw, tmp_path):
+    (tmp_path / "shots").mkdir()
+    path = tmp_path / "shots" / "a.lws"
+    path.write_text(FULL % "Objects/body.lwo")
+    for lw.content in (str(tmp_path), str(tmp_path / "elsewhere")):
+        error = reply(server.lw_load_scene(str(path), change_content_directory=True))["error"]
+        assert str(tmp_path / "shots") in error and "folder named Scenes" in error and lw.loads == []
+
+
+@pytest.mark.parametrize("scene_file, folder", [
+    ("C:/p/Scenes/a.lws", "C:/p"), ("C:/p/scenes/shots/a.lws", "C:/p"), ("C:/p/other/a.lws", "C:/p/other"),
+    ("C:/p/Scenes/x/Scenes/a.lws", "C:/p/Scenes/x"), ("C:/a.lws", "C:/")])
+def test_the_folder_lightwave_switches_to(scene_file, folder):
+    assert scenefile.project_of(scene_file) == os.path.normpath(folder)
 
 
 def test_an_older_scene_needs_someone_at_the_screen(server, lw, tmp_path):
@@ -119,10 +135,26 @@ def test_an_attended_load_waits_for_the_scene(server, lw, fake_layout, fake_quer
     path = scene(tmp_path, "Objects/gone.lwo", version=5)
     fake_query.replies["get_scene_info"] = [
         {"result": {"filename": ""}}, {"result": {"filename": path, "items": ["body"]}}]
+    lw.content = str(tmp_path)
     assert reply(server.lw_load_scene(path, attended=True))["result"] == {"loaded": path, "items": ["body"]}
     fake_query.replies["get_scene_info"] = {"result": {"filename": ""}}
     assert "window" in reply(server.lw_load_scene(path, attended=True, timeout_seconds=0))["error"]
     assert lw.loads == []
+
+
+@pytest.mark.parametrize("relative", [True, False])
+def test_an_attended_load_uses_the_scenes_project(server, lw, fake_layout, fake_query, tmp_path, monkeypatch, relative):
+    monkeypatch.setattr(server.time, "sleep", lambda seconds: None)
+    titles = iter([["File Not Found"], ["Loading Scene"]])
+    monkeypatch.setattr(server.lw_mcp_fx, "window_titles", lambda: next(titles, []))
+    path = scene(tmp_path, "Objects/gone.lwo" if relative else "C:/nowhere/gone.lwo")
+    fake_query.replies["get_scene_info"] = {"result": {"filename": path, "items": ["gone"]}}
+    result = reply(server.lw_load_scene(path, attended=True))["result"]
+    assert next(titles, None) is None                       # waited for both windows
+    sent = [str(call) for call in fake_layout.calls]
+    at = [n for n, call in enumerate(sent) if "ContentDirectory" in call]
+    assert at[0] < next(n for n, call in enumerate(sent) if "LoadScene" in call)
+    assert ("content_directory" in result) == relative and len(at) == (1 if relative else 2)
 
 
 def surfaces(path, *names):

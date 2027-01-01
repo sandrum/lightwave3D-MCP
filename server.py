@@ -3592,10 +3592,11 @@ def _wait_until_loaded(path, seconds):
 def _load_edited_scene(path, folder=None, keep=False, seconds=20):
     """Load `path` over the current scene without dialogs and wait until the
     scene reports that file. The Content Directory is pointed at `folder` (the
-    file's own by default) for the load and put back afterwards (even on failure,
+    one LightWave switches to by itself, by default: with any other, it also moves the
+    folder settings that lie inside that one) for the load and put back afterwards (even on failure,
     and by the next read when Layout crashed meanwhile), unless `keep`. Returns an
     error string or None."""
-    folder = folder or os.path.dirname(path)
+    folder = folder or lw_mcp_scenefile.project_of(path)
     content = _content_directory()
     if content is None:
         return ("could not read LightWave's Content Directory, so it could not be put back "
@@ -3881,9 +3882,11 @@ def _reload_edited_copy(edit):
     (None, answer) to stop. Returns (None, warning) once loaded, otherwise
     (answer, None).
 
-    Loading a scene moves the Content Directory to its folder, so a scene that
+    Loading a scene moves the Content Directory to its project, so a scene that
     uses files from inside it has its edited copy written into the Content
-    Directory itself, and deleted after the load. Surface changes that aren't
+    Directory itself, and deleted after the load. When that directory is inside a
+    "Scenes" folder, LightWave would go to the project around it, so the copy goes
+    into a "Scenes" folder in it, made for the load if there is none. Surface changes that aren't
     in the object files are carried over the load; the warning tells."""
     folder = tempfile.mkdtemp(prefix="lwmcp_")
     try:
@@ -3903,9 +3906,18 @@ def _reload_edited_copy(edit):
             return {"error": "nothing was loaded: " + why}, None
         content = _content_directory()
         inside = content is not None and bool(_files_from_content(text, content))
+        place, made = content if inside else None, False
         try:
-            number, edited = _open_reload_copy(content if inside else None)
+            if inside and not _same_path(
+                    lw_mcp_scenefile.project_of(os.path.join(content, "copy.lws")), content):
+                place = os.path.join(content, "Scenes")
+                if not os.path.isdir(place):
+                    os.mkdir(place)
+                    made = True
+            number, edited = _open_reload_copy(place)
         except OSError as exc:
+            if made:
+                os.rmdir(place)
             return {"error": "nothing was loaded: could not write the edited scene: %s" % exc}, None
         try:
             with open(number, "w", encoding="utf-8", errors="surrogateescape",
@@ -3916,7 +3928,7 @@ def _reload_edited_copy(edit):
             failure = str(exc)
         finally:
             removed = _delete_file(edited)
-            if not inside:
+            if made or not inside:
                 try:
                     os.rmdir(os.path.dirname(edited))       # only when it is empty
                 except OSError:
@@ -7915,29 +7927,27 @@ def lw_save_scene_as(filename: str) -> str:
 def _folder_for_scene(filename, found, change):
     """(Content Directory to load the scene with, None) or (None, reason). LightWave asks
     in a window about files it can't find and about a scene outside its Content Directory,
-    so whatever would lead there is refused."""
-    lost, relative = lw_mcp_scenefile.missing_in(found, os.path.dirname(filename))
+    so whatever would lead there is refused. The folder is always the one LightWave switches
+    to by itself (lw_mcp_scenefile.project_of)."""
+    project = lw_mcp_scenefile.project_of(filename)
+    lost, relative = lw_mcp_scenefile.missing_in(found, project)
     if not relative:
-        return (None, "files are missing: %s" % "; ".join(lost[:20])) if lost else (
-            os.path.dirname(filename), None)
+        return (None, "files are missing: %s" % "; ".join(lost[:20])) if lost else (project, None)
     content = _content_directory()
-    best = None
-    for folder in lw_mcp_scenefile.folders(filename, content):
-        lost, _ = lw_mcp_scenefile.missing_in(found, folder)
-        if lost:
-            if best is None or len(lost) < len(best[1]):
-                best = (folder, lost)
-        elif not _path_inside(filename, folder):
-            best = best or (folder, ["nothing is missing there, but the scene is outside that "
-                                     "folder, which LightWave asks about"])
-        elif change or (content and _same_path(folder, content)):
-            return folder, None
-        else:
-            return None, ("the scene's files are relative to %s, but the Content Directory is %s. "
-                          "Give change_content_directory=True to switch to it; it stays switched"
-                          % (folder, content))
-    return None, "files are missing. With %s as the Content Directory: %s" % (
-        best[0], "; ".join(best[1][:20]))
+    if lost:
+        for folder in lw_mcp_scenefile.folders(filename, content):
+            if not lw_mcp_scenefile.missing_in(found, folder)[0]:
+                return None, ("the scene's files are relative to %s, but LightWave makes %s its "
+                              "Content Directory when it loads this scene, and would not find "
+                              "them. It works from a folder named Scenes in %s"
+                              % (folder, project, folder))
+        return None, "files are missing. With %s as the Content Directory: %s" % (
+            project, "; ".join(lost[:20]))
+    if change or (content and _same_path(project, content)):
+        return project, None
+    return None, ("the scene's files are relative to %s, but the Content Directory is %s. "
+                  "Give change_content_directory=True to switch to it; it stays switched"
+                  % (project, content))
 
 
 @mcp.tool()
@@ -7957,7 +7967,9 @@ def lw_load_scene(filename: str, change_content_directory: bool = False,
 
     attended=True checks nothing and leaves LightWave's questions to a person at the
     screen: for scenes older than LightWave 2019, which it asks about, or with files
-    that are gone."""
+    that are gone. LightWave also asks about unsaved changes in the open scene first.
+    The Content Directory is the scene's project for the load. It is put
+    back unless the scene's files are relative to it; the answer then says so."""
     if not _host_is_local():
         try:
             _layout().LoadScene(filename)
@@ -7967,15 +7979,29 @@ def lw_load_scene(filename: str, change_content_directory: bool = False,
     text, found, why = _read_scene_file(filename)
     if attended and filename and os.path.isfile(filename):
         lw = _layout()
+        # Switched here, not by LightWave, which would move the other folder settings too.
+        content, project = _content_directory(), lw_mcp_scenefile.project_of(filename)
+        moved = content is not None and not _same_path(content, project)
+        if moved:
+            lw.ContentDirectory(project)
+            time.sleep(0.8)
+        now = {"content_directory": "switched to %s, was %s" % (project, content)} if moved else {}
         lw.LoadScene(filename)
         end = time.monotonic() + timeout_seconds
         while True:
             info = _query("get_scene_info", timeout=3.0).get("result") or {}
-            if _same_path(info.get("filename") or "", filename):
-                return json.dumps({"result": {"loaded": filename, "items": info.get("items")}})
+            # It has its name before its items, and may still ask about them.
+            waiting = any(title == "Loading Scene" or title in _LOAD_QUESTIONS
+                          for title in lw_mcp_fx.window_titles() or [])
+            if not waiting and _same_path(info.get("filename") or "", filename):
+                if moved and not why and not lw_mcp_scenefile.missing_in(found, project)[1]:
+                    lw.ContentDirectory(content)
+                    time.sleep(0.8)
+                    now = {}
+                return json.dumps({"result": {"loaded": filename, "items": info.get("items"), **now}})
             if time.monotonic() > end:
                 return json.dumps({"error": "not loaded after %d seconds; a window may be waiting "
-                                            "in LightWave" % timeout_seconds})
+                                            "in LightWave" % timeout_seconds, **now})
             time.sleep(1.0)
     if why:
         return json.dumps({"error": why})

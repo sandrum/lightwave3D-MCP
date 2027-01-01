@@ -151,6 +151,18 @@ def frames_per_second(text):
     return float(match.group(1)) if match else None
 
 
+def project_of(scene):
+    """The folder LightWave makes its Content Directory when it loads `scene`, whatever it
+    was before: the one holding the nearest "Scenes" folder above the scene, or else the
+    scene's own. (PLAN.md "Loading a scene with its project folder")"""
+    own = folder = os.path.dirname(os.path.abspath(scene))
+    while os.path.dirname(folder) != folder:
+        if os.path.basename(folder).lower() == "scenes":
+            return os.path.dirname(folder)
+        folder = os.path.dirname(folder)
+    return own
+
+
 def folders(scene, content):
     """The folders a relative name is looked for in, best first (see find)."""
     folder = os.path.dirname(os.path.abspath(scene))
