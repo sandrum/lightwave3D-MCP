@@ -294,7 +294,6 @@ def test_node_changes_keep_their_slower_pace(server, monkeypatch, tmp_path):
     monkeypatch.setattr(server, "GRAPH_REQUEST_PATH", str(tmp_path / "request.json"))
     quiet = {"Ring": staticmethod(lambda *a: None), "_send_command": staticmethod(lambda *a: None)}
     monkeypatch.setattr(server, "_layout", lambda: type("L", (), quiet))
-    monkeypatch.setitem(server._undo_hazard, "ring_write", False)
     monkeypatch.setitem(server._last_command, "at", None)
     ask = server._ask_ring
     monkeypatch.setattr(server, "_ask_ring", lambda *a, **k: {"result": True})     # graph_ready
@@ -331,7 +330,6 @@ def layout_with_ring(server, monkeypatch, tmp_path):
     monkeypatch.setattr(server, "RESPONSE_PATH", str(tmp_path / "answer.json"))
     monkeypatch.setattr(server, "GRAPH_REQUEST_PATH", str(tmp_path / "request.json"))
     monkeypatch.setattr(server, "_layout", lambda: layout)
-    monkeypatch.setitem(server._undo_hazard, "ring_write", False)
     return layout
 
 
@@ -340,7 +338,6 @@ def test_graph_changes_go_to_the_plug_in_that_announces_them(server, layout_with
     assert server._ask_ring("move_node", arg) == {"result": {"command": "move_node", "arg": arg}}
     assert layout_with_ring.asked == ["graph_ready"]
     assert layout_with_ring.sent == [("Generic_LW_MCP_Graph", [])]
-    assert server._undo_hazard["ring_write"] is True
 
 
 @pytest.mark.parametrize("ready, words", [
@@ -351,7 +348,7 @@ def test_nothing_is_sent_without_that_plug_in(server, layout_with_ring, monkeypa
     clock = iter(range(1000))
     monkeypatch.setattr(server.time, "time", lambda: next(clock))
     assert words in server._ask_ring("import_node_graph", "s|f|ascii")["error"]
-    assert layout_with_ring.sent == [] and server._undo_hazard["ring_write"] is False
+    assert layout_with_ring.sent == []
 
 
 def test_a_request_nobody_took_is_removed(server, layout_with_ring):

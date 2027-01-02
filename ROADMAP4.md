@@ -333,8 +333,8 @@ file). See PLAN.md "Preferences".
 `Undo`/`Redo` are DONE (`lw_undo`, `lw_redo`) but are only a safety net for
 moves and keys: 20+ other edit types were tried live and none is recorded, item
 adds/deletes are not either, and an undo with nothing left removes the
-connector's ring (the tools report `ring_alive`). An Undo after `lw_add_node`
-crashed Layout once, so the tools refuse after a surface or node edit unless `force=true`. See PLAN.md "Undo and Redo".
+connector's ring (the tools report `ring_alive`). They work after surface and node
+edits again: the crash there came from a call since removed. See PLAN.md "Undo and Redo".
 
 ### 15. Instances - DONE (six kinds)
 Not in the command list: the built-in instancer has no commands of its own, so the
@@ -434,4 +434,5 @@ cannot be animated. Modeler stays paused.
 "Goal: rebuild a picture from your own models" is on hold since Jan 1 2027. A first try posed a
 rigged mech from a picture, camera included; the solver is not a tool yet.
 
-Next: see whether the crash after an undo of a surface or node edit (PLAN.md "Undo and Redo") had the same cause.
+To fix: `lw_set_light_projection` with one tile of a tile set that is already loaded fails with an unclear
+error ("read back differently"), and may leave the picture node on the light.

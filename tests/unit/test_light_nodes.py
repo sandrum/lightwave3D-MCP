@@ -150,7 +150,6 @@ def lamp(server, monkeypatch, fake_layout, tmp_path):
         return json.dumps({"result": {"flag": flag, "now": enabled}})
 
     monkeypatch.setattr(fake_layout, "_send_command", send)
-    monkeypatch.setitem(server._undo_hazard, "ring_write", False)
     monkeypatch.setattr(server.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(server, "_host_is_local", lambda: True)
     monkeypatch.setattr(server, "_query", lambda command, arg="", timeout=5.0: {
@@ -172,11 +171,6 @@ def test_the_picture_is_sized_for_the_kind_of_light(server, lamp, kind, scale, m
     assert result["size_means"] == means
     assert projection.picture(lamp.text)["scale"] == scale
     assert lamp.nodes_on is True
-
-
-def test_undo_is_held_back_after_loading_nodes(server, lamp):
-    server.lw_set_light_projection("Light", lamp.picture_file)
-    assert server._undo_hazard["ring_write"] is True
 
 
 def test_nodes_that_did_not_load_are_an_error(server, lamp):

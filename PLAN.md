@@ -4116,12 +4116,31 @@ edits (properties, parenting, bones, and so on) were all undone or skipped witho
 crash. The crash is inside the ring's Python callback, so my reading is that Undo
 touches state the ring's call left behind, but that is a guess.
 
-`lw_undo` and `lw_redo` now refuse (`refused: ...`) once `set_surface`,
-`add_node`, `connect_nodes`, `disconnect_nodes`, `remove_node`, `move_node` or
-`set_node_input` has gone through the read path in this server session. `force=true`
-overrides it. Only `lw_set_surface` is a confirmed repeat; the node tools are
-included because `lw_add_node` crashed once and they share the load route. Not tried:
-the other SDK writes the ring makes. Save the scene first; a crash loses it.
+`lw_undo` and `lw_redo` refused after such an edit until Jan 1 2027; see the next part.
+
+### The crash was not the undo (Jan 1 2027)
+
+Every crash above whose edits are known had `lw_set_surface` shortly before it. Its old call, `setFlt` from
+the ring, crashes Layout by itself within about a second with this same fault
+("lw_set_surface without the crash"), and is gone. So the undo was most likely only what
+came next. It is not the viewport crash either ("Crashes after loading a node graph"): the fault is elsewhere.
+
+One Undo, then one Redo, after each edit, on a small plate with a tile set:
+
+| Edit | Undos without a crash |
+|---|---|
+| the real tools, textured view: surface, node add and remove, picture | 20 |
+| the same sent through the ring as before, plain shaded view | 13 |
+| the steps that used to crash: null, move, load an object, `lw_set_surface`, Undo at once | 9 |
+| animated node input, its keys, and removing it | 4 |
+| five moves and surface changes, then five Undos and five Redos without a pause | 10 |
+| projected picture on a light and off; key on a light setting; `lw_set_curve` | 5 |
+
+None of these edits is on the stack: the move before it was undone and the edit stayed.
+Except after `lw_set_curve`, where one Undo changed neither the curve nor the move, so that
+tool leaves a step of its own. The refusal and its `force` option are removed.
+
+Not tried: a big scene, or hundreds of undos in one session.
 
 
 ## Item creation and naming (ROADMAP4.md category 2, first half)
@@ -4789,8 +4808,8 @@ item, with the channel name the Scene Editor shows. All below checked live.
   held the previous value until its own frame.
 - `RemoveEnvelope` asked for no confirmation at Alert Level Low or Medium, and
   the setting kept the value of the current frame.
-- Surface node inputs are covered in "Surface node envelopes". Not tried: Undo after these key
-  writes (an Undo after another SDK write crashed Layout); `lw_set_curve`
+- Surface node inputs are covered in "Surface node envelopes". An Undo after these key
+  writes skips them, without a crash. Not tried: `lw_set_curve`
   settings such as tangents on these channels, which are not in motion files.
 
 Tools: `lw_add_envelope`, `lw_remove_envelope`, `lw_set_envelope_key`,
@@ -4928,7 +4947,7 @@ surface:
 
 Tools: `lw_set_node_envelope`, `lw_remove_node_envelope`. The ring commands
 `export_node_graph` / `import_node_graph` read and write only bare file names
-in the exchange folder. Loading a graph counts as a ring write for `lw_undo`.
+in the exchange folder.
 Not tried: node types other than Principled BSDF, three-part inputs that are not
 colours, hermite or Bezier shapes, and the old non-node surface channels
 (`LWSurfaceFuncs.setEnv`). As with the other node tools, two surfaces with the
@@ -6455,7 +6474,8 @@ changes nodes loads a graph, so the crash came with whatever was sent next: a se
 - **Which crashes this was:** the dumps of Dec 31 (`shadingsys.dll+0x1599d0`, `tools.dll+0xa56c7`) and the one made on purpose
   are in `ImageMap_InitGL`, called from `hwrender.dll`. The `SaveObjectCopy` one is in `gcore.dll` `TxtrIMapClip`, with the same
   `hwrender.dll` calls further up. Its steps, repeated with the fix on the same object, ran clean in the one try.
-- Not this: `python27.dll+0xae5da`, which has no drawing code in its stack and is still unsolved.
+- Not this: `python27.dll+0xae5da`, which has no drawing code in its stack. The call that set it off is removed
+  ("The crash was not the undo"); why it fails inside LightWave is not known.
 - These did not refresh the picture: `Redraw`, `RedrawNow`, `Refresh`, `RefreshNow`, a frame change, another view layout.
 - **The ring loads by command** once the Command Port is on: `RemoveMaster LW_MCP_Ring4`, `AddPlugins <file>`,
   `ActivateMasterUnique LW_MCP_Ring4`. Without the first, a listener left from an earlier session can block the file

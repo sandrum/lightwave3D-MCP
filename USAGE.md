@@ -112,8 +112,8 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_get_item_state(item=)` | Read active, locked, visibility, wireframe color, icon scale and the Scene Editor expand flags of one item or all. |
 | `lw_set_item_state(item, active=, locked=, visibility=, color=, ...)` | Change those settings and read them back. |
 | `lw_set_auto_key(enabled)` | Turn Auto Key on/off; while on, setting a transform makes a key. |
-| `lw_undo(steps=1, force=False)` | Undo in Layout (1-50 steps). Undoes moves and keyframes only; property, parent, rename, bone and compositing edits and item adds/deletes are skipped. With nothing left it removes the connector's ring, which the result reports (`ring_alive`). Refused after `lw_set_surface` or a node-graph tool (an Undo then crashed Layout) unless `force=true`. |
-| `lw_redo(steps=1, force=False)` | Redo after an undo. Reports `ring_alive` too; same refusal. |
+| `lw_undo(steps=1)` | Undo in Layout (1-50 steps). Undoes moves and keyframes only; property, surface, node, parent, rename, bone and compositing edits and item adds/deletes are skipped. With nothing left it removes the connector's ring, which the result reports (`ring_alive`). |
+| `lw_redo(steps=1)` | Redo after an undo. Reports `ring_alive` too. |
 | `lw_select(mode, name=)` | Change the selection (by name, parent/child/siblings, first/last/next/previous, all objects/lights/cameras/bones) and report it. |
 | `lw_delete_item(item, auto_confirm=)` | DELETE an object, light, camera or bone; deleting an object also deletes its children. Reports everything removed. |
 | `lw_clear_items(kind, object=, auto_confirm=)` | DELETE all objects, lights, cameras, or one object's bones. Always keeps one light and one camera. |
@@ -603,10 +603,9 @@ this is distilled from.
   at a time and read the scene after each. The stack depth can't be read.
   Live trials of 20+ edit types: only moves and keyframes are on the stack. Light,
   camera and object properties, timing, render settings, parent, rename, clone,
-  channel limits, pivot, plug-in apply, bones and compositing slots are not, so an
-  undo after them reverts an older step instead. **An Undo after `lw_add_node`
-  crashed Layout** once. The tools refuse after a surface or
-  node-graph edit unless `force=true`; save the scene before forcing it.
+  channel limits, pivot, plug-in apply, bones, compositing slots, surfaces and node
+  graphs are not, so an undo after them reverts an older step instead. To take one
+  of these back, set the old value again.
 - **Render windows** - while Layout's Render Status window (or its question about
   the Image Viewer) is open, every tool that sends a command refuses with "nothing
   was sent". Commands sent then would run after it closes, partly on the wrong item.
