@@ -336,6 +336,12 @@ adds/deletes are not either, and an undo with nothing left removes the
 connector's ring (the tools report `ring_alive`). An Undo after `lw_add_node`
 crashed Layout once, so the tools refuse after a surface or node edit unless `force=true`. See PLAN.md "Undo and Redo".
 
+### 15. Instances - DONE (six kinds)
+Not in the command list: the built-in instancer has no commands of its own, so the
+coverage count missed it. Done: `lw_get_instancers`, `lw_add_instancer`,
+`lw_set_instancer`, `lw_remove_instancer` (PLAN.md "Instances"). Not done: the spline and
+particle kinds, a target for the copies to face, and node graphs on a source.
+
 ### Not worth wrapping
 Viewport and display, about 90 commands: views (`TopView`,
 `CameraView`...), zoom/fit, grid, `Show*` overlays, OpenGL options,
@@ -427,4 +433,7 @@ Render presets and buffer sets are done (category 1).
 Scene-wide settings are done as far as LightWave allows: the backdrop colours
 cannot be animated. Modeler stays paused.
 
-Next: "Goal: rebuild a picture from your own models", above.
+"Goal: rebuild a picture from your own models" is on hold since Jan 1 2027. A first try posed a
+rigged mech from a picture, camera included; the solver is not a tool yet.
+
+Next: **Material from texture maps** (in that list, but useful by itself).

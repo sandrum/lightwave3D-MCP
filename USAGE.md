@@ -52,6 +52,10 @@ installation and setup, see [GETTING_STARTED.md](GETTING_STARTED.md).
 | `lw_set_same_as_item(item, transform, source=, blend=, method=, world=)` | Make an item copy another's position, rotation or scale, with a blend amount. Put the channels on the same_as_item controller too. |
 | `lw_get_plugin_settings(plugin_class, index, item=)` | Read a plug-in's saved settings: the raw block from a temporary scene copy (the format is each plug-in's own, with no field names). Needs LightWave on this machine. |
 | `lw_set_plugin_settings(plugin_class, index, lines, item=)` | Change a plug-in's saved settings: edits its block in a scene copy and reloads the scene. Side effects: the scene's filename becomes a temporary copy (save with `lw_save_scene_as`). Same line count as the read; read back and checked. For a scene that uses files from inside the Content Directory the copy is written there and deleted after the load. |
+| `lw_get_instancers(item=)` | The instancers in the scene or on one object: kind, where the copies go and which objects are copied. |
+| `lw_add_instancer(item, kind, sources, settings=, hide_sources=)` | Fill the scene with copies of objects: a `grid`, `ring`, scattered over a `surface`, on `points` or `polygons`, or along a `path`, e.g. `("hill", "surface", [{"item": "tree", "scale": [0.8, 1.3]}], {"count": 500})`. Reloads the scene like `lw_set_plugin_settings`. |
+| `lw_set_instancer(item, index, settings=, sources=)` | Change an instancer; what you leave out stays. |
+| `lw_remove_instancer(item, index)` | Remove an instancer and its copies. |
 | `lw_set_dynamics_body(item, kind)` | Put an item into the Bullet simulation (rigid, static, kinematic, parts, deforming, a force field or a constraint), or `none` to take it out. |
 | `lw_get_dynamics(item=)` | The world's settings and which items take part; with `item`, all of its settings. |
 | `lw_set_dynamics(item, settings)` | Change a body's, field's or constraint's settings, e.g. `{"mass": 5, "bounciness": 0.8}`. Angles in radians. |

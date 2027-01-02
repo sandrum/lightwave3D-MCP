@@ -6359,3 +6359,40 @@ size and time of every file.
 - Polygons are counted from the surface tags, one each, and three files matched a count one by one.
 - Image names are relative to the Content Directory, which can't be known from the file. The folders above the
   object are tried, and the one that fits is given as `content_directory`. Here it was two above the objects.
+
+## Instances
+
+Jan 1 2027. LightWave's own instancer, `InstanceGenerator` (class `InstancerHandler`, in `annex.dll`), sits on
+an object and makes copies of others. No command sets it up, but a scene file holds all of it under plain names, so
+`lw_add_instancer` and `lw_set_instancer` load an edited scene copy like `lw_set_plugin_settings`.
+`lw_mcp_instances.py` has the text work. The ring does not list this class, so the tools read a saved copy.
+
+The form of a source came from existing scenes: 111 instancers, all read and given back unchanged. What the
+numbers mean was measured by rendering a small scene with `lwsn` once per setting:
+
+| In the file | Meaning |
+|---|---|
+| `Type` | 0 item (one copy), 1 points, 2 polygons, 4 surface, 5 rectangular array, 6 ring, 7 motion path, 8 spline. 3 made nothing and is particles by elimination. |
+| `...Mode` | 0 one value for all, 1 random between Min and Max for each copy (Scale, Stretch, Rotation, Offset) |
+| `Stretch` | multiplies the scale by 1 + its value |
+| `TransformMode` | 0 adds the original's own position, rotation and scale to each copy; 1, 2 and 3 all leave them out |
+| `Alignment` | 1 stands copies along the surface normal; 2, 3 and 4 looked like 0 on a ball |
+| `MaxPoints`, `MaxPolygons` | in spite of the names, switches: 1 is one copy on each, 0 takes the first `Instances` |
+| `SurfaceType`, `Relax` | 1 spaces copies evenly, in `Relax` rounds; 0 is random and ignores `Relax` |
+| `RadialOffset` | height of the whole turn, shared out over the copies. The end angle itself stays free. |
+| `PathDistances` | seconds of the object's motion between copies |
+| `UseTime`, `Follow` | 1 1 trails behind the object, 1 0 runs ahead of it, 0 0 stays at the path's start |
+| `InstanceSeed` | LightWave's start at 268435456; the tools count from there |
+
+- **Two surface names must share a line**: `SurfaceCount 2`, then `SurfaceName "a" "b"`, which is also how
+  Layout writes it. A `SurfaceName` line for each hung the renderer.
+- A surface name the object doesn't have gives no copies and no message, so the tools check it first.
+- **Hiding an original:** `UnseenByCamera` hides its copies as well. `ItemActive 0` hides only the original.
+- A null can hold a grid or a ring. Points, polygons and surface need a mesh.
+- Copies of an object on itself, or in a circle through others, are refused untried.
+- 200,000 cones on a plate rendered in under 10 seconds at draft quality. In the viewport more than 10,000 copies
+  are not drawn unless asked.
+- Live in Layout: all six kinds added and read back, changing, removing, one and two surfaces, and a picture of a
+  surface with two sources and a rising ring. What each kind looks like was checked in `lwsn` renders.
+- **Not understood yet:** a target to face (`TargetItem`: an id, and a name, both did nothing), the spline kind (a
+  curve object and a null with child nulls both gave nothing, though a sample scene uses one), particles.

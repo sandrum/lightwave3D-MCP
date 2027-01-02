@@ -63,6 +63,7 @@ import lw_mcp_catalog  # a folder of objects
 import lw_mcp_compare  # a picture against the scene
 import lw_mcp_config  # shared ports/exchange folder - see .env.example
 import lw_mcp_fx  # FX settings and windows
+import lw_mcp_instances  # the built-in instancer's settings
 import lw_mcp_lwo  # reading object files for lw_get_bounds
 import lw_mcp_nodevalues  # values of simple nodes in a saved graph
 import lw_mcp_projection  # the picture in a light's node graph
@@ -3384,7 +3385,7 @@ _PLUGIN_START = re.compile(r"^Plugin (\S+) (\d+)(?: (.*))?$")
 # AddBone line belongs to the object.
 _MESH_PLUGIN_CLASSES = ("DisplacementHandler", "MeshDeformerHandler", "MeshModifierHandler",
                         "PrimitiveHandler", "CustomObjHandler", "ObjReplacementHandler",
-                        "ExtRendererHandler")
+                        "ExtRendererHandler", "InstancerHandler")
 
 
 def _parse_scene_plugins(text):
@@ -4098,6 +4099,322 @@ def lw_set_plugin_settings(plugin_class: str, index: int, lines: list, item: str
     return json.dumps({"result": {
         "changed": True, "item": item or None, "class": plugin_class, "index": index,
         "name": seen["name"], "lines": after["body"], "warning": warning}})
+
+
+# --- Instances (PLAN.md "Instances") -----------------------------------------
+
+def _instancers(text):
+    """The built-in instancers of a saved scene, as its plug-in blocks."""
+    return [block for block in _parse_scene_plugins(text)
+            if block["file_class"] == lw_mcp_instances.FILE_CLASS
+            and block["name"] == lw_mcp_instances.PLUGIN]
+
+
+def _show_instancer(block):
+    """An instancer as the tools report it."""
+    found = {"index": block["index"], "enabled": block["enabled"]}
+    try:
+        found.update(lw_mcp_instances.read(block["body"]))
+    except (ValueError, StopIteration, IndexError) as exc:
+        found["error"] = "could not read it: %s" % exc
+    return found
+
+
+def _instance_sources(sources):
+    """[{id, name, ...settings}] from names or {item, ...settings}. Raises ValueError."""
+    if not isinstance(sources, list) or not sources:
+        raise ValueError("sources must be a list with at least one object")
+    found = []
+    for source in sources:
+        entry = {"item": source} if isinstance(source, str) else source
+        if not isinstance(entry, dict) or not isinstance(entry.get("item"), str):
+            raise ValueError("each source is an object's name or id, or {item, ...settings}")
+        name, why = _shown_name(entry["item"], "object")
+        item_id = _resolve_item_id(entry["item"], kind="object")[0] if not why else None
+        if not item_id:
+            raise ValueError(why or "no object is called %s" % entry["item"])
+        found.append(dict({key: value for key, value in entry.items() if key != "item"},
+                          id=item_id, name=name))
+    return found
+
+
+def _instance_circle(blocks, item_id, sources):
+    """True if copies of `sources` on the item would hold copies of the item itself."""
+    feeds = {}
+    for block in blocks:
+        try:
+            ids = [s["id"].upper() for s in lw_mcp_instances.read(block["body"])["sources"]]
+        except (ValueError, StopIteration, IndexError):
+            continue
+        feeds.setdefault(str(block["item_id"]).upper(), []).extend(ids)
+    seen, ahead = set(), [entry["id"].upper() for entry in sources]
+    while ahead:
+        one = ahead.pop()
+        if one == item_id.upper():
+            return True
+        if one not in seen:
+            seen.add(one)
+            ahead += feeds.get(one, [])
+    return False
+
+
+def _instancer_place(text, item_id):
+    """The line a new instancer of this object goes before, or None."""
+    owner = None
+    for row, line in enumerate(text.splitlines()):
+        section = _ITEM_SECTION.match(line)
+        if section and not line.startswith("AddBone "):
+            owner = section.group(1)
+        elif line.startswith("UseObjGI") and str(owner).upper() == item_id.upper():
+            return row
+    return None
+
+
+def _strange_surfaces(text, item_id, settings):
+    """An error if the settings name surfaces the object's file doesn't have: LightWave takes
+    them without a word and makes no copies."""
+    wanted = (settings or {}).get("surfaces")
+    if not isinstance(wanted, (list, tuple)):
+        return None
+    rows = map(lw_mcp_snapshot.OBJECT_LINE.match, text.splitlines())
+    name = next((row.group(3) for row in rows if row and row.group(2) == item_id), None)
+    scene = (_query("get_scene_info").get("result") or {}).get("filename") or ""
+    path = name and lw_mcp_scenefile.find(name, scene, _content_directory())
+    try:
+        have = lw_mcp_lwo.surface_names(_read_bytes(path)) if path else None
+    except (OSError, ValueError, struct.error):
+        have = None
+    lost = [] if have is None else [surface for surface in wanted if surface not in have]
+    return {"error": "no surface called %s on this object" % ", ".join(map(str, lost)),
+            "surfaces": have} if lost else None
+
+
+def _check_instancer(item_id, index, wanted, warning):
+    """Read an instancer back after a load: (what it is now, None) or (None, error)."""
+    text, why = _scene_text()
+    if text is None:
+        return None, {"error": "loaded, but could not read it back: %s" % why, "warning": warning}
+    block = next((b for b in _instancers(text) if b["index"] == index
+                  and str(b["item_id"]).upper() == item_id.upper()), None)
+    if block is None:
+        return None, {"error": "loaded, but the instancer is not there", "warning": warning}
+    lost = lw_mcp_instances.differences(wanted, block["body"])
+    if lost:
+        return None, {"error": "loaded, but LightWave did not keep: " + ", ".join(lost),
+                      "instancer": _show_instancer(block), "warning": warning}
+    return _show_instancer(block), None
+
+
+@mcp.tool()
+def lw_get_instancers(item: str = "") -> str:
+    """The instancers in the scene, or only those of one object (its name or id): which object
+    holds each, its `index`, `kind`, where the copies go and the `sources` that are copied, with
+    the names lw_add_instancer uses. Instancing puts copies of an object in the scene without
+    the memory of real ones: a forest, a crowd, a fence.
+
+    `count` is what LightWave was asked for. `animated` names settings with an envelope, and
+    `uses_nodes` a source with a node graph, which can override its plain settings. The kinds
+    item, particles and spline are shown, but can't be made or changed here. Reads a saved copy
+    of the scene, so it needs LightWave on this machine."""
+    item_id = None
+    if item:
+        item_id, reply = _resolve_item_id(item, kind="object")
+        if not item_id:
+            return json.dumps({"error": "no object is called %s" % item, "detail": reply})
+    text, why = _scene_text()
+    if text is None:
+        return json.dumps({"error": why})
+    names = {str(row.get("id")).upper(): row.get("name") for row in _hierarchy_rows() or []}
+    found = []
+    for block in _instancers(text):
+        owner = str(block["item_id"]).upper()
+        if item_id is None or owner == item_id.upper():
+            found.append(dict({"on": names.get(owner, owner)}, **_show_instancer(block)))
+    return json.dumps({"result": {"count": len(found), "instancers": found}})
+
+
+@mcp.tool()
+def lw_add_instancer(item: str, kind: str, sources: list, settings: dict = None,
+                     hide_sources: bool = False) -> str:
+    """Fill the scene with copies of one or more objects, held by the object `item`: trees on a
+    hill, a row of posts, a ring of stones. Copies are cheap: 200,000 small objects rendered in
+    seconds. They show in lw_snapshot.
+
+    `kind` and its `settings` (distances in metres, angles in degrees):
+    - grid: counts [x, y, z] and spacing [x, y, z], centred on `item`.
+    - ring: count, radius, axis (x, y or z, the one it turns around), start and end angle, rise
+      (height of the whole turn, for a spiral). The end is left free, as
+      in a full circle: 4 from 0 to 180 stand at 0, 45, 90 and 135.
+    - surface: count copies scattered over `item`'s polygons; even=true spaces them out and
+      relax (1 to about 30) makes that more regular; surfaces limits it to these surface names.
+    - points, polygons: one copy on each of `item`'s; or a count for fewer.
+    - path: count copies along `item`'s own motion, `seconds` apart; along "trail" (behind it),
+      "ahead" or "fixed" (from the start of the path); start_frame and end_frame.
+    - seed, a whole number, for every kind: another random arrangement.
+    surface, points and polygons need a mesh; a null will do for the others.
+
+    `sources`: object names, or {"item": name, ...} with any of
+    - weight: how often this source is picked compared with the others.
+    - scale: a number; stretch: [x, y, z] factors on top of it, 1 for none.
+    - rotation [heading, pitch, bank] and offset [x, y, z].
+      For a random value per copy, give scale, stretch, rotation or offset as a pair:
+      [0.8, 1.3], or [[0, 0, 0], [360, 0, 0]].
+    - align "normal": stand on the surface, pointing away from it. "none" stays upright.
+    - own_transform=true: also apply the original's own position, rotation and scale.
+    - display: how the viewport draws the copies: none, point, box (the usual; none above 10,000
+      copies), wireframe, front_face_wireframe, solid or textured. Renders don't change.
+    - active=false: leave this source out.
+
+    The originals stay visible where they are. hide_sources=true switches them off, which the
+    copies don't follow. Don't hide an original from the camera instead: that hides its copies.
+
+    HOW IT WORKS: no command sets an instancer up, so this loads an edited copy of the scene.
+    Read lw_set_plugin_settings for the side effects (the scene's filename changes, undo history
+    is lost). The instancer is read back after the load."""
+    item_id, reply = _resolve_item_id(item, kind="object")
+    if not item_id:
+        return json.dumps({"error": "no object is called %s" % item, "detail": reply})
+    if not _host_is_local():
+        return json.dumps({"error": "this loads an edited scene copy, which needs LightWave on "
+                                    "the same machine as the server"})
+    try:
+        wanted = _instance_sources(sources)
+        lw_mcp_instances.build(kind, wanted, settings or {})    # refuse before saving anything
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
+    made = {}
+
+    def edit(text):
+        blocks = _instancers(text)
+        if _instance_circle(blocks, item_id, wanted):
+            return None, {"error": "%s would hold copies of itself - not added" % item}
+        rows = text.splitlines(keepends=True)
+        if kind in lw_mcp_instances.NEEDS_MESH and any(
+                re.match(r"AddNullObject %s\b" % item_id, row, re.I) for row in rows):
+            return None, {"error": "%s is a null and has no %s; grid, ring and path work on one"
+                                   % (item, "polygons" if kind == "surface" else kind)}
+        strange = _strange_surfaces(text, item_id, settings)
+        if strange:
+            return None, strange
+        place = _instancer_place(text, item_id)
+        if place is None:
+            return None, {"error": "could not find where %s is in the saved scene" % item}
+        made["index"] = 1 + sum(block["file_class"] == lw_mcp_instances.FILE_CLASS
+                                and str(block["item_id"]).upper() == item_id.upper()
+                                for block in _parse_scene_plugins(text))
+        made["body"] = lw_mcp_instances.build(kind, wanted, settings or {}, made["index"])
+        ending = rows[place][len(rows[place].rstrip("\r\n")):]
+        rows[place:place] = [line + ending for line in
+                             ["Plugin %s %d %s" % (lw_mcp_instances.FILE_CLASS, made["index"],
+                                                   lw_mcp_instances.PLUGIN)]
+                             + made["body"] + ["EndPlugin"]]
+        return "".join(rows), None
+
+    stopped, warning = _reload_edited_copy(edit)
+    if stopped is not None:
+        return json.dumps(stopped)
+    found, problem = _check_instancer(item_id, made["index"], made["body"], warning)
+    if problem:
+        return json.dumps(problem)
+    result = {"on": item, "instancer": found, "warning": warning}
+    if hide_sources:
+        left = [name for name in dict.fromkeys(entry["name"] for entry in wanted)
+                if "error" in json.loads(lw_set_item_state(name, active=False))]
+        result["hidden"] = not left
+        if left:
+            result["still_shown"] = left
+    return json.dumps({"result": result})
+
+
+@mcp.tool()
+def lw_set_instancer(item: str, index: int, settings: dict = None, sources: list = None) -> str:
+    """Change an instancer. `item` and `index` are as lw_get_instancers reports them, the rest as
+    for lw_add_instancer; what you leave out stays as it is.
+
+    `sources`, if given, is the whole new list: an object that was a source keeps the settings
+    you don't mention, its node graph and its animation, and one that isn't listed goes. The
+    kind can't be changed: remove the instancer and add another. An animated setting is refused.
+    Loads an edited copy of the scene, like lw_add_instancer."""
+    if settings is None and sources is None:
+        return json.dumps({"error": "nothing to change: give settings or sources"})
+    item_id, reply = _resolve_item_id(item, kind="object")
+    if not item_id:
+        return json.dumps({"error": "no object is called %s" % item, "detail": reply})
+    if not _host_is_local():
+        return json.dumps({"error": "this loads an edited scene copy, which needs LightWave on "
+                                    "the same machine as the server"})
+    try:
+        wanted = None if sources is None else _instance_sources(sources)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
+    made = {}
+
+    def edit(text):
+        blocks = _instancers(text)
+        block = next((b for b in blocks if b["index"] == index
+                      and str(b["item_id"]).upper() == item_id.upper()), None)
+        if block is None:
+            return None, {"error": "%s has no instancer number %s" % (item, index)}
+        if wanted and _instance_circle(
+                [b for b in blocks if b is not block], item_id, wanted):
+            return None, {"error": "%s would hold copies of itself - not changed" % item}
+        strange = _strange_surfaces(text, item_id, settings)
+        if strange:
+            return None, strange
+        try:
+            body = lw_mcp_instances.change(block["body"], settings, wanted)
+        except (ValueError, StopIteration, IndexError) as exc:
+            return None, {"error": str(exc) or "could not read this instancer"}
+        if body == block["body"]:
+            return None, {"result": {"changed": False, "on": item,
+                                     "instancer": _show_instancer(block)}}
+        made["body"] = body
+        rows = text.splitlines(keepends=True)
+        first = block["first_line"]
+        ending = rows[first][len(rows[first].rstrip("\r\n")):]
+        rows[first:first + len(block["body"])] = [line + ending for line in body]
+        return "".join(rows), None
+
+    stopped, warning = _reload_edited_copy(edit)
+    if stopped is not None:
+        return json.dumps(stopped)
+    found, problem = _check_instancer(item_id, index, made["body"], warning)
+    if problem:
+        return json.dumps(problem)
+    return json.dumps({"result": {"changed": True, "on": item, "instancer": found,
+                                  "warning": warning}})
+
+
+@mcp.tool()
+def lw_remove_instancer(item: str, index: int) -> str:
+    """Remove an instancer, and its copies with it, by the `item` and `index` lw_get_instancers
+    reports. The sources stay in the scene (switch a hidden one on again with
+    lw_set_item_state). Later instancers of the object move up one number. Reads the rest back."""
+    item_id, reply = _resolve_item_id(item, kind="object")
+    if not item_id:
+        return json.dumps({"error": "no object is called %s" % item, "detail": reply})
+
+    def mine():
+        text, why = _scene_text()
+        if text is None:
+            return None, why
+        return [b for b in _parse_scene_plugins(text)
+                if b["file_class"] == lw_mcp_instances.FILE_CLASS
+                and str(b["item_id"]).upper() == item_id.upper()], None
+    before, why = mine()
+    if before is None:
+        return json.dumps({"error": why})
+    if not any(b["index"] == index and b["name"] == lw_mcp_instances.PLUGIN for b in before):
+        return json.dumps({"error": "%s has no instancer number %s" % (item, index)})
+    _layout()._send_command("RemoveServerByItemID",
+                            [item_id, lw_mcp_instances.FILE_CLASS, index])
+    time.sleep(0.5)
+    after, why = mine()
+    if after is None:
+        return json.dumps({"error": "sent, but could not read it back: %s" % why})
+    if len(after) != len(before) - 1:
+        return json.dumps({"error": "the instancer is still there"})
+    return json.dumps({"result": {"removed": index, "on": item, "left": len(after)}})
 
 
 # --- FX: ClothFX, SoftFX, HardFX, ParticleFX (PLAN.md "FX plug-ins") ---------
