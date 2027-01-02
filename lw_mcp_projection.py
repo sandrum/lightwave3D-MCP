@@ -4,6 +4,8 @@ nothing here talks to LightWave. The layout of the text is what LightSaveNodes
 wrote (PLAN.md "Light nodes and projected pictures")."""
 import re
 
+from lw_mcp_nodevalues import TILES
+
 ROOT = "Light Shader"
 INPUT = "Illumination Color"
 _KEYS = ("NodeName", "InputName", "InputNodeName", "InputOutputName")
@@ -132,7 +134,8 @@ def _used_elsewhere(node, wires):
 
 def picture(text):
     """{"node", "type", "filename", "scale", "repeat"} of the projected picture;
-    {"node", "type"} when something else feeds the color; None when nothing does."""
+    {"node", "type"} when something else feeds the color; None when nothing does.
+    The filename of a tile set has TILES for the tile's number."""
     lines, nodes, _, wires, _ = _split(text)
     node = _feeding(nodes, wires)
     if node is None:
@@ -145,8 +148,12 @@ def picture(text):
         match = re.search(pattern, body, re.S)
         return match.group(1) if match else None
 
+    filename = find(r'\{ Image\n\s*\{ Clip\n\s*\{ Still\n\s*"([^"\n]*)"')
+    tiled = find(r'\{ Image\n\s*\{ Clip\n\s*\{ UDIM\n\s*"([^"\n]*)"')
+    if tiled:
+        filename = re.sub(r"\d{4}(?=\.[^./\\]+$)", TILES, tiled)
     scale = find(r"\{ Scale\n.*?\{ ParameterValue\n\s*([^\n]+)")
     return {"node": node[0], "type": node[1],
-            "filename": find(r'\{ Image\n\s*\{ Clip\n\s*\{ Still\n\s*"([^"\n]*)"'),
+            "filename": filename,
             "scale": [float(word) for word in scale.split()[:2]] if scale else None,
             "repeat": find(r"\n      UTiling (\d+)") == "1"}

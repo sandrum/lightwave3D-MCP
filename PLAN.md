@@ -5551,6 +5551,11 @@ as `Vec Mul`) opened "Plug-in Missing"; clicking No did nothing, one core stayed
 and Layout had to be ended. `lw_add_node` now refuses types that aren't in a list
 read from object files LightWave saved, or in the graph already.
 
+**One tile of a loaded tile set** can't be projected: LightWave swaps in the whole set (`{ UDIM` instead of
+`{ Still`). The tool then loads the light's old nodes back and says so (Jan 1 2027). A copy of the
+file with another name works, and so does the tile once the set is removed. Seen on the way: a new picture
+is listed twice in the Image Editor after this tool, which does no harm but is not looked into.
+
 Values of simple nodes came next: "Values of simple nodes". Not tested: a picture in the volumetric beam,
 image sequences.
 

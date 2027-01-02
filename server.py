@@ -1470,15 +1470,23 @@ def lw_set_light_projection(light: str, image: str, size: float = 1.0,
         after = _light_graph(light_id, folder, lw_mcp_projection.with_picture(
             before, str(image), scale, repeat))
         now = lw_mcp_projection.picture(after)
+        if (not now or not now.get("filename") or not now["scale"]
+                or not _same_path(_full_path(now["filename"]), str(image))
+                or now["repeat"] != bool(repeat)
+                or any(abs(a - b) > 1e-5 * max(1, abs(b)) for a, b in zip(now["scale"], scale))):
+            why = "the light's nodes read back differently"
+            if now and lw_mcp_nodevalues.TILES in (now.get("filename") or ""):
+                why = ("this picture is one tile of a tile set that is loaded (`read`), and LightWave "
+                       "uses the whole set instead. Use a copy of the file with another name, or "
+                       "remove the set with lw_remove_image first if nothing needs it")
+            back = lw_mcp_projection.picture(_light_graph(light_id, folder, before)) == was
+            return json.dumps({"error": why + (". The light is as it was" if back else
+                                               ". The light's old nodes could not be put back"),
+                               "read": now})
     except (OSError, ValueError) as exc:
         return json.dumps({"error": str(exc)})
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-    if (not now or not now.get("filename") or not now["scale"]
-            or not _same_path(_full_path(now["filename"]), str(image))
-            or now["repeat"] != bool(repeat)
-            or any(abs(a - b) > 1e-5 * max(1, abs(b)) for a, b in zip(now["scale"], scale))):
-        return json.dumps({"error": "the light's nodes read back differently", "read": now})
     switch = json.loads(lw_set_light_flag(light, "use_nodes", True))
     if not switch.get("result", {}).get("now"):
         return json.dumps({"error": "the picture is set, but the light's nodes could not be "

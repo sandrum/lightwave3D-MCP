@@ -433,6 +433,3 @@ cannot be animated. Modeler stays paused.
 
 "Goal: rebuild a picture from your own models" is on hold since Jan 1 2027. A first try posed a
 rigged mech from a picture, camera included; the solver is not a tool yet.
-
-To fix: `lw_set_light_projection` with one tile of a tile set that is already loaded fails with an unclear
-error ("read back differently"), and may leave the picture node on the light.

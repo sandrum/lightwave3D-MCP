@@ -180,6 +180,29 @@ def test_nodes_that_did_not_load_are_an_error(server, lamp):
     assert lamp.nodes_on is False
 
 
+@pytest.mark.parametrize("old", [graph(), with_picture()])
+def test_a_tile_of_a_loaded_set_leaves_the_light_as_it_was(server, lamp, monkeypatch, tmp_path, old):
+    """LightWave swaps in the whole set it has loaded."""
+    lamp.text = old
+    load = server._light_graph
+
+    def swapped(light_id, folder, text=None):
+        found = load(light_id, folder, text)
+        return found.replace("{ Still", "{ UDIM") if "slide.1002.png" in found else found
+    monkeypatch.setattr(server, "_light_graph", swapped)
+    said = reply(server.lw_set_light_projection("Light", str(tmp_path / "slide.1002.png")))
+    assert "one tile of a tile set" in said["error"] and "as it was" in said["error"]
+    assert said["read"]["filename"].endswith("/slide.<UDIM>.png")
+    assert lamp.text == old and lamp.nodes_on is False
+
+
+def test_old_nodes_that_can_not_be_put_back_are_reported(server, lamp, monkeypatch):
+    answers = iter([graph(), with_picture(), with_picture()])
+    monkeypatch.setattr(server, "_light_graph", lambda *a: next(answers))
+    assert "could not be put back" in reply(
+        server.lw_set_light_projection("Light", lamp.picture_file))["error"]
+
+
 def test_removing_a_projection(server, lamp):
     assert "projects no picture" in reply(server.lw_remove_light_projection("Light"))["error"]
     server.lw_set_light_projection("Light", lamp.picture_file)
