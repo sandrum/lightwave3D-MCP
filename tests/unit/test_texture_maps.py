@@ -301,6 +301,120 @@ def test_wires_may_come_back_in_another_order(server, scene):
     assert "result" in put(server, scene)
 
 
+# --- displacement -----------------------------------------------------------------
+
+A1, A2, A3 = "10000001", "10000002", "10000003"
+
+
+def displaced(kinds=("height",), **options):
+    nodes, wires, _, used, _ = planned(kinds, **options)
+    return {wire[:2]: wire[2:] for wire in wires}, {n[1]: "\n".join(n[3]) for n in nodes}, used
+
+
+def test_a_height_map_moves_the_surface():
+    wires, nodes, used = displaced(displace=(1, 0), bump=0)
+    assert wires[("Surface", "Displacement")] == ("Image (1)", "Luma") and len(nodes) == 1
+    assert used == {"height": ["Displacement of the surface"]} and (PB + " (1)", "Bump") not in wires
+    wires, nodes, used = displaced(displace=(2, -0.5), bump=3)
+    assert wires[("Surface", "Displacement")] == ("Add (1)", "Result")
+    assert wires[("Add (1)", "A")] == ("Multiply (1)", "Result")
+    assert wires[("Multiply (1)", "A")] == ("Image (1)", "Luma")
+    assert "2 2 2" in nodes["Multiply (1)"] and "-0.5 -0.5 -0.5" in nodes["Add (1)"]
+    assert used["height"][0] == "Bump" and wires[(PB + " (1)", "Bump")] == ("Image (1)", "Bump")
+
+
+def test_it_keeps_clear_of_the_other_maps():
+    wires, nodes, _ = displaced(("color", "ao", "height", "opacity"), displace=(2, 0), bump=0)
+    assert wires[(PB + " (1)", "Color")] == ("Multiply (1)", "Result")
+    assert wires[("Surface", "Displacement")] == ("Multiply (2)", "Result")
+    assert ("Surface", "Clip") in wires and len(nodes) == 6
+
+
+def test_polygons_and_subpatches_are_counted():
+    owners = lw_mcp_lwo._chunk(b"PTAG", b"SURF" + struct.pack(">4H", 0, 0, 1, 1))
+    body = b"LWO2" + lw_mcp_lwo._chunk(b"TAGS", b"a\0b\0") + b"".join(
+        lw_mcp_lwo._chunk(b"POLS", kind + b"\0\0") + owners for kind in (b"FACE", b"PTCH", b"FACE"))
+    data = b"FORM" + struct.pack(">I", len(body)) + body
+    assert lw_mcp_lwo.polygons(data, "a") == {1: [2, 1]} and lw_mcp_lwo.polygons(data, "c") == {}
+    layered = data + lw_mcp_lwo._chunk(b"LAYR", struct.pack(">HH", 4, 0) + bytes(14)) + lw_mcp_lwo._chunk(
+        b"POLS", b"PTCH\0\0") + owners
+    layered = b"FORM" + struct.pack(">I", len(layered) - 8) + layered[8:]
+    assert lw_mcp_lwo.polygons(layered, "b") == {1: [2, 1], 5: [0, 1]}
+
+
+@pytest.fixture
+def bodies(server, scene, fake_query, monkeypatch):
+    """Two copies of the object, and a layer without the surface; `stuck` ones can't be
+    switched on."""
+    class Layout(object):
+        held, stuck, item = {A1: [False, 0.0], A2: [False, 0.0]}, "", None
+
+        def SelectItem(self, item):
+            self.item = item
+
+        def BumpDisplacementDistance(self, distance):
+            self.held[self.item][1] = distance
+
+        def BumpDisplacement(self):
+            if self.item != self.stuck:
+                self.held[self.item][0] = not self.held[self.item][0]
+    state = Layout()
+    state.held = {A1: [False, 0.0], A2: [False, 0.0]}
+    (scene.folder / "skin_Height.1001.png").write_bytes(b"x")
+    data = scene.object.read_bytes() + lw_mcp_lwo._chunk(b"POLS", b"FACE\0\0") + lw_mcp_lwo._chunk(
+        b"PTAG", b"SURF" + struct.pack(">2H", 0, 0))
+    scene.object.write_bytes(data[:4] + struct.pack(">I", len(data) - 8) + data[8:])
+    monkeypatch.setattr(server, "_scene_text", lambda: ("LWSC\n8\n" + "".join(
+        "LoadObjectLayer %d %s %s\n" % (layer, item, scene.object.as_posix())
+        for layer, item in ((1, A1), (1, A2), (7, A3))), None))
+    fake_query.replies["get_scene_info"] = {"result": {"filename": ""}}
+    monkeypatch.setattr(server, "_content_directory", lambda: None)
+    monkeypatch.setattr(server, "_object_properties", lambda item: {
+        "flags": {"bump_enable": state.held[item][0]}, "bump_distance": state.held[item][1]})
+    monkeypatch.setattr(server, "_layout", lambda: state)
+    clock = iter(range(1000))
+    monkeypatch.setattr(server.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(server.time, "sleep", lambda seconds: None)
+    return state
+
+
+def test_every_object_with_the_surface_is_switched_on(server, scene, bodies):
+    out = put(server, scene, displace=-0.2, displace_zero=0)["result"]
+    assert bodies.held == {A1: [True, 0.2], A2: [True, 0.2]}
+    assert out["displacement"]["metres"] == [-0.2, 0.0] and out["displacement"]["objects"] == [A1, A2]
+    assert any("only points move" in words for words in out["warnings"])
+    assert "-1 -1 -1" in scene.graph and "Bump" not in str(out["maps"]["height"]["feeds"])
+
+
+def test_a_distance_in_use_is_kept_for_the_other_surfaces(server, scene, bodies):
+    bodies.held[A1] = [True, 0.1]
+    put(server, scene, displace=0.2)
+    assert bodies.held == {A1: [True, 0.1], A2: [True, 0.1]}
+    assert "2 2 2" in scene.graph and "-1 -1 -1" in scene.graph
+    bodies.held[A2] = [True, 0.5]
+    loads = scene.loads
+    assert "different bump distances" in put(server, scene, displace=0.2)["error"]
+    assert scene.loads == loads
+
+
+def test_what_was_switched_is_put_back_when_it_fails(server, scene, bodies):
+    before, bodies.stuck = scene.graph, A2
+    assert "object " + A2 in put(server, scene, displace=0.2)["error"]
+    assert bodies.held == {A1: [False, 0.0], A2: [False, 0.0]} and scene.graph == before
+    bodies.stuck, scene.change = "", lambda text: text if text == before else before
+    assert "put back" in put(server, scene, displace=0.2)["error"]
+    assert bodies.held == {A1: [False, 0.0], A2: [False, 0.0]}
+
+
+@pytest.mark.parametrize("options, words", [
+    ({"displace": 0}, "not 0"), ({"displace": float("inf")}, "not 0"), ({"displace": "1"}, "not 0"),
+    ({"displace": 1, "displace_zero": 2}, "0 (black)"),
+    ({"displace": 1, "leave_out": ["height"]}, "left out as asked")])
+def test_displacement_refusals_change_nothing(server, scene, bodies, options, words):
+    assert words in put(server, scene, **options)["error"]
+    assert scene.loads == 0 and not bodies.held[A1][0]
+
+
 @pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows reads the pictures")
 def test_windows_finds_a_small_spot_on_a_black_map(tmp_path):
     rows = [bytes(3 * 300) for _ in range(300)]

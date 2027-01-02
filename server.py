@@ -10550,6 +10550,61 @@ def _surface_files(surface):
     return found, None
 
 
+def _displacement_base(surface):
+    """What moves when the surface is displaced: ({"objects": [(id, switched on, its
+    distance)], "distance": the one to keep or None, "polygons", "subpatches"}, None) or
+    (None, error). The distance counts for all surfaces of an object, so one in use is kept.
+    Copies and layers are objects of their own here."""
+    text, why = _scene_text()
+    if text is None:
+        return None, why
+    scene = (_query("get_scene_info").get("result") or {}).get("filename") or ""
+    content, files, objects, counts = _content_directory(), {}, [], [0, 0]
+    for item in lw_mcp_scenefile.items(text):
+        name = item["file"]
+        if not name:
+            continue
+        if name not in files:
+            path = lw_mcp_scenefile.find(name, scene, content)
+            files[name] = lw_mcp_lwo.polygons(_read_bytes(path), surface) if path else {}
+            counts = [sum(row) for row in zip(counts, *files[name].values())]
+        if item["layer"] in files[name]:
+            now = _object_properties(item["id"])
+            if now is None:
+                return None, "could not read object %s" % item["id"]
+            objects.append((item["id"], bool(now["flags"]["bump_enable"]), now["bump_distance"]))
+    if not objects:
+        return None, "no object in the scene has polygons with this surface"
+    used = sorted({distance for _, on, distance in objects if on and distance})
+    if len(used) > 1:
+        return None, ("objects with this surface have different bump distances (%s), so they can't "
+                      "move alike; set one with lw_set_object_properties first"
+                      % ", ".join("%.4g" % distance for distance in used))
+    return {"objects": objects, "distance": used[0] if used else None,
+            "polygons": counts[0], "subpatches": counts[1]}, None
+
+
+def _switch_displacement(item, on, distance):
+    """Set an object's displacement switch and distance. None, or what went wrong."""
+    now = _object_properties(item)
+    if now is None:
+        return "could not read object %s" % item
+    lw = _layout()
+    lw.SelectItem(item)
+    lw.BumpDisplacementDistance(distance)
+    if bool(now["flags"]["bump_enable"]) != on:
+        lw.BumpDisplacement()
+    deadline = time.monotonic() + 3
+    while True:
+        now = _object_properties(item)
+        if now and bool(now["flags"]["bump_enable"]) == on and abs(
+                now["bump_distance"] - distance) <= 1e-5 * max(1, distance):
+            return None
+        if time.monotonic() > deadline:
+            return "object %s did not take its displacement switch and distance" % item
+        time.sleep(0.1)
+
+
 def _uv_map(surface, files, wanted):
     """The UV map to use, or ValueError with what there is to choose from."""
     every, used = [], []
@@ -10644,8 +10699,9 @@ def lw_find_texture_maps(folder: str, naming: dict = None) -> str:
 @mcp.tool()
 def lw_set_texture_maps(surface: str, maps: Union[str, dict], material: str = None,
                         uv: str = None, shader: str = "Principled BSDF", leave_out: list = None,
-                        opacity: str = "clip", normal_green: str = None, bump: float = 1.0,
-                        repeat: bool = True, naming: dict = None, replace: bool = False) -> str:
+                        opacity: str = "clip", normal_green: str = None, bump: float = None,
+                        repeat: bool = True, naming: dict = None, replace: bool = False,
+                        displace: float = None, displace_zero: float = 0.5) -> str:
     """Build a surface's material from texture maps: one picture node for each map, wired to
     the shader, in one step.
 
@@ -10659,7 +10715,15 @@ def lw_set_texture_maps(surface: str, maps: Union[str, dict], material: str = No
     by ao. `opacity` "clip" cuts the surface away where the map is black; "transparency" makes
     it see-through by degrees. `normal_green` "up" (OpenGL) or "down" (DirectX) is read from
     the file name if it says so, and taken as up if not: when bumps look like dents, set
-    "down". `bump` is the strength of a height map. `repeat` False shows the picture once.
+    "down". `repeat` False shows the picture once.
+
+    A height map only shades the surface, with the strength `bump` (1). `displace` really
+    moves it: the metres between black and white, e.g. 0.05 (negative pushes in).
+    `displace_zero` is the grey that stays where it is: 0.5 (mid grey, usual), or 0 when black
+    is the flat part. Only points move, so the surface needs many polygons or subpatches
+    (Object Properties `patch_level` [display, render] sets how fine); `warnings` says when there
+    are few. Then `bump` is 0 unless given. The switch for it is the object's and is saved with
+    the scene. lw_get_bounds measures the moved shape.
 
     Maps that are blank all over are left out. The result says what every map feeds, what was
     not used and why, and `warnings`. A surface that already has texture nodes is refused
@@ -10677,8 +10741,14 @@ def lw_set_texture_maps(surface: str, maps: Union[str, dict], material: str = No
         return fail("opacity must be clip or transparency")
     if normal_green not in (None, "up", "down"):
         return fail("normal_green must be up or down")
+    if bump is None:
+        bump = 1.0 if displace is None else 0
     if not _is_number(bump) or not math.isfinite(bump):
         return fail("bump must be a number")
+    if displace is not None and not (_is_number(displace) and math.isfinite(displace) and displace):
+        return fail("displace must be a distance in metres, not 0")
+    if not _is_number(displace_zero) or not 0 <= displace_zero <= 1:
+        return fail("displace_zero must be from 0 (black) to 1 (white)")
     for name in (surface, uv or ""):
         if re.search(r'["\r\n]', name):
             return fail("a name can't have quotes in it")
@@ -10749,6 +10819,27 @@ def lw_set_texture_maps(surface: str, maps: Union[str, dict], material: str = No
         warnings.append("Glossy Reflections was off when the object was last saved (an older "
                         "object has it off), so metal and shine reflect nothing without radiosity. "
                         "No command sets it: turn it on in the Surface Editor")
+    objects, factors, moved, switched = [], None, None, []
+    if displace is not None:
+        if "height" not in entries:
+            return fail("displace needs a height map, and there is none%s - nothing was changed" % (
+                ": " + unused["height"] if "height" in unused else ""), not_used=unused)
+        try:
+            found, why = _displacement_base(surface)
+        except (ValueError, OSError, IndexError, struct.error) as exc:
+            found, why = None, str(exc)
+        if why:
+            return fail(why)
+        objects, base = found["objects"], found["distance"] or abs(displace)
+        factors = (displace / base, -displace_zero * displace / base)
+        moved = {"metres": sorted(round(grey * displace, 6) + 0.0
+                                  for grey in (-displace_zero, 1 - displace_zero)),
+                 "objects": [item for item, _, _ in objects],
+                 "polygons": found["polygons"], "subpatches": found["subpatches"]}
+        if found["subpatches"] <= found["polygons"] < 1000:
+            warnings.append("only points move, and this surface has %d polygons that Layout can't "
+                            "divide, so small shapes of the map are lost. Divide them in Modeler, or "
+                            "make them subpatches" % found["polygons"])
     if len(files) > 1:
         warnings.append("several objects have a surface called %s and the surface tools can't tell "
                         "them apart; check which one changed" % surface)
@@ -10765,7 +10856,7 @@ def lw_set_texture_maps(surface: str, maps: Union[str, dict], material: str = No
             return fail("the surface already has nodes that this would remove; pass replace=True "
                         "to do it", nodes=losing)
         nodes, wires, values, used, skipped = lw_mcp_maps.plan(
-            entries, uv, shader, node, opacity, bump, repeat)
+            entries, uv, shader, node, opacity, bump, repeat, factors)
         unused.update(skipped)
         if "metallic" in blank and "Metallic" not in [wire[1] for wire in wires] \
                 and shader == lw_mcp_maps.SHADERS[0]:
@@ -10776,9 +10867,18 @@ def lw_set_texture_maps(surface: str, maps: Union[str, dict], material: str = No
 
     def undo(message):
         _, why = _node_graph(surface, "import", text)
+        for item, on, distance in switched:
+            why = _switch_displacement(item, on, distance) or why
         return fail(message + (" - and the old material could not be put back: %s" % why if why
                                else " - the old material was put back"))
 
+    # Before the nodes: Layout works out the new shape when those change, not for the switch.
+    for item, on, distance in objects:
+        if not on or distance != base:
+            switched.append((item, on, distance))
+            why = _switch_displacement(item, True, base)
+            if why:
+                return undo(why)
     lines, why = _load_node_graph(surface, after)
     if why:
         return undo(why)
@@ -10814,6 +10914,8 @@ def lw_set_texture_maps(surface: str, maps: Union[str, dict], material: str = No
         result["material"] = chosen["name"]
     if losing:
         result["removed_nodes"] = losing
+    if moved:
+        result["displacement"] = moved
     if warnings:
         result["warnings"] = warnings
     return json.dumps({"result": result})

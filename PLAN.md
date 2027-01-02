@@ -6467,7 +6467,31 @@ same in every pixel (480 x 360, with the surface option below equal).
 - **The UV map** is the one the surface's points are in. Of 219 surfaces with a choice in real objects the
   first guess was the map in use for 213. The other 6 were in two maps, and there the tool asks.
 - The order of wires in the text is LightWave's own, so `_load_node_graph` now compares them without order.
-- Not tried: EXR and 16-bit maps, tiles beyond 1010, tiles named u1_v1, height as displacement.
+- Not tried: EXR maps, tiles beyond 1010, tiles named u1_v1.
+
+### Height maps that move the surface
+
+Jan 1 2027. `displace` and `displace_zero` of `lw_set_texture_maps`. Measured with `lw_get_bounds` on a grid of 3600 polygons, with
+a map of black, mid grey and white:
+
+| Wiring | Object switch on, distance 0.3 |
+|---|---|
+| `Luma` of the picture to `Displacement` of the Surface node | white moves 0.3 m along the normal, grey half of it, black stays |
+| `Bump` to the shader, or to the Surface node (seen in renders) | nothing moves, only the shading changes |
+
+- **The switch** is the object's: `BumpDisplacement` (the `bump_enable` flag) and `BumpDisplacementDistance`. In the scene that is
+  `_SurfaceDisplacement` with `BumpDistance`, and no `PluginEnabled 0` after it. Distance 0 moves nothing.
+- **One distance counts for all surfaces of an object**, so one in use is kept, and a `Vec Mul` node gives this surface its own
+  amount. A `Vec Add` node sets the grey that stays. Both pass a single number on exactly.
+- **Order:** the switch first, then the nodes. Layout works out the new shape when the nodes change or the frame does, not
+  when the switch or the distance does.
+- **Copies and layers** each have their own switch. `lw_list_surfaces` names the first object of a file only, so the
+  objects come from the scene text, and only layers with the surface are switched.
+- **Only points move.** 16 plain polygons just dent; 16 subpatches follow the map, the finer the higher the render level. The
+  tool warns below 1000 plain polygons.
+- 16-bit PNG keeps its steps: 128 of 65535 moved by exactly its share, which 8 bits can't hold. Tile sets work too.
+- It survives saving and loading, and shows in snapshots.
+- Not tried: a surface on top of bones or cloth, polygons that don't share their points (they could come apart at the edges).
 
 ## Crashes after loading a node graph
 

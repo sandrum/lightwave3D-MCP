@@ -230,7 +230,7 @@ def normal_data(path, uv, tiled=False, linear=False, flip_green=False, repeat=Tr
 
 # What LightWave stores as a node's type, for every node made here. The Node Editor shows
 # Vec Mul as Multiply; a type it doesn't know hangs Layout, so nothing else gets through.
-_TYPES = {"Image": "Image", "NormalMap": "NormalMap", "Multiply": "Vec Mul",
+_TYPES = {"Image": "Image", "NormalMap": "NormalMap", "Multiply": "Vec Mul", "Add": "Vec Add",
           "Principled BSDF": "Principled BSDF", "Standard": "Standard"}
 
 
@@ -290,9 +290,11 @@ _INPUTS = {SHADERS[0]: ("Color", "Roughness", "Specular", "Luminous Color", "Met
                         "Normal", "Bump")}
 
 
-def plan(maps, uv, shader, name, opacity="clip", bump=1, repeat=True):
+def plan(maps, uv, shader, name, opacity="clip", bump=1, repeat=True, displace=None):
     """(nodes, wires, values to set on the shader, {map: what it feeds}, {map: why not used})
-    for graph(). `maps` is {kind: {"file", "tiles", "green"}}; `name` is the shader node's."""
+    for graph(). `maps` is {kind: {"file", "tiles", "green"}}; `name` is the shader node's.
+    `displace` (factor, added) turns the height map into the surface's Displacement; it
+    feeds Bump as well when `bump` is not 0."""
     principled = shader == SHADERS[0]
     nodes, wires, values, used, unused, count = [], {}, {}, {}, {}, [0]
 
@@ -346,10 +348,24 @@ def plan(maps, uv, shader, name, opacity="clip", bump=1, repeat=True):
     if "emissive" in used and principled:
         values["Luminous"] = 1.0
     surface = []
+    if displace and "height" in maps:
+        source, moved = (wires["Bump"][0], "Luma"), []
+        if not bump:
+            del wires["Bump"]
+            used["height"] = []
+        for label, number in zip(("Multiply", "Add"), displace):
+            if abs(number - (label == "Multiply")) > 1e-6:      # times 1 and plus 0 do nothing
+                node = label + (" (2)" if shade and label == "Multiply" else " (1)")
+                nodes.append((label, node, (120, 130 * len(nodes)),
+                              _value("B", " ".join(["%.9g" % number] * 3)), "Result"))
+                moved.append((node, "A") + source)
+                source = (node, "Result")
+        surface = [("Surface", "Displacement") + source] + moved
+        used["height"].append("Displacement of the surface")
     if "opacity" in maps:
         label = picture("opacity", invert=True)
         if opacity == "clip":
-            surface = [("Surface", "Clip", label, "Luma")]
+            surface.append(("Surface", "Clip", label, "Luma"))
             used["opacity"] = ["Clip of the surface"]
         else:
             wires["Transparency"] = (label, "Luma")

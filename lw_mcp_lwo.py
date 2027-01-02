@@ -82,10 +82,10 @@ def _map_name(body):
     return body[6:end].decode("utf-8", "surrogateescape"), end + 1 + (end + 1) % 2
 
 
-def uv_maps(data, surface, sample=2000):
-    """(every UV map of the object, those the surface's points are in, best first). Looks at
-    the surface's first `sample` polygons of each layer, and only when there is a choice."""
-    layers, tags, names = [{"maps": [], "polygons": []}], [], []
+def _layers(data):
+    """([{"number": from 1, "maps": UV maps, "polygons": [[POLS, its surface PTAG]]}],
+    surface names)."""
+    layers, tags = [{"number": 1, "maps": [], "polygons": []}], []
     for tag, body in chunks(data):
         if tag == b"TAGS":
             at = 0
@@ -94,16 +94,38 @@ def uv_maps(data, surface, sample=2000):
                 tags.append(body[at:end].decode("utf-8", "surrogateescape"))
                 at = end + 1 + (end + 1 - at) % 2
         elif tag == b"LAYR":
-            layers.append({"maps": [], "polygons": []})
+            layers.append({"number": struct.unpack_from(">H", body)[0] + 1, "maps": [], "polygons": []})
         elif tag == b"POLS":
             layers[-1]["polygons"].append([body, b""])
         elif tag == b"PTAG" and body[:4] == b"SURF" and layers[-1]["polygons"]:
             layers[-1]["polygons"][-1][1] = body
         elif tag in (b"VMAP", b"VMAD") and body[:4] == b"TXUV":
-            name = _map_name(body)[0]
-            layers[-1]["maps"].append((name, tag, body))
-            if name not in names:
-                names.append(name)
+            layers[-1]["maps"].append((_map_name(body)[0], tag, body))
+    return layers, tags
+
+
+def polygons(data, surface):
+    """{layer number: [plain polygons, subpatches]} of a surface, layers without it left
+    out. Only subpatches can be divided further by Layout."""
+    layers, tags = _layers(data)
+    found = {}
+    if surface in tags:
+        for layer in layers:
+            for body, owners in layer["polygons"]:
+                at = 4
+                while at < len(owners):
+                    _, at = _read_index(owners, at)
+                    if struct.unpack_from(">H", owners, at)[0] == tags.index(surface):
+                        found.setdefault(layer["number"], [0, 0])[body[:4] in (b"PTCH", b"SUBD")] += 1
+                    at += 2
+    return found
+
+
+def uv_maps(data, surface, sample=2000):
+    """(every UV map of the object, those the surface's points are in, best first). Looks at
+    the surface's first `sample` polygons of each layer, and only when there is a choice."""
+    layers, tags = _layers(data)
+    names = list(dict.fromkeys(name for layer in layers for name, _, _ in layer["maps"]))
     if len(names) < 2 or surface not in tags:
         return names, list(names)
     wanted, hits = tags.index(surface), {}

@@ -403,8 +403,8 @@ Tools it needs, in order:
       outlines, same size, with numbers (PLAN.md "Comparing with a picture").
 - [x] **Model catalog**: `lw_catalog_objects`, `lw_find_in_catalog` and `lw_note_in_catalog`, for a
       folder (PLAN.md "Model catalog"). Not yet: whole models put together by a scene file.
-- [x] **Material from texture maps**: `lw_find_texture_maps` and `lw_set_texture_maps` (PLAN.md "Material
-      from texture maps"). Not yet: height as displacement, tiles named u1_v1.
+- [x] **Material from texture maps**, height maps that move the surface included: `lw_find_texture_maps` and `lw_set_texture_maps` (PLAN.md "Material
+      from texture maps"). Not yet: tiles named u1_v1.
 - [x] **NormalMap picture**: `lw_set_node_input` sets it, marked linear, and reads and sets tile sets
       (PLAN.md "Pictures of Image and NormalMap nodes").
 - [ ] **Place by view**: put an object at a spot in the camera's picture, at a given distance or
