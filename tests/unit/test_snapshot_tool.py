@@ -181,6 +181,28 @@ def flow(server, fake_query, monkeypatch, tmp_path):
     return state
 
 
+def test_a_render_without_an_output_cannot_reach_the_users_folder(tmp_path):
+    config, extra, folder = tmp_path / "LW.CFG", tmp_path / "LWEXT.CFG", tmp_path / "config"
+    folder.mkdir()
+    before = b"Golden 0\r\nOutputDirectory D:\\mine\\Renders\r\nContentDirectory D:\\mine\r\n"
+    config.write_bytes(before)
+    extra.write_bytes(b"plug-ins")
+    copy = snapshot.copy_config(str(config), [str(extra)], str(folder), str(tmp_path / "out"))
+    lines = open(copy, "rb").read().split(b"\r\n")
+    assert [line for line in lines if line.startswith(b"OutputDirectory")] == [
+        b"OutputDirectory " + str(tmp_path / "out").encode()]
+    assert lines[0] == b"Golden 0" and b"ContentDirectory D:\\mine" in lines
+    assert (folder / "LWEXT.CFG").read_bytes() == b"plug-ins"
+    assert config.read_bytes() == before
+
+
+def test_a_configuration_without_an_output_folder_gets_one(tmp_path):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "LW.CFG").write_bytes(b"Golden 0\r\n")
+    copy = snapshot.copy_config(str(tmp_path / "LW.CFG"), [], str(tmp_path / "config"), "C:/out")
+    assert open(copy, "rb").read().count(b"OutputDirectory ") == 1
+
+
 def test_the_picture_comes_back_with_what_it_shows(server, flow):
     result = asyncio.run(server.mcp.call_tool("lw_snapshot", {}))
     content = getattr(result, "content", result)

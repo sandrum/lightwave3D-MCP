@@ -6343,6 +6343,11 @@ size and time of every file.
 - **The renderer needs little of a scene file.** `picture_scene` writes one with a buffer list, the layers, two
   lights and a camera. `EndAttribute` must follow the `BufferList` block: without it the rest of the file is
   ignored without a word, and the picture is an empty sky.
+- **A render without an output goes to the user's own output folder.** `lwsn` then uses `OutputDirectory` of the
+  configuration and the name `Final_Render_000.png`. One trial scene without a buffer list replaced a picture of
+  the user's that way, and it could not be brought back. `lw_mcp_snapshot.copy_config` now gives every render a
+  configuration whose output folder is its own temporary one; the same scene then wrote there. Use it in trial
+  scripts as well.
 - **Layers need their place.** Without an `ObjectMotion` each layer is moved by its pivot and a model in parts
   falls in on itself. Put at its pivot's position, a layer is where it was modelled.
 - The four views are frames 0 to 3 of one render, so an object is loaded once: 5 s, 15 s for 616,000 polygons.

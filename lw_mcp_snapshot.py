@@ -9,6 +9,7 @@ import json
 import ntpath
 import os
 import re
+import shutil
 import struct
 
 import lw_mcp_config
@@ -80,6 +81,22 @@ def find_renderer():
         return None, "no LightWave configuration at %s (set LW_MCP_LWSN_CONFIG)" % config
     plugins = glob.glob(os.path.join(glob.escape(os.path.dirname(config)), "LWEXT*.CFG"))
     return (renderer, config, plugins), None
+
+
+def copy_config(config, plugin_configs, folder, out_dir):
+    """Copy the configuration to `folder` and return the main file's copy, which has
+    `out_dir` as its output folder. A scene without an output of its own is saved to
+    that folder, and the user's has their renders, under the same names."""
+    for path in plugin_configs:
+        shutil.copy(path, folder)
+    target = os.path.join(folder, os.path.basename(config))
+    with open(config, "rb") as handle:
+        kept = [line for line in handle.read().splitlines(keepends=True)
+                if not line.startswith(b"OutputDirectory")]
+    line = b"OutputDirectory " + os.path.abspath(out_dir).encode("utf-8") + b"\r\n"
+    with open(target, "wb") as handle:
+        handle.write(b"".join(kept[:1] + [line] + kept[1:]))
+    return target
 
 
 def object_files(text):

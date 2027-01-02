@@ -304,15 +304,14 @@ def render(path, entry, target, renderer, content, size=256, timeout=120):
         out_dir, config_dir = (os.path.join(folder, name) for name in ("out", "config"))
         os.makedirs(out_dir)
         os.makedirs(config_dir)
-        for each in [config] + plugin_configs:
-            shutil.copy(each, config_dir)
+        config = lw_mcp_snapshot.copy_config(config, plugin_configs, config_dir, out_dir)
         scene = os.path.join(folder, "scene.lws")
         with open(scene, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(picture_scene(os.path.abspath(path).replace("\\", "/"), entry,
                                        out_dir.replace("\\", "/"), size))
         try:
             done = subprocess.run(
-                [program, "-3", "-c" + os.path.join(config_dir, os.path.basename(config)),
+                [program, "-3", "-c" + config,
                  "-d" + (content or folder), scene, "0", str(len(VIEWS) - 1), "1"],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 cwd=folder, timeout=timeout,

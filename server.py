@@ -12031,13 +12031,12 @@ def _render_copy(folder, renderer, content, frames, camera, width, timeout_secon
     # The renderer gets copies of the configuration, never the user's files.
     config_dir = os.path.join(folder, "config")
     os.makedirs(config_dir)
-    for path in [config] + plugin_configs:
-        shutil.copy(path, config_dir)
+    config = lw_mcp_snapshot.copy_config(config, plugin_configs, config_dir, out_dir)
     del info["current_frame"]
     started = time.monotonic()
     try:
         done = subprocess.run(
-            [program, "-3", "-c" + os.path.join(config_dir, os.path.basename(config)),
+            [program, "-3", "-c" + config,
              "-d" + content, scene, str(first), str(last), str(step)],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             cwd=folder, timeout=timeout_seconds,
