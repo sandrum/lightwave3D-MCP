@@ -78,6 +78,19 @@ class _Cells(object):
                     yield thing
 
 
+class Ground(object):
+    """Ground that is asked about many times, in different places."""
+
+    def __init__(self, shape):
+        points = [point for polygon in shape for point in polygon]
+        self.cells = _Cells(shape, [min(p[k] for p in points) for k in (0, 2)],
+                            [max(p[k] for p in points) for k in (0, 2)])
+
+    def near(self, base, reach):
+        """Its polygons that may be within `reach` of a place, seen from above."""
+        return list(self.cells.near([[v - reach for v in base], [v + reach for v in base]]))
+
+
 def _height(triangle, x, z):
     """How high a triangle is at a place seen from above, or None beside it or if upright."""
     (ax, ay, az), (bx, by, bz), (cx, cy, cz) = triangle
@@ -123,9 +136,10 @@ def rest(shape, ground, ceiling):
 
 
 def touches(shape, ground, ceiling, slack):
-    """[(how far up, point of contact)] for every place where the two could touch first, as far as
+    """[(how far up, point of contact, what meets there)] for every place where the two could touch first, as far as
     it is within `slack` of the one that does. Two shapes meet at a point of one of them or where
-    two edges cross, so those are all the places looked at."""
+    two edges cross, so those are all the places looked at. What meets there is the face that the
+    point is on, or the two edges."""
     # A hair narrower than it is, so that a wall it stands right up against isn't under it.
     sides = [[point[axis] for polygon in shape for point in polygon] for axis in (0, 2)]
     mx, mz = [(min(side) + max(side)) / 2 for side in sides]
@@ -146,9 +160,9 @@ def touches(shape, ground, ceiling, slack):
     top = min(ceiling, max(point[1] for polygon in ground for point in polygon))
     best, found = [-math.inf], []
 
-    def touch(x, under, level, z):
+    def touch(x, under, level, z, meets):
         if level - under > best[0] and level <= ceiling:
-            found.append((level - under, [x, level, z]))
+            found.append((level - under, [x, level, z], meets))
             best[0] = max(best[0], level - under - slack)
 
     single = [(point,) for point in points]
@@ -157,7 +171,7 @@ def touches(shape, ground, ceiling, slack):
         for (x, y, z), in cells.near(triangle):
             level = _height(triangle, x, z)
             if level is not None:
-                touch(x, y, level, z)
+                touch(x, y, level, z, triangle)
     # Whatever can't beat the contact found so far is left out of the rest.
     peaks = list({point for polygon in ground for point in polygon if bottom + best[0] < point[1] <= ceiling
                   and low[0] <= point[0] <= high[0] and low[1] <= point[2] <= high[1]})
@@ -167,7 +181,7 @@ def touches(shape, ground, ceiling, slack):
             for (x, y, z), in cells.near(triangle):
                 under = _height(triangle, x, z)
                 if under is not None:
-                    touch(x, under, y, z)
+                    touch(x, under, y, z, triangle)
     lowest = [edge for edge in _edges(shape) if min(edge[0][1], edge[1][1]) < top - best[0]]
     cells = _Cells(lowest, low, high)
     for edge in _edges(ground) if lowest else ():
@@ -175,8 +189,23 @@ def touches(shape, ground, ceiling, slack):
             for own in cells.near(edge):
                 place = _crossing(own, edge)
                 if place:
-                    touch(*place)
+                    touch(*place, meets=(own, edge))
     return [one for one in found if one[0] >= best[0]]
+
+
+def _lever(contact, base, size):
+    """(x, z) from `base`: how much higher something comes at a contact for each bit that it leans
+    towards +x or +z. Leaning also moves it sideways there, as far as the contact is above or below
+    the base, and on a slope that takes it up or down as well."""
+    up, (x, level, z), meets = contact
+    if len(meets) == 3:
+        way = normal(*meets)
+    else:
+        (a, b), (c, d) = meets
+        way = normal((0, 0, 0), [q - p for p, q in zip(a, b)], [q - p for p, q in zip(c, d)])
+    high = level - up - base[1]
+    return [max(-50 * size, min(50 * size, at - high * across / way[1]))
+            for at, across in ((x - base[0], way[0]), (z - base[2], way[2]))]
 
 
 def turned(turn, point, about=(0, 0, 0)):
@@ -237,15 +266,23 @@ def support(places, size):
     return None
 
 
+def _apart(points, size):
+    """Those of the points that aren't close to an earlier one, at most eight."""
+    found = []
+    for point in points:
+        if all(math.dist(point, one) > .05 * size for one in found):
+            found.append(list(point))
+    return found[:8]
+
+
 def settle(shape, ground, ceiling, base):
     """How `shape` comes to rest on `ground` when it may tilt. It turns about `base`, which stays at
     the same place seen from above. Its weight counts as being there too: with the weight higher up, tall
     things on a slope would fall over instead of following the ground. (turn as matrix rows, metres
     up, points of contact, why it stays as it was or None), or None with nothing under it.
 
-    Turning changes what is under what, so this goes step by step until it stays as it is. On a
-    smooth hilltop it can rock between small faces for ever; the steps then get shorter, and the
-    calmest place found is taken if it is within a few degrees of rest."""
+    It rests where its base is as low as it gets. Turning changes what is under what, so this goes step
+    by step, and only takes turns that do bring it lower: else it can swing between two places."""
     points = [point for polygon in shape for point in polygon]
     size = max(max(p[k] for p in points) - min(p[k] for p in points) for k in range(3))
     level = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
@@ -256,36 +293,65 @@ def settle(shape, ground, ceiling, base):
     ground = [polygon for polygon in ground if all(
         min(p[k] for p in polygon) <= base[k] + reach and max(p[k] for p in polygon) >= base[k] - reach
         for k in (0, 2))]
-    turn, calm, why = level, (5.0, None), "it has no size"
-    for step in range(40 if size > 0 else 0):
+    if not size > 0:
+        return level, first[0], [first[1]], "it has no size"
+
+    def state(turn):
         now = [[turned(turn, point, base) for point in polygon] for polygon in shape]
-        found = touches(now, ground, ceiling, size * 4)
-        held = support([(at[0] - base[0], at[2] - base[2], up) for up, at in found], size) if found else None
-        if held is None:
+        found = {(*_lever(one, base, size), one[0]): one[1] for one in touches(now, ground, ceiling, size * 4)}
+        return turn, found, max((up for _, _, up in found), default=None)
+
+    def holds(places):
+        """support, also for what is balanced exactly on a ridge."""
+        for x, z in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
+            held = support([(one[0] + x * 1e-5 * size, one[1] + z * 1e-5 * size, one[2]) for one in places], size)
+            if held:
+                return held[0]
+        return None
+
+    def leant(here, a, b):
+        long = math.sqrt(a * a + b * b + 1)
+        return state(times(_upright_to((-a / long, 1 / long, -b / long)), here[0]))
+
+    def lower(here, way):
+        """Where it is lower after leaning (up by how much towards +x and +z), or None."""
+        known, first = list(here[1]), way
+        for _ in range(4):
+            there = leant(here, *way)
+            if there[2] is not None and there[2] < here[2] - 1e-6 * size:
+                return there
+            # It met something else on the way: count that in from here on.
+            known += [(x, z, up + way[0] * x + way[1] * z) for x, z, up in there[1]]
+            plane = holds(known)
+            if plane is None or plane[2] > here[2] - 1e-6 * size:
+                break
+            way = plane[:2]
+        for a, b in [(first[0] * part, first[1] * part) for part in (.5, .2, .05, .01, .002)] + [
+                (.01 * math.cos(n * math.pi / 4), .01 * math.sin(n * math.pi / 4)) for n in range(8)]:
+            there = leant(here, a, b)
+            if there[2] is not None and there[2] < here[2] - 1e-6 * size:
+                return there
+        return None
+    here, why, heights = state(level), None, []
+    for _ in range(60):
+        turn, found, up = here
+        plane = holds(found) if found else None
+        if plane is None:
             why = "its middle is not between points that hold it up, so it would fall over an edge"
             break
-        (a, b, _), three = held
-        lean = math.degrees(math.atan(math.hypot(a, b)))
-        if lean < calm[0]:
-            calm = lean, (turn, max(up for up, _ in found), three, now)
-        if lean < .01:
-            break
-        if step >= 12:
-            a, b = a / 2, b / 2
-        long = math.sqrt(a * a + b * b + 1)
-        turn = times(_upright_to((-a / long, 1 / long, -b / long)), turn)
         if turn[1][1] < .17:
             why = "it would tip or roll over by more than 80 degrees"
             break
+        heights.append(up)
+        if math.degrees(math.atan(math.hypot(*plane[:2]))) < .01 or (
+                len(heights) > 8 and heights[-9] - up < 2e-4 * size):
+            break
+        there = lower(here, plane[:2])
+        if there is None:
+            break       # higher whichever way it leans: it rests, if only just
+        here = there
     else:
-        why = "it would roll on and on, as round things do" if size > 0 else why
-    if calm[1] is None or calm[0] >= .01 and step < 39:
+        why = "no place was found where it comes to rest"
+    if why:
         return level, first[0], [first[1]], why
-    turn, up, three, now = calm[1]
-    spots = [(x + base[0], z + base[2]) for x, z, _ in three]
-    return turn, up, [[x, _under(now, x, z) + up, z] for x, z in spots], None
-
-
-def _under(shape, x, z):
-    """How high the underside of a shape is at a place seen from above."""
-    return min((h for h in (_height(one, x, z) for one in triangles(shape)) if h is not None), default=0.0)
+    return turn, up, _apart([at for (_, _, high), at in found.items() if high > up - 1e-4 * size], size), None

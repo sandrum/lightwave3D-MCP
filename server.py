@@ -113,6 +113,13 @@ class _SettlingLayout(Layout):
                     "nothing was sent: LightWave's '%s' window is open. Commands sent now would "
                     "run once it closes, and may hit the wrong item. Wait for the render, or "
                     "have someone click Continue in it (or answer its question)" % window)
+        # LightWave closes its Command Port for good at a message that is too long (seen with 5,600
+        # bytes), and the ring can't read more than 256.
+        size = len(" ".join([command] + [str(arg) for arg in args or []]).encode("utf-8"))
+        longest = 255 if command.startswith("{") else 1000
+        if size > longest:
+            raise ValueError("nothing was sent: this is %d bytes long, and LightWave takes %d. Use shorter "
+                             "names or paths" % (size, longest))
         super()._send_command(command, args)
         if not command.startswith("{"):  # "{MCP} ..." is a ring read
             _last_command["at"] = time.monotonic()
@@ -9535,7 +9542,10 @@ def _ask_ring(command, arg="", timeout=5.0):
         missing = "timed out - Layout did not finish changing the node graph; is it busy?"
     else:
         cmd_string = ("%s %s" % (command, arg)).strip()
-        _layout().Ring(RING_TOPIC, cmd_string)
+        try:
+            _layout().Ring(RING_TOPIC, cmd_string)
+        except ValueError as exc:       # too long
+            return {"error": str(exc)}
 
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -13002,7 +13012,7 @@ def _shapes_at(ids, frames, deadline, also=(), read=lw_mcp_lwo.points):
     `also`, None) or (None, None, why). Goes through the frames once, as each step redraws."""
     folder = tempfile.mkdtemp(prefix="lwmcp_")
     found, places = {frame: {} for frame in frames}, {frame: {} for frame in frames}
-    lw, selected = _layout(), None
+    lw, selected, last = _layout(), None, {}
     try:
         for number, frame in enumerate(frames):
             if len(frames) > 1 and not _to_frame(frame):
@@ -13011,7 +13021,7 @@ def _shapes_at(ids, frames, deadline, also=(), read=lw_mcp_lwo.points):
                 places[frame][item_id], why = _placement(item_id)
                 if why:
                     return None, None, why
-            for item_id in ids:
+            for item_id in reversed(ids) if number % 2 else ids:    # there and back: fewer selections
                 if item_id != selected:
                     lw.SelectItem(item_id)
                     time.sleep(0.5)
@@ -13022,7 +13032,9 @@ def _shapes_at(ids, frames, deadline, also=(), read=lw_mcp_lwo.points):
                 if data is None:
                     return None, None, ("Layout did not export %s at frame %g in time - a dialog may be open, "
                                         "or raise timeout_seconds" % (item_id, frame))
-                found[frame][item_id] = read(data)
+                if last.get(item_id, (None,))[0] != data:   # what stands still is read once
+                    last[item_id] = (data, read(data))
+                found[frame][item_id] = last[item_id][1]
                 os.remove(path)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -13079,6 +13091,21 @@ def _standing(item, on, children, frame, timeout_seconds):
 
 def _moved(shape, move):
     return [[[p + m for p, m in zip(point, move)] for point in polygon] for polygon in shape]
+
+
+def _base(shape, place, leans):
+    """The middle of an item's base: of its box in the world, or if it may lean that of its own box,
+    which stays the same spot of the item whichever way it leans."""
+    points = [point for polygon in shape for point in polygon]
+    if not leans:
+        low, high = lw_mcp_lwo.bounds(points)
+        return [(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2]
+    low, high = lw_mcp_lwo.bounds([point for polygon in _inside(shape, place) for point in polygon])
+    tall = [lw_mcp_view.unit(axis)[1] for axis in place["axes"]]
+    down = 1 if tall[1] > .5 else max(range(3), key=lambda k: abs(tall[k]))
+    middle = [(a + b) / 2 for a, b in zip(low, high)]
+    middle[down] = (low if place["axes"][down][1] > 0 else high)[down]
+    return lw_mcp_view.along(place["world_position"], *zip(place["axes"], middle))
 
 
 def _set_down(shape, ground, ceiling, base, tilt):
@@ -13170,6 +13197,100 @@ def _rotation_of(item_id):
     """Heading, pitch and bank in degrees as read back."""
     found = (_query("get_transform", item_id).get("result") or {}).get("rotation")
     return [round(math.degrees(v), 4) + 0.0 for v in found] if found else None
+
+
+def _path(item_id, frames):
+    """Where an item is at each of `frames`, as the ring's get_path gives it; ValueError if not."""
+    found, rest = [], ["%.6g" % frame for frame in frames]
+    while rest:
+        now = [rest.pop(0)]
+        while rest and len(",".join(now)) < 180:
+            now.append(rest.pop(0))
+        reply = _query("get_path", "%s|%s" % (item_id, ",".join(now)), timeout=15.0)
+        result = reply.get("result")
+        if not isinstance(result, dict) or "places" not in result:
+            why = str((result or reply).get("error") or reply)
+            raise ValueError(_OLD_RING if "unknown command" in why else why)
+        found += result["places"]
+    return found
+
+
+def _inside(shape, place):
+    """A shape in the axes of an item, to put it elsewhere with _outside."""
+    return [[lw_mcp_view.into(place["axes"], [p - w for p, w in zip(point, place["world_position"])])
+             for point in polygon] for polygon in shape]
+
+
+def _outside(shape, place):
+    return [[lw_mcp_view.along(place["world_position"], *zip(place["axes"], point)) for point in polygon]
+            for polygon in shape]
+
+
+def _same_shape(one, other):
+    """Whether two readings of a shape are the same, give or take the rounding in the files."""
+    if one == other:
+        return True
+    points = [[point for polygon in shape for point in polygon] for shape in (one, other)]
+    size = max(1e-3, max(abs(v) for point in points[0] for v in point))
+    return len(points[0]) == len(points[1]) and all(
+        abs(a - b) <= 1e-4 * size for p, q in zip(*points) for a, b in zip(p, q))
+
+
+def _with_keys(text, channels, first, last):
+    """A motion file's text with the keys from `first` to `last` (seconds) of some channels replaced:
+    {channel: [(time, value)]}. Keys before and after stay."""
+    curves, lines = _parse_motion(text), text.split("\n")
+    for name in sorted(channels, key=lambda one: -curves[one]["behaviors"][2]):     # from the end
+        end = curves[name]["behaviors"][2]
+        old = curves[name]["keys"]
+        before = [lines[key["line"]] for key in old if key["time"] < first - 1e-6]
+        after = [lines[key["line"]] for key in old if key["time"] > last + 1e-6]
+        new = ["  Key %r %r 0 0 0 0 0 0 0" % (value, time) for time, value in channels[name]]
+        start = end - len(old)
+        lines[start - 1:end] = ["  %d" % len(before + new + after)] + before + new + after
+    return "\n".join(lines)
+
+
+def _on_ground(shape, place, ground, ceiling, height, tilt, pivot):
+    """How an item has to stand at one frame: {"position", "rotation", "world_position", "why"}
+    (its own position and rotation, `why` it was not tilted), or None with no ground there."""
+    rotation, aim, why = list(place["rotation"]), list(place["world_position"]), None
+    base = _base(shape, place, tilt)
+    parent = lw_mcp_view.own_parent(place["parent_axes"], pivot) if tilt else None
+    upright = lw_mcp_view.unit(place["axes"][1])[1] > .5
+
+    def turn_to(angles):
+        """(shape, aim) with the item turned about its base from `rotation` to these angles."""
+        old, new = ([lw_mcp_view.along([0, 0, 0], *zip(parent, axis)) for axis in lw_mcp_view.own_axes(one)]
+                    for one in (rotation, angles))
+        turn = [[sum(n[i] * o[j] for n, o in zip(new, old)) for j in range(3)] for i in range(3)]
+        return ([[lw_mcp_contact.turned(turn, point, base) for point in polygon] for polygon in shape],
+                list(lw_mcp_contact.turned(turn, aim, base)))
+    if tilt and upright:    # from level, so that a second run ends where the first did
+        angles = lw_mcp_view.lean_angles(rotation, parent, [0, 1, 0])
+        (shape, aim), rotation = turn_to(angles), angles
+    under = ground.near(base, max(math.dist(point, base) for polygon in shape for point in polygon) + 1e-3)
+    for _ in range(6 if tilt and under else 0):     # again, as keeping the heading turns it a little more
+        found = lw_mcp_contact.settle(shape, under, ceiling, base)
+        why = found[3] if found else None
+        if not found or why:
+            break
+        if upright:
+            up = lw_mcp_view.along([0, 0, 0], *zip(parent, lw_mcp_view.own_axes(rotation)[1]))
+            angles = lw_mcp_view.lean_angles(rotation, parent, lw_mcp_contact.turned(found[0], up))
+        else:           # stood up by its pitch or bank: its heading is another turn then
+            angles = lw_mcp_view.turned_angles(rotation, place["parent_axes"], lambda way: (
+                lw_mcp_contact.turned(found[0], way)), pivot)
+        (shape, aim), rotation = turn_to(angles), angles
+        if found[0][1][1] > 1 - 1e-7:
+            break
+    found = lw_mcp_contact.rest(shape, under, ceiling) if under else None
+    if found is None:
+        return None
+    aim[1] += found[0] + height
+    move = lw_mcp_view.into(place["parent_axes"], [a - w for a, w in zip(aim, place["world_position"])])
+    return {"position": [p + m for p, m in zip(place["position"], move)], "rotation": rotation,
+            "world_position": aim, "why": why}
 
 
 def _view_call(frame, work):
@@ -13276,7 +13397,7 @@ def lw_place_in_view(item: str, x: float, y: float, distance: float = None, grou
         held = list(place["world_position"]) if part == "pivot" else [
             (a + b) / 2 for a, b in zip(low, high)]
         if part == "base":
-            held[1] = low[1]
+            held = _base(solid, place, True) if tilt else [held[0], low[1], held[2]]
         if ground is not None:
             goal = lw_mcp_view.on_height(view, x, y, ground)
             if goal is None:
@@ -13330,7 +13451,7 @@ def lw_stand_on(item: str, on: Union[str, list], x: float = None, z: float = Non
                 tilt: bool = False, frame: int = None, children: bool = True, timeout_seconds: int = 120) -> str:
     """Set an item down on other objects: terrain, stairs, a table. It goes straight down, or up when
     it is partly inside them, until it just touches. Without `tilt` it isn't turned, so on a slope it
-    stands on one point. With it, it leans until it rests on three, as a crate, a rock or a car would:
+    stands on one point. With it, it leans until it lies still, mostly on three, as a crate, a rock or a car would:
     `tilted` is by how many degrees, and `not_tilted` says why it was left as it was (its middle is
     over an edge). For people, trees and houses leave it off. `on` is an object or a list of them, with all that is parented to them.
 
@@ -13347,11 +13468,11 @@ def lw_stand_on(item: str, on: Union[str, list], x: float = None, z: float = Non
         if any(v is not None and not (_is_number(v) and math.isfinite(v)) for v in (x, z, below)):
             raise ValueError("x, z and below must be numbers, in metres")
         place, solid, under = _standing(item, on, children, at, timeout_seconds)
-        low, high = lw_mcp_lwo.bounds([point for polygon in solid for point in polygon])
-        aside = [0 if x is None else x - (low[0] + high[0]) / 2, 0,
-                 0 if z is None else z - (low[2] + high[2]) / 2]
-        top = (below if below is not None else math.inf if x is not None or z is not None else high[1])
-        base = [(low[0] + high[0]) / 2 + aside[0], low[1], (low[2] + high[2]) / 2 + aside[2]]
+        base = _base(solid, place, tilt)
+        aside = [0 if x is None else x - base[0], 0, 0 if z is None else z - base[2]]
+        top = (below if below is not None else math.inf if x is not None or z is not None
+               else max(point[1] for polygon in solid for point in polygon))
+        base = [b + a for b, a in zip(base, aside)]
         up, turn, told = _set_down(_moved(solid, aside), under, top, base, tilt)
         if up is None:
             raise ValueError("there is nothing of %s under %s%s" % (
@@ -13371,6 +13492,148 @@ def lw_stand_on(item: str, on: Union[str, list], x: float = None, z: float = Non
             result["note"] = "it has keys with other positions, so it stands there only at frame %g" % at
         return result
     return _view_call(frame, work)
+
+
+@mcp.tool()
+def lw_follow_ground(item: str, on: Union[str, list], frames: list, tilt: bool = False, step: int = 5,
+                     height: float = 0.0, below: float = None, children: bool = True,
+                     timeout_seconds: int = 120) -> str:
+    """Make an item that already moves follow the ground: a car driving over terrain, a figure walking up
+    stairs. Key its way over the ground first, seen from above, at any height; this then sets how high
+    it is, every `step` frames from first to last of `frames` [first, last]. Its heading stays as it is.
+
+    With `tilt` it leans with the ground as in lw_stand_on, for vehicles. `height` keeps it that many
+    metres above the ground (a hovercraft), or sinks it with a minus. `on` is an object or a list, moving
+    ones too. Only ground lower than the height `below` counts, to go under a bridge.
+
+    The keys of the changed channels between first and last are replaced, others stay. Between keys it may
+    sink in or float a little: `between_keys` tells the most of both, in metres, and the frames. Use a smaller
+    `step` for rougher ground, a larger one for a calmer ride. Running it again, as after changing the
+    way, starts afresh. `off_ground` lists frames with no ground
+    under it, where it stays as it was. Takes 10 to 60 seconds; a character that changes its shape, or
+    ground that moves, one to two seconds for every key."""
+    if not (isinstance(frames, list) and len(frames) == 2 and all(
+            isinstance(one, int) and not isinstance(one, bool) for one in frames) and frames[0] < frames[1]):
+        return json.dumps({"error": "frames must be [first, last], whole frame numbers"})
+    if not isinstance(step, int) or isinstance(step, bool) or step < 1 or (frames[1] - frames[0]) / step > 1000:
+        return json.dumps({"error": "step must be a whole number of frames, for at most 1000 keys"})
+
+    def work(at):
+        if not _is_number(height) or not math.isfinite(height) or not (
+                below is None or _is_number(below) and math.isfinite(below)):
+            raise ValueError("height and below must be numbers, in metres")
+        names = [on] if isinstance(on, str) else on
+        if not isinstance(names, list) or not names:
+            raise ValueError("on must be an object's name or a list of names")
+        first, last = frames
+        deadline = time.monotonic() + timeout_seconds
+        keyed = list(range(first, last, step)) + [last]
+
+        def measure(when):
+            found = _or_raise(_family_shapes([item] + names, children, when, deadline, faces=True))[0]
+            for other, polygons in found[1:]:
+                if other["id"] == found[0][0]["id"]:
+                    raise ValueError("%s can't stand on itself" % other["name"])
+                if len(polygons[when[0]][0]) < 3:
+                    raise ValueError("%s has no polygons to stand on" % other["name"])
+            return found[0][0], {one: (found[0][1][one], [polygon for _, polygons in found[1:]
+                                                          for polygon in polygons[one]]) for one in when}
+        # Three looks tell whether shape and ground stay the same, which saves looking at every key.
+        looks = sorted({first, (first + last) // 2, last})
+        place, seen = measure(looks)
+        path = dict(zip(keyed, _path(place["id"], keyed)))
+        there = dict(zip(looks, _path(place["id"], looks)))
+        own = _inside(seen[first][0], there[first])
+        rigid = all(_same_shape(_outside(own, there[one]), seen[one][0]) for one in looks)
+        still = all(_same_shape(seen[first][1], seen[one][1]) for one in looks)
+        if not rigid or not still:
+            _, seen = measure(keyed)
+        level = lw_mcp_contact.Ground(seen[first][1]) if still else None
+        ceiling = math.inf if below is None else below
+        pivot = (_read_motion(place["id"]) or {}).get("pivot_rotation") or (0, 0, 0)
+
+        stands = {one: _on_ground(
+            _outside(own, path[one]) if rigid else seen[one][0], path[one],
+            level or lw_mcp_contact.Ground(seen[one][1]), ceiling, height, tilt, pivot) for one in keyed}
+        off = [one for one in keyed if stands[one] is None]
+        if len(off) == len(keyed):
+            raise ValueError("there is nothing of %s under %s at any of these frames" % (
+                " or ".join(map(str, names)), place["name"]))
+        new = {name: [] for name in "XYZHPB"}
+        for one in keyed:
+            now = stands[one] or path[one]
+            for name, value in zip("XYZHPB", list(now["position"]) + list(now["rotation"])):
+                if name in "HPB" and new[name]:     # the short way from key to key
+                    value -= 2 * math.pi * round((value - new[name][-1]) / (2 * math.pi))
+                new[name].append(value)
+        # A key of the old height between two of these would bend the way in between.
+        old = _channel_keys(place["id"])[0] or {}
+        bent = {name for name, channel in (("Y", "Position.Y"), ("P", "Rotation.P"), ("B", "Rotation.B")) if any(
+            first < key["frame"] < last and min(abs(key["frame"] - one) for one in keyed) > 1e-3
+            for key in old.get(channel) or []) and (tilt or name == "Y")}
+        changed = {name: values for n, (name, values) in enumerate(new.items()) if name in bent or any(
+            abs(value - (path[one]["position"] + path[one]["rotation"])[n]) > 1e-5
+            for one, value in zip(keyed, values))}
+        result = {"item": place["name"], "frames": [first, last], "keys": len(keyed), "channels": list(changed)}
+        if off:
+            result["off_ground"] = off
+        why = {one: stands[one]["why"] for one in keyed if stands[one] and stands[one]["why"]}
+        if why:
+            result["not_tilted"] = {"frames": list(why), "why": sorted(set(why.values()))}
+        if not changed:
+            return dict(result, keys=0, note="it stands on the ground at all of these frames already")
+        driven = [one for one in _driven_channels(place["id"], position=True, rotation=True)
+                  if one.split(" (")[0].split()[1] in changed
+                  and (one.startswith("position")) == (one.split()[1] in "XYZ")]
+        if driven:
+            raise ValueError("%s doesn't follow keys here: %s. Change that with lw_set_channel_controller"
+                             % (place["name"], ", ".join(driven)))
+
+        fps = _timing()["fps"]
+        folder = tempfile.mkdtemp(prefix="lwmcp_")
+
+        def load(text):
+            edited = os.path.join(folder, "edited.mot")
+            with open(edited, "w", encoding="utf-8", newline="\r\n") as handle:
+                handle.write(text)
+            _layout().SelectItem(place["id"])
+            time.sleep(0.5)
+            _layout().LoadMotion(edited)
+            time.sleep(1.2)
+        try:
+            text, why = _motion_text(place["id"], folder, "before")
+            if text is None:
+                raise ValueError(why)
+            load(_with_keys(text, {name: [(one / fps, value) for one, value in zip(keyed, values)]
+                                   for name, values in changed.items()}, first / fps, last / fps))
+            between = sorted(set(range(first, last)) - set(keyed))
+            between = between[::len(between) // 150 + 1]
+            after = dict(zip(keyed + between, _path(place["id"], keyed + between)))
+            wrong = next((one for one in keyed if stands[one] and math.dist(
+                after[one]["world_position"], stands[one]["world_position"]) > 1e-3 * (
+                    1 + max(map(abs, stands[one]["world_position"])))), None)
+            if wrong is not None:
+                load(text)
+                raise ValueError("%s was keyed but is not where it should be at frame %g: something else, such as "
+                                 "dynamics or a motion plug-in, moves it as well. Its old motion was put back"
+                                 % (place["name"], wrong))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        if rigid and still and between:
+            gaps = []
+            for one in between:
+                shape = _outside(own, after[one])
+                low, high = lw_mcp_lwo.bounds([point for polygon in shape for point in polygon])
+                found = lw_mcp_contact.rest(shape, level.near(
+                    [(a + b) / 2 for a, b in zip(low, high)], math.dist(low, high)), ceiling)
+                if found:
+                    gaps.append((found[0] + height, one))
+            if gaps:
+                sunk, floating = max(gaps), min(gaps)
+                result["between_keys"] = {"sunk": round(max(0, sunk[0]), 4), "sunk_at": sunk[1],
+                                          "floating": round(max(0, -floating[0]), 4), "floating_at": floating[1]}
+        return result
+    return _view_call(None, work)
 
 
 @mcp.tool()

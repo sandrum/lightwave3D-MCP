@@ -1298,6 +1298,26 @@ def _get_placement(name):
     return result
 
 
+def _get_path(name, frames):
+    """Where an item is at each of `frames`, without moving the playhead: what
+    _get_placement gives, and its rotation."""
+    ii = lwsdk.LWItemInfo()
+    item = _find_item_or_bone(name)
+    if item is None:
+        return {"error": "item not found: %s" % name}
+    parent = ii.parent(item)
+    fps = lwsdk.LWSceneInfo().framesPerSecond
+
+    def read(of, what, t):
+        return _vec_to_list(ii.param(of, getattr(lwsdk, "LWIP_" + what), t))
+    ways = ("RIGHT", "UP", "FORWARD")
+    return {"name": ii.name(item), "places": [{
+        "world_position": read(item, "W_POSITION", t), "position": read(item, "POSITION", t),
+        "rotation": read(item, "ROTATION", t), "axes": [read(item, way, t) for way in ways],
+        "parent_axes": [read(parent, way, t) for way in ways] if parent != lwsdk.LWITEM_NULL
+        else [[1, 0, 0], [0, 1, 0], [0, 0, 1]]} for t in [frame / fps for frame in frames]]}
+
+
 def _get_surface_info(name):
     """Surface/material info via LWSurfaceFuncs(). Real-world Python
     plugin code (OD_CopyPasteExternal on GitHub, found via web search)
@@ -3032,6 +3052,9 @@ def _answer(text):
             payload = {"result": _get_transform(arg or "TransformTest")}
         elif command == "get_placement":
             payload = {"result": _get_placement(arg)}
+        elif command == "get_path":
+            path_item, _, path_frames = arg.partition("|")
+            payload = {"result": _get_path(path_item, [float(f) for f in path_frames.split(",")])}
         elif command == "get_surface_info":
             payload = {"result": _get_surface_info(arg)}
         elif command == "probe_channels":

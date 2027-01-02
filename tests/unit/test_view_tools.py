@@ -445,7 +445,7 @@ def settled(shape, ground):
             for point in polygon] for polygon in shape]
     near = contact.touches(now, ground, 99, 1e-3)
     return math.degrees(math.acos(min(1, turn[1][1]))), max(one[0] for one in near), \
-        len({(round(at[0], 1), round(at[2], 1)) for _, at in near}), why
+        len({(round(at[0], 1), round(at[2], 1)) for _, at, _ in near}), why
 
 
 def test_a_crate_leans_with_a_ramp():
@@ -459,6 +459,18 @@ def test_uneven_ground_is_touched_in_three_places():
              ((-.8, .2, -.7), (.7, .5, -.6), (.1, .3, .8), (-.3, .1, .1))]
     tilt, gap, contacts, why = settled(block(-1, 1, 5, 6), bumps)
     assert tilt > 5 and gap == pytest.approx(0, abs=1e-6) and contacts >= 3 and not why
+
+
+def test_it_settles_everywhere_in_hills_and_valleys():
+    waves = [[(x, .8 * math.sin(x) + .5 * math.cos(z), z) for x, z in (
+        (a, b), (a, b + .5), (a + .5, b + .5), (a + .5, b))] for a in (n / 2 - 7 for n in range(28))
+        for b in (n / 2 - 3 for n in range(12))]
+    for n in range(21):
+        body = [[(x + n * .35 - 4.1, y, z) for x, y, z in polygon] for polygon in block(-.5, .5, 5, 5.6, -.9, .9)]
+        turn, up, spots, why = contact.settle(body, waves, 99, [n * .35 - 4.1, 5, 0])
+        assert why is None and spots
+        near = [[contact.turned(turn, point, (n * .35 - 4.1, 5, 0)) for point in polygon] for polygon in body]
+        assert contact.rest(near, waves, 99)[0] == pytest.approx(up, abs=1e-6)
 
 
 def test_over_an_edge_it_stays_level():
@@ -495,7 +507,7 @@ def test_the_tools_tilt(server, scene):
     scene.at["box"] = [0, 3, -2]
     out = result(server.lw_stand_on("box", "stairs", tilt=True))
     assert out["tilted"] == pytest.approx(20, abs=.01) and "not_tilted" not in out
-    assert sorted(map(abs, out["rotation"])) == pytest.approx([0, 0, 20], abs=.01) and len(out["contact"]) == 3
+    assert sorted(map(abs, out["rotation"])) == pytest.approx([0, 0, 20], abs=.01) and len(out["contact"]) == 4
     scene.angles["box"] = [0, 0, 0]
     out = result(server.lw_place_in_view("box", .5, .6, on="stairs", tilt=True))
     assert out["stands"]["tilted"] == pytest.approx(20, abs=.01)

@@ -66,17 +66,33 @@ def turned_angles(angles, parent, turn, pivot=(0, 0, 0)):
     """The heading, pitch and bank an item needs after being turned in the world by `turn` (a
     function of a vector), in a parent with these axes. The pivot's own rotation comes between
     the parent's and the item's (measured)."""
-    sizes = [math.sqrt(dot(axis, axis)) for axis in parent]
-    if max(sizes) - min(sizes) > 1e-4 * max(sizes) or any(
-            abs(dot(parent[i], parent[j])) > 1e-4 * max(sizes) ** 2 for i, j in ((0, 1), (0, 2), (1, 2))):
-        raise ValueError("it is parented to something scaled unevenly, which skews what is turned in it")
-    parent = [unit(axis) for axis in parent]
-    parent = [along([0, 0, 0], *zip(parent, axis)) for axis in own_axes(pivot)]
+    parent = own_parent(parent, pivot)
     found = []
     for axis in own_axes(angles):
         world = turn(along([0, 0, 0], *zip(parent, axis)))
         found.append([dot(world, one) for one in parent])
     return own_angles(found, angles)
+
+
+def own_parent(parent, pivot=(0, 0, 0)):
+    """The axes that an item's heading, pitch and bank turn in, each one long."""
+    sizes = [math.sqrt(dot(axis, axis)) for axis in parent]
+    if max(sizes) - min(sizes) > 1e-4 * max(sizes) or any(
+            abs(dot(parent[i], parent[j])) > 1e-4 * max(sizes) ** 2 for i, j in ((0, 1), (0, 2), (1, 2))):
+        raise ValueError("it is parented to something scaled unevenly, which skews what is turned in it")
+    parent = [unit(axis) for axis in parent]
+    return [along([0, 0, 0], *zip(parent, axis)) for axis in own_axes(pivot)]
+
+
+def lean_angles(angles, parent, up):
+    """Pitch and bank that bring an item's up axis to `up` in the world with its heading as it is;
+    `parent` is from own_parent. An item can be made to lean any way without turning its heading."""
+    up = [dot(unit(up), axis) for axis in parent]
+    sine, cosine = math.sin(angles[0]), math.cos(angles[0])
+    aside, ahead = up[0] * cosine - up[2] * sine, up[0] * sine + up[2] * cosine
+    pitch, bank = math.atan2(ahead, up[1]), -math.asin(max(-1, min(1, aside)))
+    return [angles[0]] + [v - 2 * math.pi * round((v - n) / (2 * math.pi))
+                          for v, n in zip((pitch, bank), angles[1:])]
 
 
 def view(place, lens):

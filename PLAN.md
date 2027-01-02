@@ -6587,17 +6587,46 @@ Jan 1 2027. `lw_stand_on`, and `on=` of `lw_place_in_view`; the maths is in `lw_
 
 ### Tilting to the ground
 
-Jan 2 2027. `tilt=True` of both tools. The item settles: of all planes that no contact is above, the one lowest under the middle of
-its base goes through three contacts around that middle. The item is turned to it, which changes what is under what, and so on
-until it stays. Copying the slope at one spot instead would leave corners in the air.
+Jan 2 2027. `tilt=True` of both tools. The item settles to where the middle of its base is as low as it gets, over the same place:
+any lean from there would lift it. Copying the slope at one spot instead would leave corners in the air. Each step leans it as the
+contacts ask for, or a part of that if the whole doesn't bring it lower; where no lean does, it rests.
 
 - **The weight is at the middle of the base**, not of the body. With the body's middle 25 of 60 random boxes on steep bumps fell
   over, which is right for a tall box and not what placing a thing is for. With the base's all 60 came to rest.
-- **On a smooth hilltop** it can rock between small faces for ever. After 12 steps the turns are halved; the calmest place is taken if
-  it is within 5 degrees of rest.
+- **Contacts slide.** A leaning body also moves sideways at a contact, by how far that is above or below the base, and on a slope this
+  lifts it or lets it down. The first version left that out and took every lean in full. It then swung between two places in smooth
+  valleys: 23 of 81 spots on waves were given up as "rolls on and on". Contacts met on a lean that failed are
+  remembered for the next, or it creeps along a crease for ever. Now all 243 tried come to rest, as do the 60 boxes.
+- **The base is a spot of the item**, found in its own axes. In the world's axes the middle of a leaning box is not that of its base, so
+  a second run settled differently and could report a fall over an edge that wasn't there.
 - **Over an edge**, with its middle held on one side only, it is left untilted and the reply says so.
 - **Heading, pitch and bank:** an item's axes in the world are its parent's, turned by the pivot's rotation, turned by its own
   (measured with three rotations). An unevenly scaled parent skews what is turned in it, so that is refused.
 - The turn is the smallest one, so the heading stays about the same. The middle of the base stays over the same place.
-- Measured again in Layout: no gap and 4 to 8 places touching on the height map, also in a turned, scaled parent and with a moved,
-  turned pivot.
+- Measured again in Layout: no gap on the height map, also in a turned, scaled parent and with a moved, turned pivot. It mostly touches
+  in three places or more; where it is just balanced, two are enough.
+
+### Following the ground
+
+Jan 2 2027. `lw_follow_ground` keys the height, and with `tilt` the lean, of an item that already moves, every few frames.
+
+- **The way is read without the playhead**: `get_path` of the ring gives an item's place and axes at any frames, 300 of them in
+  0.07 s, the same numbers as with the playhead there. Going to each frame redraws, about a second each.
+- **Shape and ground are looked at three times** (first, middle, last frame). If both stay the same the rest is calculated; if not, each
+  key is looked at.
+- **The keys are written as a motion file** and loaded with LoadMotion, as in lw_set_curve, then read back. If the item isn't where it
+  should be, the old motion is loaded again.
+- **Pitch and bank only:** they can lean an item any way, so its heading keys stay. Each key starts from level, so that a second run
+  gives the same result (measured: 0.00000 m and 0.0000 degrees apart). A model that stands by a pitch of 90 degrees has no such
+  heading; all three are keyed then.
+- `between_keys` comes from up to 150 of the frames between keys. Measured with the playhead there: the same to 0.2 mm.
+- Measured in Layout with the playhead at the keys: no gap on the height map, on stairs under a roof, and in a moving, turned, scaled parent
+  with a turned pivot. 11 keys with tilt on 62,500 polygons take 17 to 20 seconds.
+- Not tried: a character that changes its shape and ground that moves were tested without LightWave only; objects moved by FX and
+  instances not at all.
+- **Once a picture was wrong:** a lw_snapshot of frame 17 showed no box and a large dark patch, with keys and place correct. It did not
+  happen again in 13 more, among them the same steps from a fresh scene. Cause unknown.
+
+**A message that is too long closes the Command Port.** 5,600 bytes for the ring did it: Layout ran on, its title still showed the port, and
+only `lw_enable_command_port.py` or a restart brings it back. The ring itself reads at most 256 bytes. `_SettlingLayout` now sends at
+most 255 bytes to the ring and 1,000 to Layout, and says so instead. Where between 1,000 and 5,600 the limit lies was not tried.
