@@ -74,8 +74,12 @@ def clean_hazard(server, monkeypatch):
 @pytest.mark.parametrize("command", sorted(["import_node_graph", "add_node", "connect_nodes",
                                             "disconnect_nodes", "remove_node", "move_node",
                                             "set_node_input"]))
-def test_a_ring_write_marks_undo_as_hazardous(server, fake_layout, clean_hazard, command):
-    server._query(command, "x", timeout=0)
+def test_a_ring_write_marks_undo_as_hazardous(server, fake_layout, clean_hazard, command,
+                                              monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "GRAPH_REQUEST_PATH", str(tmp_path / "request.json"))
+    ask = server._ask_ring
+    monkeypatch.setattr(server, "_ask_ring", lambda *a, **k: {"result": True})     # graph_ready
+    ask(command, "x", timeout=0)
     assert server._undo_hazard["ring_write"] is True
 
 

@@ -76,6 +76,7 @@ PORT = lw_mcp_config.LAYOUT_PORT
 MODELER_PORT = lw_mcp_config.MODELER_PORT
 
 RESPONSE_PATH = lw_mcp_config.exchange_path("_mcp_response.json")
+GRAPH_REQUEST_PATH = lw_mcp_config.exchange_path("_mcp_graph_request.json")
 MODELER_RESPONSE_PATH = lw_mcp_config.exchange_path("_mcp_modeler_response.json")
 CONTENT_RECORD_PATH = lw_mcp_config.exchange_path("_mcp_content_directory.json")
 
@@ -9496,15 +9497,31 @@ def _ask_ring(command, arg="", timeout=5.0):
     "{MCP} <command> <arg>" via the (bug-fixed) Ring() method, then polls
     _mcp_response.json for the plug-in's answer."""
     if command in _RING_WRITE_COMMANDS:
+        # Layout opens an Error window at a plug-in command it doesn't know.
+        ready = _ask_ring("graph_ready")
+        if ready.get("result") is not True:
+            return ({"error": "Layout has an older lw_mcp_ring.py loaded. Reload it: in Master "
+                              "Plugins remove the listener, add the file through Add Plugins, then "
+                              "add LW MCP Ring4 again"}
+                    if "unknown command" in str(ready.get("error")) else ready)
         _undo_hazard["ring_write"] = True
     _settle()
     before = _file_version(RESPONSE_PATH)
-    # The ring answers in about 2 ms. Commands that change nodes keep a slower pace:
-    # quick runs of them have been followed by crashes.
+    # The ring answers in about 2 ms. Commands that change nodes keep a slower pace, from
+    # before the cause of the crashes after them was known.
     pause = 0.1 if command in _RING_WRITE_COMMANDS else 0.005
 
-    cmd_string = ("%s %s" % (command, arg)).strip()
-    _layout().Ring(RING_TOPIC, cmd_string)
+    missing = "timed out - is lw_mcp_ring.py loaded AND activated in Master Plugins this session?"
+    if command in _RING_WRITE_COMMANDS:
+        # These go to the generic plug-in in the same file, which can tell LightWave
+        # the surface changed; see _announce_change there.
+        with open(GRAPH_REQUEST_PATH, "w", encoding="utf-8") as f:
+            json.dump({"command": command, "arg": arg}, f)
+        _layout()._send_command("Generic_LW_MCP_Graph", [])
+        missing = "timed out - Layout did not finish changing the node graph; is it busy?"
+    else:
+        cmd_string = ("%s %s" % (command, arg)).strip()
+        _layout().Ring(RING_TOPIC, cmd_string)
 
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -9516,7 +9533,12 @@ def _ask_ring(command, arg="", timeout=5.0):
                 pass
         time.sleep(pause)
 
-    return {"error": "timed out - is lw_mcp_ring.py loaded AND activated in Master Plugins this session?"}
+    if command in _RING_WRITE_COMMANDS:
+        try:  # so that nothing runs it later
+            os.remove(GRAPH_REQUEST_PATH)
+        except OSError:
+            pass
+    return {"error": missing}
 
 
 @mcp.tool()
@@ -10191,8 +10213,8 @@ def lw_get_node_values(node: str, surface: str = "CONNECTOR") -> str:
 
     SIMPLE NODES (Color, Scalar, Image, Gradient, the textures...) have more
     types: "number" (a setting such as Axis or Blending), "text" (a name, such as
-    UV), "image" (a file path, "" for none) and "keys" (a Gradient's colors: a list
-    of {position, color, alpha, shape}). They have no `format`; colors are 0-1 and
+    UV), "image" (a file path, "" for none; <UDIM> stands for the number in a tile
+    set) and "keys" (a Gradient's colors: a list of {position, color, alpha, shape}). They have no `format`; colors are 0-1 and
     angles radians. Reading these needs LightWave on this machine.
 
     COLOR LAYER, SCALAR LAYER and BUMP LAYER nodes hold the older layered textures
@@ -10345,6 +10367,35 @@ def _simple_same(kind, sent, held):
     return len(sent) == len(held) and all(map(close, sent, held))
 
 
+def _picture_to_set(path, found, every, lines):
+    """({"linear", "tile"} for lw_mcp_nodevalues.with_value, tiles, error) for a picture.
+    A normal map has to be linear, and a linear mark on the old picture stays."""
+    normal = any(entry["name"] == "InvertY" for entry in every)
+    linear = normal or lw_mcp_nodevalues.marked_linear(lines, found)
+    tiles, first = [], path
+    if lw_mcp_nodevalues.TILES in path:
+        first = path.replace(lw_mcp_nodevalues.TILES, "1001")
+        if os.path.isdir(os.path.dirname(first)):
+            tiles = lw_mcp_maps.tiles_beside(first)
+        if not tiles:
+            return None, [], "no tiles found for %s" % path
+    elif linear:
+        # It is loaded with the graph: lw_load_image would give it the color space for files.
+        if not os.path.isfile(path):
+            return None, [], "file does not exist: %s" % path
+    else:
+        loaded = json.loads(lw_load_image(path))
+        if "error" in loaded:
+            return None, [], loaded["error"]
+    return {"linear": linear, "tile": tiles[0] if tiles else 1001}, tiles, None
+
+
+def _files_are_linear():
+    """Whether pictures without a color space of their own are taken as linear."""
+    slots = (_query("get_color_space").get("result") or {}).get("slots", {})
+    return {slots.get(slot) for slot in ("8bit_files", "float_files", "palette_files")} <= {"Linear"}
+
+
 def _set_simple_input(surface, node, input_name, value):
     """Set a value of a simple node: a reply, or None if the node has none."""
     text, why = _node_graph(surface, "export")
@@ -10367,11 +10418,13 @@ def _set_simple_input(surface, node, input_name, value):
             return {"error": "this gradient has keys that are open for wiring; replacing them "
                              "would lose the wires - not changed"}
         new = _simple_value(found, value)
+        picture, tiles, before = {}, [], lines
         if found["type"] == "image" and new:
-            loaded = json.loads(lw_load_image(new))
-            if "error" in loaded:
-                return loaded
-        lines, why = _load_node_graph(surface, lw_mcp_nodevalues.with_value(lines, found, new))
+            picture, tiles, why = _picture_to_set(new, found, every, lines)
+            if why:
+                return {"error": why}
+        lines, why = _load_node_graph(
+            surface, lw_mcp_nodevalues.with_value(lines, found, new, **picture))
         if why:
             return {"error": why}
         now = lw_mcp_nodevalues.find(lines, node, found["name"])
@@ -10379,16 +10432,29 @@ def _set_simple_input(surface, node, input_name, value):
         return {"error": str(exc)}
     if now is None or now["type"] != found["type"] or not _simple_same(found["type"], new,
                                                                        now["value"]):
-        return {"error": "loaded, but the value read back is not what was sent",
-                "read": now and _simple_public(now)}
+        reply = {"error": "loaded, but the value read back is not what was sent",
+                 "read": now and _simple_public(now)}
+        if found["type"] == "image":
+            _, why = _load_node_graph(surface, before)
+            reply["error"] = ("LightWave uses the picture it has loaded already (`read`), a tile set "
+                              "instead of one tile or the reverse; remove that one with "
+                              "lw_remove_image first. " + ("The old picture could not be put back: %s"
+                                                           % why if why else "Not changed"))
+        return reply
     result = {"surface": surface, "node": node, "input": found["name"],
               "before": _simple_public(found), "value": _simple_public(now), "set": True}
     wires = re.findall(r'NodeName "([^"]*)"\s+InputName "([^"]*)"\s+InputNodeName "([^"]*)"',
                        "\n".join(lines[lines.index("{ Connections"):]))
     plain = lw_mcp_nodevalues.plain
     feeding = next((c for a, b, c in wires if a == node and plain(b) == plain(found["name"])), None)
+    if tiles:
+        result["tiles"] = tiles
     if feeding:
         result["warning"] = "a wire feeds this input (from %s), so it overrides this value" % feeding
+    elif picture.get("linear") and not lw_mcp_nodevalues.marked_linear(lines, now) \
+            and not _files_are_linear():
+        result["warning"] = ("this picture was loaded before, so it keeps its color space; set its "
+                             "RGB space to Linear in the Image Editor")
     return {"result": result}
 
 
@@ -10409,10 +10475,11 @@ def lw_set_node_input(node: str, input_name: str, value: Union[float, str, list]
     SIMPLE NODES (Color, Scalar, Image, Gradient, the textures...) take what their
     `type` in lw_get_node_values says: "number" one number, "text" a name, "image"
     a picture's absolute path (loaded into the Image Editor if needed; "" clears
-    it), and "keys" a Gradient's whole list of [{"position": 0, "color": [1, 0, 0],
+    it; "rock_Color.<UDIM>.png" is a whole tile set, listed in `tiles`), and "keys" a Gradient's whole list of [{"position": 0, "color": [1, 0, 0],
     "alpha": 1, "shape": "linear"}], alpha and shape being optional; `shape` (spline,
     linear or stepped) is the way to that key from the one before. Names may
-    be written with or without spaces. These need LightWave on this machine.
+    be written with or without spaces. A NormalMap node takes its picture the same way,
+    marked as linear color; set its Mapping to 5 and its UV to the UV map's name. These need LightWave on this machine.
 
     Same save/rewrite/load route as the other node tools: rewrites that
     input's value line in the saved graph, loads it back, then re-saves
@@ -10696,8 +10763,7 @@ def lw_set_texture_maps(surface: str, maps: Union[str, dict], material: str = No
     except (ValueError, StopIteration, IndexError) as exc:
         return undo("could not set a value of the shader: %s" % exc)
     now = lw_mcp_maps.held(lines)
-    linear = set((_query("get_color_space").get("result") or {}).get("slots", {}).get(slot)
-                 for slot in ("8bit_files", "float_files", "palette_files")) <= {"Linear"}
+    linear = _files_are_linear()
     for kind, entry in entries.items():
         if kind not in used:
             continue

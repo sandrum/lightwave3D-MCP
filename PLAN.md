@@ -5925,7 +5925,8 @@ replaced; that is a reading of the stacks, not confirmed. The third shows that t
 fault doesn't need `setFlt`. The third came in the second round of a script of quick
 reloads and changes. In a later session the same script ran 10 rounds without a crash, 7
 with a short wait around each graph load and 4 with a forced redraw after each. So neither a
-trigger nor a cure is known, and no wait was added.
+trigger nor a cure is known, and no wait was added. The first two were solved on Jan 1 2027: see
+"Crashes after loading a node graph".
 
 A test script that moves the Content Directory itself must use `_write_content_record`: one
 didn't, and the crash left the user's setting on a test folder until it was put back.
@@ -6428,3 +6429,43 @@ same in every pixel (480 x 360, with the surface option below equal).
   first guess was the map in use for 213. The other 6 were in two maps, and there the tool asks.
 - The order of wires in the text is LightWave's own, so `_load_node_graph` now compares them without order.
 - Not tried: EXR and 16-bit maps, tiles beyond 1010, tiles named u1_v1, height as displacement.
+
+## Crashes after loading a node graph
+
+Jan 1 2027. **Loading a node graph frees the surface's pictures without telling the viewport.** A viewport in
+Textured Shaded Solid goes on drawing them: a wrong, dimmed or black picture at first, a crash soon after. Every tool that
+changes nodes loads a graph, so the crash came with whatever was sent next: a selection, a frame change,
+`SaveObjectCopy` after normal maps were added to a 62 MB object.
+
+| Loop on a small plate with a picture | Result |
+|---|---|
+| textured view: load the same graph, redraw | crash in round 3 |
+| the same, the object set to plain shaded while loading | crash in round 7, on going back to textured |
+| plain shaded view | 13 rounds, no crash |
+| textured view, load and announce in one plug-in call | 39 rounds, no crash, right picture each time |
+| the real tools with the fix, with object saves in between | 10 rounds, no crash |
+
+- **The cure:** `LWSurfaceFuncs.setInt` of `Sidedness` to the value it has. LightWave then announces the surface as
+  changed and the viewport builds it anew. Pictures set by a tool now show at once.
+- **Where it runs:** in `LW_MCP_Graph`, a generic plug-in in `lw_mcp_ring.py`, not in the ring. `setFlt` announces the
+  same way and crashed Layout from the ring every time ("lw_set_surface without the crash"); `setInt` was not tried there.
+  The server writes `_mcp_graph_request.json` and sends `Generic_LW_MCP_Graph`; the plug-in loads the graph, announces it and
+  answers, before anything can redraw. The server asks the ring for `graph_ready` first, because Layout opens an
+  Error window at a command it doesn't know. While that is open no command runs, though the ring still answers.
+- **Which crashes this was:** the dumps of Dec 31 (`shadingsys.dll+0x1599d0`, `tools.dll+0xa56c7`) and the one made on purpose
+  are in `ImageMap_InitGL`, called from `hwrender.dll`. The `SaveObjectCopy` one is in `gcore.dll` `TxtrIMapClip`, with the same
+  `hwrender.dll` calls further up. Its steps, repeated with the fix on the same object, ran clean in the one try.
+- Not this: `python27.dll+0xae5da`, which has no drawing code in its stack and is still unsolved.
+- These did not refresh the picture: `Redraw`, `RedrawNow`, `Refresh`, `RefreshNow`, a frame change, another view layout.
+- **The ring loads by command** once the Command Port is on: `RemoveMaster LW_MCP_Ring4`, `AddPlugins <file>`,
+  `ActivateMasterUnique LW_MCP_Ring4`. Without the first, a listener left from an earlier session can block the file
+  ("could not be added").
+
+## Pictures of Image and NormalMap nodes
+
+Jan 1 2027. `lw_set_node_input` already set a single picture on a NormalMap node. New:
+
+- **Tile sets** read and set as `rock_Normal.<UDIM>.png`, on both nodes. The first tile found goes in the graph.
+- **A normal map is marked linear** (`Color_Space_RGB 0 0`) and loaded with the graph, as `LoadClip` would give it the color
+  space for files first. Another picture keeps the linear mark of the one it replaces.
+- LightWave answers a request for one tile with the loaded set. The tool then puts the old picture back and says so.

@@ -57,6 +57,7 @@ import lw_mcp_config  # noqa: E402 - shared ports/exchange folder, see .env.exam
 
 RESPONSE_PATH = lw_mcp_config.exchange_path("_mcp_response.json")
 DEBUG_LOG_PATH = lw_mcp_config.exchange_path("_mcp_ring_debug.log")
+GRAPH_REQUEST_PATH = lw_mcp_config.exchange_path("_mcp_graph_request.json")
 RENDER_STATUS_PATH = lw_mcp_config.exchange_path("_mcp_render_status.json")
 
 TOPIC = "MCP"
@@ -2894,6 +2895,10 @@ def _get_current_time():
 
 
 def _handle_query(text):
+    _write_response(_answer(text))
+
+
+def _answer(text):
     parts = text.split(None, 1)
     command = parts[0] if parts else "ping"
     arg = parts[1].strip() if len(parts) > 1 else ""
@@ -2901,6 +2906,8 @@ def _handle_query(text):
     try:
         if command == "ping":
             payload = {"result": "pong"}
+        elif command == "graph_ready":
+            payload = {"result": True}      # LW_MCP_Graph is loaded with this file
         elif command == "get_scene_info":
             payload = {"result": _get_scene_info()}
         elif command == "introspect":
@@ -3056,8 +3063,53 @@ def _handle_query(text):
             payload = {"error": "unknown command: %s" % command}
     except Exception as exc:  # noqa: BLE001
         payload = {"error": str(exc)}
+    return payload
 
-    _write_response(payload)
+
+# Commands that load a node graph. They run in the generic plug-in below, not in the ring.
+_GRAPH_COMMANDS = ("add_node", "connect_nodes", "disconnect_nodes", "remove_node",
+                   "move_node", "set_node_input", "import_node_graph")
+
+
+def _announce_change(surf_name):
+    """Tell LightWave a surface changed, by setting its Sidedness to what it is.
+    Loading a graph frees the surface's pictures without saying so, and a textured
+    viewport goes on drawing them: a wrong picture at first, a crash soon after
+    (PLAN.md "Crashes after loading a node graph"). Never call this from the ring:
+    setFlt, which announces the same way, crashed Layout from there."""
+    kind, surf, error = _graph_owner(surf_name)
+    if error is None and kind == "surface":
+        sf = lwsdk.LWSurfaceFuncs()
+        sf.setInt(surf, lwsdk.SURF_SIDE, sf.getInt(surf, lwsdk.SURF_SIDE))
+
+
+def _change_graph():
+    """Run the command server.py left in GRAPH_REQUEST_PATH and announce the change
+    before anything can redraw."""
+    try:
+        with open(GRAPH_REQUEST_PATH) as f:
+            request = json.load(f)
+        os.remove(GRAPH_REQUEST_PATH)
+        command, arg = str(request["command"]), request["arg"]
+        if not isinstance(arg, str):        # LightWave's Python 2 reads it as unicode
+            arg = arg.encode("utf-8")
+        if command not in _GRAPH_COMMANDS:
+            return {"error": "not a graph command: %s" % command}
+        try:
+            return _answer(command + " " + arg)
+        finally:
+            _announce_change(arg.split("|")[0] or "CONNECTOR")
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)}
+
+
+class mcp_graph_generic(lwsdk.IGeneric):
+    def __init__(self, context):
+        super(mcp_graph_generic, self).__init__()
+
+    def process(self, ga):
+        _write_response(_change_graph())
+        return lwsdk.AFUNC_OK
 
 
 class mcp_ring_master_v4(lwsdk.IMaster):
@@ -3113,4 +3165,7 @@ ServerTagInfo = [
 
 ServerRecord = {
     lwsdk.MasterFactory("LW_MCP_Ring4", mcp_ring_master_v4): ServerTagInfo,
+    lwsdk.GenericFactory("LW_MCP_Graph", mcp_graph_generic): [
+        ("LW MCP Graph (used by server.py)", lwsdk.SRVTAG_USERNAME | lwsdk.LANGID_USENGLISH),
+    ],
 }

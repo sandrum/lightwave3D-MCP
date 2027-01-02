@@ -406,15 +406,14 @@ Tools it needs, in order:
       folder (PLAN.md "Model catalog"). Not yet: whole models put together by a scene file.
 - [x] **Material from texture maps**: `lw_find_texture_maps` and `lw_set_texture_maps` (PLAN.md "Material
       from texture maps"). Not yet: height as displacement, tiles named u1_v1.
-- [ ] **NormalMap picture**: `lw_get_node_values` reads a NormalMap node, but its picture can only be
-      set through the graph's text.
+- [x] **NormalMap picture**: `lw_set_node_input` sets it, marked linear, and reads and sets tile sets
+      (PLAN.md "Pictures of Image and NormalMap nodes").
 - [ ] **Place by view**: put an object at a spot in the camera's picture, at a given distance or
       standing on the ground, and fit the camera around chosen items over a frame range.
 - [ ] **Soft hair and cloth**: the recipes in PLAN.md as a tool for any strands and any body.
 
-Seen once on Jan 1 2027, cause unknown: Layout crashed in `SaveObjectCopy` (`lw_export_object`) right
-after NormalMap nodes were added to two surfaces of a 62 MB object. Look into it first, as the
-snapshot tools save objects the same way.
+The crash in `SaveObjectCopy` of Jan 1 2027 came from the node changes before it and is fixed (PLAN.md
+"Crashes after loading a node graph").
 
 Start with a small trial: an image with one to three objects, clear lighting and no posed
 character. What it turns out to lack decides the order of the rest.
@@ -435,4 +434,4 @@ cannot be animated. Modeler stays paused.
 "Goal: rebuild a picture from your own models" is on hold since Jan 1 2027. A first try posed a
 rigged mech from a picture, camera included; the solver is not a tool yet.
 
-Next: **NormalMap picture** (in that list, but useful by itself), then the `SaveObjectCopy` crash.
+Next: see whether the crash after an undo of a surface or node edit (PLAN.md "Undo and Redo") had the same cause.

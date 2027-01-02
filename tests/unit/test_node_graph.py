@@ -8,6 +8,8 @@ into the scene. The fixture is a real graph LightWave saved: Surface, Input,
 Standard (1) and Principled BSDF (1), with the Principled wired into
 Surface.Material.
 """
+import json
+
 import pytest
 
 NODES = ["Surface", "Input", "Standard (1)", "Principled BSDF (1)"]
@@ -129,3 +131,39 @@ def test_input_envelope_matching(ring):
     # "Specular" must not pick up "Specular Tint"'s envelope.
     assert ring._input_envelope(channels, "Specular") == {}
     assert ring._input_envelope(channels, "Metallic") == {}
+
+# --- the graph plug-in ------------------------------------------------------
+
+@pytest.fixture
+def run_graph(ring, fake_lwsdk_scene, monkeypatch, tmp_path, template_graph):
+    """Leave a request as server.py does, run the plug-in, and read its answer."""
+    fake_lwsdk_scene.add_surface("Paint", template_graph)
+    monkeypatch.setattr(ring, "RESPONSE_PATH", str(tmp_path / "answer.json"))
+    monkeypatch.setattr(ring, "GRAPH_REQUEST_PATH", str(tmp_path / "request.json"))
+
+    def run(command, arg):
+        (tmp_path / "request.json").write_text(json.dumps({"command": command, "arg": arg}))
+        ring.mcp_graph_generic(None).process(None)
+        return json.loads((tmp_path / "answer.json").read_text())
+    return run
+
+
+def test_a_changed_graph_is_announced_after_it_is_loaded(run_graph, fake_lwsdk_scene, tmp_path):
+    """Without this a textured viewport draws freed pictures and Layout crashes."""
+    answer = run_graph("move_node", "Paint|Principled BSDF (1)|7|8")
+    assert answer["result"]["coordinates"] == [7, 8]
+    paint = fake_lwsdk_scene._surfaces["Paint"]
+    assert paint.loads == 1 and paint.announced == [("Sidedness", paint.side, 1)]
+    assert not (tmp_path / "request.json").exists()
+
+
+def test_the_graph_plug_in_runs_graph_commands_only(run_graph, fake_lwsdk_scene):
+    assert "not a graph command" in run_graph("remove_image", "a.png")["error"]
+    assert "surface not found" in run_graph("move_node", "Nobody|x|0|0")["result"]["error"]
+    assert fake_lwsdk_scene._surfaces["Paint"].announced == []
+
+
+def test_server_and_plug_in_agree_on_the_graph_commands(ring, server):
+    assert set(ring._GRAPH_COMMANDS) == set(server._RING_WRITE_COMMANDS)
+    names = [name for name, _ in ring.ServerRecord]
+    assert sorted(names) == ["LW_MCP_Graph", "LW_MCP_Ring4"]

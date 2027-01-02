@@ -7,6 +7,7 @@ import math
 import re
 
 SIZES = {"vparam": 1, "vparam3": 3}
+TILES = "<UDIM>"        # stands for the tile number in the file name of a tile set
 _KEY_PARTS = (("position", "Position", 1), ("color", "Color", 3), ("alpha", "Alpha", 1))
 
 
@@ -77,14 +78,24 @@ def _variant(lines, first, last):
 
 
 def _picture(lines, first, last):
-    """The file of an Image block; "" without one, None if it isn't a still."""
+    """The file of an Image block, with TILES for the number of a tile set; "" without
+    one, None if it is neither a still nor a tile set."""
     clip = _child(lines, first, last, "{ Clip")
     if not clip:
         return ""
     still = _child(lines, clip[0], clip[1], "{ Still")
-    if not still:
-        return None
-    return lines[still[0] + 1].strip().strip('"')
+    if still:
+        return lines[still[0] + 1].strip().strip('"')
+    tiled = _child(lines, clip[0], clip[1], "{ UDIM")
+    path = lines[tiled[0] + 1].strip().strip('"') if tiled else ""
+    named = re.sub(r"\d{4}(?=\.[^./\\]+$)", TILES, path)
+    return named if named != path else None
+
+
+def marked_linear(lines, found):
+    """Whether the picture of an image value is marked as linear color."""
+    first, last = found["block"]
+    return any(row.strip() == "Color_Space_RGB 0 0" for row in lines[first:last])
 
 
 def _gradient_keys(lines, first, last):
@@ -180,9 +191,10 @@ def _wrapped(pad, header, parts):
             pad + "    }", pad + "  }", pad + "}"]
 
 
-def with_value(lines, found, value):
+def with_value(lines, found, value, linear=False, tile=1001):
     """The lines with one value replaced. `value` fits the type: a list of
-    numbers for a vparam, a number, a text, a path, or a list of gradient keys."""
+    numbers for a vparam, a number, a text, a path, or a list of gradient keys. For a
+    picture, `linear` marks its color space and `tile` is the first of a tile set."""
     kind = found["type"]
     if kind in SIZES:
         return with_numbers(lines, found, value)
@@ -196,8 +208,16 @@ def with_value(lines, found, value):
     elif kind == "image":
         out = [pad + "{ Image"]
         if value:
-            out += [pad + "  { Clip", pad + "    { Still",
-                    pad + '      "%s"' % value.replace("\\", "/"), pad + "    }", pad + "  }"]
+            tiled = TILES in value
+            path = value.replace("\\", "/").replace(TILES, str(tile))
+            out += [pad + "  { Clip", pad + "    { %s" % ("UDIM" if tiled else "Still"),
+                    pad + '      "%s"' % path]
+            out += [pad + "      10"] if tiled else []
+            out.append(pad + "    }")
+            if tiled or linear:
+                out += [pad + "    Times 0 0.033333335 30 0 0", pad + "    Flags 80"]
+            out += [pad + "    Color_Space_RGB 0 0"] if linear else []
+            out.append(pad + "  }")
         out.append(pad + "}")
     else:
         out = [pad + "{ Keys"]

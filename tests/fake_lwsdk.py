@@ -25,8 +25,17 @@ class IMaster(object):
         pass
 
 
+class IGeneric(object):
+    def __init__(self, *args, **kwargs):
+        pass
+
+
 def MasterFactory(name, cls):
     return (name, cls)
+
+
+GenericFactory = MasterFactory
+AFUNC_OK, SURF_SIDE = 0, "Sidedness"
 
 
 SRVTAG_USERNAME = 1
@@ -70,6 +79,8 @@ class Surface(object):
         self.envelopes = {}      # {node_name: {channel_name: [(time, value, shape), ...]}}
         # keys are kept sorted by time; a key's ID is its index
         self.loads = 0           # how many times a graph was loaded into it
+        self.side = 3
+        self.announced = []      # (setting, value, loads so far) of every setInt
 
 
 _surfaces = {}
@@ -132,6 +143,13 @@ class LWSurfaceFuncs(object):
 
     def getNodeEditor(self, surf):
         return _surfaces[surf]
+
+    def getInt(self, surf, setting):
+        return _surfaces[surf].side
+
+    def setInt(self, surf, setting, value):
+        _surfaces[surf].announced.append((setting, value, _surfaces[surf].loads))
+        return 1
 
     def chanGrp(self, surf):
         return ("top", surf)

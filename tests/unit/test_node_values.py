@@ -127,11 +127,73 @@ def test_values_the_plugin_gave_are_left_alone(server, box, fake_query):
 @pytest.mark.parametrize("node, name, value, held", [
     (CRUMPLE, "Small Scale", 0.4, [0.4]), (CRUMPLE, "FgColor", [1, 0, 0], [1, 0, 0]),
     (CRUMPLE, "Blending", 2, 2), (CRUMPLE, "ReferenceObject", "Null", "Null"),
-    (NORMAL, "Image", "C:\\pics\\a.png", "C:/pics/a.png"), (NORMAL, "Image", "", "")])
+    (NORMAL, "Image", "", "")])
 def test_setting_reports_what_is_held(server, box, node, name, value, held):
     result = reply(server.lw_set_node_input(node, name, value))["result"]
     assert result["value"] == held and result["set"] is True
-    assert box.images == ([value] if name == "Image" and value else [])
+    assert box.images == []     # a normal map is loaded with the graph, as linear
+
+
+# --- Pictures -----------------------------------------------------------------------
+
+@pytest.fixture
+def pictures(tmp_path):
+    for name in ("rock_Normal.1001.png", "rock_Normal.1003.png", "rock_Normal.1002.jpg", "one.png"):
+        (tmp_path / name).write_bytes(b"x")
+    return str(tmp_path).replace("\\", "/") + "/"
+
+
+def block(lines, node=NORMAL):
+    a, b = nodevalues.find(lines, node, "Image")["block"]
+    return [line.strip() for line in lines[a:b + 1]]
+
+
+def test_a_tile_set_is_set_and_read_as_udim(server, box, pictures):
+    path = pictures + "rock_Normal.<UDIM>.png"
+    result = reply(server.lw_set_node_input(NORMAL, "Image", path))["result"]
+    assert (result["value"], result["tiles"]) == (path, [1001, 1003])
+    assert block(box.lines)[:6] == ["{ Image", "{ Clip", "{ UDIM", '"%srock_Normal.1001.png"' % pictures,
+                                    "10", "}"]
+    inputs = {i["name"]: i for i in reply(server.lw_get_node_values(NORMAL))["result"]["inputs"]}
+    assert (inputs["Image"]["type"], inputs["Image"]["value"]) == ("image", path)
+
+
+def test_a_normal_map_is_marked_linear(server, box, pictures):
+    answer = reply(server.lw_set_node_input(NORMAL, "Image", pictures + "one.png"))["result"]
+    assert "Color_Space_RGB 0 0" in block(box.lines) and "warning" not in answer
+
+
+@pytest.mark.parametrize("slot, warned", [("sRGB", True), ("Linear", False)])
+def test_a_color_space_lightwave_kept_is_told(server, box, pictures, fake_query, slot, warned):
+    fake_query.replies["get_color_space"] = {"result": {"slots": dict.fromkeys(
+        ("8bit_files", "float_files", "palette_files"), slot)}}
+    box.spoil = lambda text: text.replace("Color_Space_RGB 0 0", "")
+    answer = reply(server.lw_set_node_input(NORMAL, "Image", pictures + "one.png"))["result"]
+    assert ("keeps its color space" in answer.get("warning", "")) is warned
+
+
+def test_other_pictures_keep_the_mark_of_the_one_before(box):
+    found = nodevalues.find(box.lines, NORMAL, "Image")
+    plain = nodevalues.with_value(box.lines, found, "C:/a.png")
+    assert not nodevalues.marked_linear(plain, nodevalues.find(plain, NORMAL, "Image"))
+    linear = nodevalues.with_value(box.lines, found, "C:/a.png", linear=True)
+    assert nodevalues.marked_linear(linear, nodevalues.find(linear, NORMAL, "Image"))
+
+
+@pytest.mark.parametrize("name, words", [
+    ("none.<UDIM>.png", "no tiles found"), ("gone/rock.<UDIM>.png", "no tiles found"),
+    ("none.png", "does not exist")])
+def test_missing_pictures_load_nothing(server, box, pictures, name, words):
+    assert words in reply(server.lw_set_node_input(NORMAL, "Image", pictures + name))["error"]
+    assert box.loads == 0
+
+
+def test_a_picture_lightwave_swaps_for_a_loaded_one_is_put_back(server, box, pictures):
+    before = list(box.lines)
+    box.spoil = lambda text: text.replace("one.png", "rock_Normal.1001.png")
+    answer = reply(server.lw_set_node_input(NORMAL, "Image", pictures + "one.png"))
+    assert "Not changed" in answer["error"] and "lw_remove_image" in answer["error"]
+    assert answer["read"].endswith("rock_Normal.1001.png") and box.lines == before
 
 
 def test_gradient_keys_are_sorted_and_named(server, box):

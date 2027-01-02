@@ -291,11 +291,70 @@ def test_an_answer_within_the_same_clock_tick_is_seen(server, fake_layout, monke
 
 def test_node_changes_keep_their_slower_pace(server, monkeypatch, tmp_path):
     monkeypatch.setattr(server, "RESPONSE_PATH", str(tmp_path / "never.json"))
-    monkeypatch.setattr(server, "_layout", lambda: type("L", (), {"Ring": staticmethod(lambda *a: None)}))
+    monkeypatch.setattr(server, "GRAPH_REQUEST_PATH", str(tmp_path / "request.json"))
+    quiet = {"Ring": staticmethod(lambda *a: None), "_send_command": staticmethod(lambda *a: None)}
+    monkeypatch.setattr(server, "_layout", lambda: type("L", (), quiet))
     monkeypatch.setitem(server._undo_hazard, "ring_write", False)
     monkeypatch.setitem(server._last_command, "at", None)
+    ask = server._ask_ring
+    monkeypatch.setattr(server, "_ask_ring", lambda *a, **k: {"result": True})     # graph_ready
     for command, pace in (("ping", 0.005), ("import_node_graph", 0.1)):
         pauses = []
         monkeypatch.setattr(server.time, "sleep", pauses.append)
-        server._ask_ring(command, timeout=0.01)
+        ask(command, timeout=0.01)
         assert set(pauses) == {pace}
+
+
+@pytest.fixture
+def layout_with_ring(server, monkeypatch, tmp_path):
+    """A Layout whose ring and graph plug-in answer through the real files."""
+    class Layout(object):
+        ready, asked, sent, works = {"result": True}, [], [], True
+
+        def answer(self, payload):
+            new = tmp_path / "answer.tmp"
+            new.write_text(json.dumps(payload))
+            os.replace(new, tmp_path / "answer.json")
+
+        def Ring(self, topic, command):
+            self.asked.append(command)
+            if self.ready is not None:
+                self.answer(self.ready)
+
+        def _send_command(self, command, args):
+            self.sent.append((command, args))
+            if self.works:
+                with open(server.GRAPH_REQUEST_PATH, encoding="utf-8") as handle:
+                    self.answer({"result": json.load(handle)})
+    layout = Layout()
+    layout.asked, layout.sent = [], []
+    monkeypatch.setattr(server, "RESPONSE_PATH", str(tmp_path / "answer.json"))
+    monkeypatch.setattr(server, "GRAPH_REQUEST_PATH", str(tmp_path / "request.json"))
+    monkeypatch.setattr(server, "_layout", lambda: layout)
+    monkeypatch.setitem(server._undo_hazard, "ring_write", False)
+    return layout
+
+
+def test_graph_changes_go_to_the_plug_in_that_announces_them(server, layout_with_ring):
+    arg = "Lack \u00e9|Image (1)|10|20"
+    assert server._ask_ring("move_node", arg) == {"result": {"command": "move_node", "arg": arg}}
+    assert layout_with_ring.asked == ["graph_ready"]
+    assert layout_with_ring.sent == [("Generic_LW_MCP_Graph", [])]
+    assert server._undo_hazard["ring_write"] is True
+
+
+@pytest.mark.parametrize("ready, words", [
+    ({"error": "unknown command: graph_ready"}, "older lw_mcp_ring.py"), (None, "loaded AND activated")])
+def test_nothing_is_sent_without_that_plug_in(server, layout_with_ring, monkeypatch, ready, words):
+    """Layout opens an Error window at a command it doesn't know."""
+    layout_with_ring.ready = ready
+    clock = iter(range(1000))
+    monkeypatch.setattr(server.time, "time", lambda: next(clock))
+    assert words in server._ask_ring("import_node_graph", "s|f|ascii")["error"]
+    assert layout_with_ring.sent == [] and server._undo_hazard["ring_write"] is False
+
+
+def test_a_request_nobody_took_is_removed(server, layout_with_ring):
+    layout_with_ring.works = False
+    assert "did not finish" in server._ask_ring("add_node", "s|Scalar|0|0", timeout=0.05)["error"]
+    assert not os.path.exists(server.GRAPH_REQUEST_PATH)
