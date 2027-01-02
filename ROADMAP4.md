@@ -404,9 +404,8 @@ Tools it needs, in order:
       outlines, same size, with numbers (PLAN.md "Comparing with a picture").
 - [x] **Model catalog**: `lw_catalog_objects`, `lw_find_in_catalog` and `lw_note_in_catalog`, for a
       folder (PLAN.md "Model catalog"). Not yet: whole models put together by a scene file.
-- [ ] **Material from texture maps**: from a folder or a list of maps, with naming the caller can
-      set, several UV tiles, and a choice of shader node. Color, roughness, metallic, normal and
-      opacity. It must say which maps it used, left out (all black) or could not find.
+- [x] **Material from texture maps**: `lw_find_texture_maps` and `lw_set_texture_maps` (PLAN.md "Material
+      from texture maps"). Not yet: height as displacement, tiles named u1_v1.
 - [ ] **NormalMap picture**: `lw_get_node_values` reads a NormalMap node, but its picture can only be
       set through the graph's text.
 - [ ] **Place by view**: put an object at a spot in the camera's picture, at a given distance or
@@ -436,4 +435,4 @@ cannot be animated. Modeler stays paused.
 "Goal: rebuild a picture from your own models" is on hold since Jan 1 2027. A first try posed a
 rigged mech from a picture, camera included; the solver is not a tool yet.
 
-Next: **Material from texture maps** (in that list, but useful by itself).
+Next: **NormalMap picture** (in that list, but useful by itself), then the `SaveObjectCopy` crash.

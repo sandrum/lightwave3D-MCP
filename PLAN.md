@@ -6396,3 +6396,35 @@ numbers mean was measured by rendering a small scene with `lwsn` once per settin
   surface with two sources and a rising ring. What each kind looks like was checked in `lwsn` renders.
 - **Not understood yet:** a target to face (`TargetItem`: an id, and a name, both did nothing), the spline kind (a
   curve object and a null with child nulls both gave nothing, though a sample scene uses one), particles.
+
+## Material from texture maps
+
+Jan 1 2027. `lw_find_texture_maps` reads the file names of a folder, `lw_set_texture_maps` turns them into a
+surface's node graph in one load. `lw_mcp_maps.py` has the names, the graph and the blank check. The wiring is
+the one found in a real project: color times occlusion, `Luma` of roughness and metallic, a NormalMap node, `Bump` of
+height. Checked against it: a copy of that object without its nodes got the tool's material and rendered the
+same in every pixel (480 x 360, with the surface option below equal).
+
+| In the graph's text | Meaning |
+|---|---|
+| `{ Clip { UDIM "<path>.1001.png" 10 } }` | every tile as one picture, 10 tiles in a row; one file is `{ Still "<path>" }` |
+| `Color_Space_RGB 0 <n>` after `Flags` | the picture's own color space: 0 linear, 1 sRGB. Without it the setting for files counts. |
+| `InvertY 1` of a NormalMap | for a DirectX map. Green up (OpenGL) is right as it is. |
+| `InvertColor 1` of an Image | gloss to roughness, opacity to `Clip` or `Transparency` |
+
+- **`Clip` of the Surface node cuts away what is white**, from 0.5 up. Where a tile has no picture nothing is cut.
+  Other maps are black there, which the tool warns of.
+- **The Multiply node is stored as `Vec Mul`.** Sent as `Multiply` it hung Layout at "Plug-in Missing", as noted under light nodes
+  already. `_TYPES` in the module holds all types it can send, and a test compares them with `_NODE_TYPES`.
+- **A picture that is loaded already is not loaded again**: the color space it has stays, and a tile set is used for
+  a request of one tile. The reverse works. Maps are marked linear, which changes nothing while all
+  color spaces are Linear. A color map keeps the setting for files.
+- **Glossy Reflections** is a surface option outside the node graph. It is off in LWO2 objects, and in surfaces LightWave
+  converted from them. Then a perfect material reflects nothing without radiosity. No command for it was
+  found, so the tool reads it from the object file and says so.
+- **Blank maps** (metallic or emissive black, occlusion or opacity white, height or normal even) are left out. Windows
+  reads every pixel in full size: 15 pictures of 2048 x 2048 and the material took 3 s. Formats it can't read, such as EXR, count as not blank.
+- **The UV map** is the one the surface's points are in. Of 219 surfaces with a choice in real objects the
+  first guess was the map in use for 213. The other 6 were in two maps, and there the tool asks.
+- The order of wires in the text is LightWave's own, so `_load_node_graph` now compares them without order.
+- Not tried: EXR and 16-bit maps, tiles beyond 1010, tiles named u1_v1, height as displacement.

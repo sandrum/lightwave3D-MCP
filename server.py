@@ -65,6 +65,7 @@ import lw_mcp_config  # shared ports/exchange folder - see .env.example
 import lw_mcp_fx  # FX settings and windows
 import lw_mcp_instances  # the built-in instancer's settings
 import lw_mcp_lwo  # reading object files for lw_get_bounds
+import lw_mcp_maps  # texture map names and the material made of them
 import lw_mcp_nodevalues  # values of simple nodes in a saved graph
 import lw_mcp_projection  # the picture in a light's node graph
 import lw_mcp_scenefile  # items in a scene file, for lw_load_from_scene
@@ -9139,8 +9140,7 @@ def _load_node_graph(surface, after):
     lines = text.split("\n")
 
     def outline(graph):
-        wires = graph[graph.index("{ Connections"):] if "{ Connections" in graph else []
-        return sum(line.strip() == "{ Envelope" for line in graph), [w.strip() for w in wires if w.strip()]
+        return sum(line.strip() == "{ Envelope" for line in graph), lw_mcp_maps.wires_of(graph)
 
     if outline(lines) != outline(after):
         return None, ("loaded, but the graph's envelope count or wiring is not what was sent; "
@@ -10435,6 +10435,294 @@ def lw_set_node_input(node: str, input_name: str, value: Union[float, str, list]
         if simple is not None:
             return json.dumps(simple)
     return json.dumps(reply)
+
+
+# --- Material from texture maps (PLAN.md "Material from texture maps") ---
+
+def _surface_files(surface):
+    """(paths of the scene's object files with this surface, None) or (None, error)"""
+    listed = json.loads(lw_list_surfaces())
+    if "error" in listed:
+        return None, listed["error"]
+    scene = (_query("get_scene_info").get("result") or {}).get("filename") or ""
+    content = _content_directory()
+    found = []
+    for row in listed["result"]["objects"]:
+        if surface in (row.get("surfaces") or []):
+            path = lw_mcp_scenefile.find(row["file"], scene, content)
+            if path and path not in found:
+                found.append(path)
+    return found, None
+
+
+def _uv_map(surface, files, wanted):
+    """The UV map to use, or ValueError with what there is to choose from."""
+    every, used = [], []
+    for path in files:
+        names, best = lw_mcp_lwo.uv_maps(_read_bytes(path), surface)
+        every += [name for name in names if name not in every]
+        used += [name for name in best if name not in used]
+    if wanted is not None:
+        if files and wanted not in every:
+            raise ValueError("the object has no UV map called %s; it has: %s"
+                             % (wanted, ", ".join(every) or "none"))
+        return wanted
+    if not files:
+        raise ValueError("no saved object file has the surface %s, so its UV map can't be looked "
+                         "up; name it with uv" % surface)
+    if len(used) == 1:
+        return used[0]
+    if not every:
+        raise ValueError("the object has no UV map, which texture maps need; make one in Modeler")
+    raise ValueError("%s; name the one to use with uv"
+                     % ("the surface is in several UV maps: %s" % ", ".join(used) if used else
+                        "the surface is in none of the object's UV maps: %s" % ", ".join(every)))
+
+
+def _pick_set(found, folder, material, surface):
+    """The set of maps to use, by name or because only one fits the surface."""
+    def flat(name):
+        return re.sub(r"[^a-z0-9]", "", name.lower())
+    names = ", ".join(one["name"] or "(no name)" for one in found)
+    if not found:
+        raise ValueError("no file in %s has a name that ends like a texture map (BaseColor, "
+                         "Roughness, Normal...); give the files as {map: path} or say how the "
+                         "names end with naming" % folder)
+    if material is not None:
+        fits = [one for one in found if flat(one["name"]) == flat(material)]
+        fits = fits or [one for one in found if flat(one["name"]).endswith(flat(material))]
+        fits = fits or [one for one in found if flat(material) in flat(one["name"])]
+        if len(fits) != 1:
+            raise ValueError("%s maps here fit the name %s; there are: %s"
+                             % ("several" if fits else "no", material, names))
+        return fits[0]
+    if len(found) == 1:
+        return found[0]
+    fits = [one for one in found if flat(surface) and flat(one["name"]).endswith(flat(surface))]
+    if len(fits) != 1:
+        raise ValueError("the folder has maps of several materials, name one with material: %s"
+                         % names)
+    return fits[0]
+
+
+def _texture_sets(folder, naming):
+    if not isinstance(folder, str) or not _is_abs_path(folder) or not os.path.isdir(folder):
+        raise ValueError("there is no folder %s (give an absolute path)" % folder)
+    return lw_mcp_maps.sets([os.path.join(folder, name).replace("\\", "/")
+                             for name in os.listdir(folder)
+                             if os.path.isfile(os.path.join(folder, name))], naming)
+
+
+@mcp.tool()
+def lw_find_texture_maps(folder: str, naming: dict = None) -> str:
+    """Which texture maps are in a folder, by how their file names end: BaseColor, Roughness,
+    Normal_OpenGL, AO... with or without a size (4K) and a tile number (.1001). Reads the
+    names only and changes nothing. Returns the `sets`, one for each material, with `maps`
+    {map: file and tiles}, and `not_recognised` pictures. `also` lists files that are a second
+    one of the same map; they are not used.
+
+    Maps: color, ao, roughness, gloss, metallic, specular, orm (occlusion, roughness and
+    metallic packed in red, green and blue), normal, height, opacity, emissive. `naming` adds
+    endings of your own: {"color": ["Farbe"], "roughness": ["rau"]}. Put a material on a
+    surface with lw_set_texture_maps."""
+    if not _host_is_local():
+        return json.dumps({"error": "this reads a folder of the machine LightWave runs on, which "
+                                    "must be this one"})
+    try:
+        found, other = _texture_sets(folder, naming)
+    except (ValueError, OSError) as exc:
+        return json.dumps({"error": str(exc)})
+    for one in found:
+        one["also"] = [os.path.basename(path) for path in one["also"]]
+        if not one["also"]:
+            del one["also"]
+        for entry in one["maps"].values():
+            entry["file"] = os.path.basename(entry["file"])
+            if entry["green"] is None:
+                del entry["green"]
+            if not entry["tiles"]:
+                del entry["tiles"]
+    return json.dumps({"result": {"folder": folder, "sets": found,
+                                  "not_recognised": [os.path.basename(p) for p in other]}})
+
+
+@mcp.tool()
+def lw_set_texture_maps(surface: str, maps: Union[str, dict], material: str = None,
+                        uv: str = None, shader: str = "Principled BSDF", leave_out: list = None,
+                        opacity: str = "clip", normal_green: str = None, bump: float = 1.0,
+                        repeat: bool = True, naming: dict = None, replace: bool = False) -> str:
+    """Build a surface's material from texture maps: one picture node for each map, wired to
+    the shader, in one step.
+
+    `maps` is a folder (see lw_find_texture_maps for what is recognised) or {map: file}, e.g.
+    {"color": "C:/tex/a.png", "roughness": "C:/tex/b.png"}. When a folder has several
+    materials, the one named like the surface is taken; otherwise name it with `material`.
+    Tiles (UDIM, .1001 .1002) are loaded as one picture. `uv` is the object's UV map, needed
+    only when the surface is in several. `leave_out` names maps not to use.
+
+    `shader` is Principled BSDF (the one made for such maps) or Standard. Color is multiplied
+    by ao. `opacity` "clip" cuts the surface away where the map is black; "transparency" makes
+    it see-through by degrees. `normal_green` "up" (OpenGL) or "down" (DirectX) is read from
+    the file name if it says so, and taken as up if not: when bumps look like dents, set
+    "down". `bump` is the strength of a height map. `repeat` False shows the picture once.
+
+    Maps that are blank all over are left out. The result says what every map feeds, what was
+    not used and why, and `warnings`. A surface that already has texture nodes is refused
+    unless `replace` is True: the old nodes are gone then. Inputs without a map keep their
+    values. Not saved until lw_save_object; close and reopen an open Surface Editor to see it.
+    Look at the result with lw_snapshot."""
+    def fail(message, **more):
+        return json.dumps(dict({"error": message}, **more))
+
+    if not _host_is_local():
+        return fail("this exchanges files with LightWave, which must be on this machine")
+    if shader not in lw_mcp_maps.SHADERS:
+        return fail("shader must be %s" % " or ".join(lw_mcp_maps.SHADERS))
+    if opacity not in ("clip", "transparency"):
+        return fail("opacity must be clip or transparency")
+    if normal_green not in (None, "up", "down"):
+        return fail("normal_green must be up or down")
+    if not _is_number(bump) or not math.isfinite(bump):
+        return fail("bump must be a number")
+    for name in (surface, uv or ""):
+        if re.search(r'["\r\n]', name):
+            return fail("a name can't have quotes in it")
+    unused, warnings, chosen = {}, [], None
+    try:
+        if isinstance(maps, str):
+            found, _ = _texture_sets(maps, naming)
+            chosen = _pick_set(found, maps, material, surface)
+            entries = chosen["maps"]
+            if chosen["also"]:
+                warnings.append("a map was there twice; not used: %s"
+                                % ", ".join(os.path.basename(path) for path in chosen["also"]))
+        elif isinstance(maps, dict) and maps:
+            entries, names = {}, lw_mcp_maps.table(naming)
+            for kind, path in maps.items():
+                if kind not in lw_mcp_maps.KINDS:
+                    return fail("there is no map called %s; known: %s"
+                                % (kind, ", ".join(lw_mcp_maps.KINDS)))
+                if not isinstance(path, str) or not _is_abs_path(path) or not os.path.isfile(path):
+                    return fail("the %s map must be the absolute path of a file: %s" % (kind, path))
+                path = path.replace("\\", "/")
+                entries[kind] = {"file": path, "tiles": lw_mcp_maps.tiles_beside(path),
+                                 "green": lw_mcp_maps.read_name(path, names)["green"]}
+        else:
+            return fail("maps must be a folder or {map: file}")
+        for kind in leave_out or []:
+            if kind not in lw_mcp_maps.KINDS:
+                return fail("leave_out: there is no map called %s" % kind)
+            if entries.pop(kind, None):
+                unused[kind] = "left out as asked"
+        files, why = _surface_files(surface)
+        if why:
+            return fail(why)
+        uv = _uv_map(surface, files, uv)
+        by_file = {kind: [entry["file"]] if not entry["tiles"] else
+                   [re.sub(r"1\d{3}(\.[^.]+)$", lambda m: str(tile) + m.group(1), entry["file"])
+                    for tile in entry["tiles"]] for kind, entry in entries.items()}
+        matt = shader == lw_mcp_maps.SHADERS[0] and any(
+            lw_mcp_lwo.glossy_reflections(_read_bytes(path), surface) is False for path in files)
+        looked = lw_mcp_maps.ranges([path for kind in lw_mcp_maps.CAN_BE_BLANK
+                                     for path in by_file.get(kind, [])])
+    except (ValueError, OSError, IndexError, struct.error) as exc:
+        return fail(str(exc))
+    blank = set()
+    for kind in list(entries):
+        if all(path in looked for path in by_file[kind]):
+            why = lw_mcp_maps.blank(kind, [looked[path] for path in by_file[kind]])
+            if why:
+                unused[kind] = why
+                blank.add(kind)
+                del entries[kind]
+    if not entries:
+        return fail("none of the maps would do anything - nothing was changed", not_used=unused)
+    if "normal" in entries:
+        if normal_green:
+            entries["normal"]["green"] = normal_green
+        elif entries["normal"]["green"] is None:
+            warnings.append("the normal map's name doesn't tell which way its green goes; taken as "
+                            "up (OpenGL). If bumps look like dents, use normal_green=\"down\"")
+    tiles = sorted({tile for entry in entries.values() for tile in entry["tiles"]})
+    for kind, entry in entries.items():
+        gone = [tile for tile in tiles if tile not in entry["tiles"]]
+        if gone and entry["tiles"]:
+            warnings.append("%s has no picture for tile %s, so %s there" % (
+                kind, ", ".join(map(str, gone)), "nothing is cut away"
+                if kind == "opacity" else "it is black"))
+    if matt:
+        warnings.append("Glossy Reflections was off when the object was last saved (an older "
+                        "object has it off), so metal and shine reflect nothing without radiosity. "
+                        "No command sets it: turn it on in the Surface Editor")
+    if len(files) > 1:
+        warnings.append("several objects have a surface called %s and the surface tools can't tell "
+                        "them apart; check which one changed" % surface)
+
+    text, why = _node_graph(surface, "export")
+    if text is None:
+        return fail(why)
+    before = text.split("\n")
+    wired = _surface_shader(before)
+    node = wired if wired and re.match(re.escape(shader) + r" \(\d+\)$", wired) else shader + " (1)"
+    try:
+        losing = lw_mcp_maps.other_nodes(before)
+        if losing and not replace:
+            return fail("the surface already has nodes that this would remove; pass replace=True "
+                        "to do it", nodes=losing)
+        nodes, wires, values, used, skipped = lw_mcp_maps.plan(
+            entries, uv, shader, node, opacity, bump, repeat)
+        unused.update(skipped)
+        if "metallic" in blank and "Metallic" not in [wire[1] for wire in wires] \
+                and shader == lw_mcp_maps.SHADERS[0]:
+            values["Metallic"] = 0.0
+        after = lw_mcp_maps.graph(before, shader, node, nodes, wires)
+    except (ValueError, StopIteration) as exc:
+        return fail("could not read the surface's nodes: %s" % exc)
+
+    def undo(message):
+        _, why = _node_graph(surface, "import", text)
+        return fail(message + (" - and the old material could not be put back: %s" % why if why
+                               else " - the old material was put back"))
+
+    lines, why = _load_node_graph(surface, after)
+    if why:
+        return undo(why)
+    try:
+        for name, value in values.items():
+            lines, why = _load_node_graph(surface, _with_envelopes(
+                lines, _find_node_input(lines, node, name), [], [value]))
+            if why:
+                return undo(why)
+    except (ValueError, StopIteration, IndexError) as exc:
+        return undo("could not set a value of the shader: %s" % exc)
+    now = lw_mcp_maps.held(lines)
+    linear = set((_query("get_color_space").get("result") or {}).get("slots", {}).get(slot)
+                 for slot in ("8bit_files", "float_files", "palette_files")) <= {"Linear"}
+    for kind, entry in entries.items():
+        if kind not in used:
+            continue
+        got = next((picture for picture in now.values()
+                    if _same_path(_full_path(picture["file"]), entry["file"])), None)
+        if got is None:
+            return undo("LightWave did not keep the %s picture" % kind)
+        if len(entry["tiles"]) > 1 and not got["tiled"]:
+            return undo("the %s picture is already loaded as a single one, so its other tiles would "
+                        "be missing; remove it with lw_remove_image first" % kind)
+        if kind not in ("color", "emissive") and not got["linear"] and not linear:
+            warnings.append("%s was loaded before, so it keeps its color space; set its RGB space to "
+                            "Linear in the Image Editor" % kind)
+    result = {"surface": surface, "shader": node, "uv": uv,
+              "maps": {kind: dict({"file": entries[kind]["file"], "feeds": feeds},
+                                  **({"tiles": entries[kind]["tiles"]} if entries[kind]["tiles"]
+                                     else {})) for kind, feeds in used.items()},
+              "not_used": unused}
+    if chosen:
+        result["material"] = chosen["name"]
+    if losing:
+        result["removed_nodes"] = losing
+    if warnings:
+        result["warnings"] = warnings
+    return json.dumps({"result": result})
 
 
 def _same_layer(a, b):

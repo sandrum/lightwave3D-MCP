@@ -52,6 +52,92 @@ def surface_names(data):
     return names
 
 
+def glossy_reflections(data, surface):
+    """Whether a surface's Glossy Reflections option is on, None if the file doesn't tell. An
+    LWO2 surface has none, and LightWave turns it off when it converts one."""
+    if surface not in surface_names(data):
+        return None
+    if data[8:12] == b"LWO2":
+        return False
+    for tag, body in chunks(data):
+        if tag == b"FORM" and body[:4] == b"SURF" and \
+                body[12:12 + struct.unpack_from(">I", body, 8)[0]].split(b"\0")[0] == \
+                surface.encode("utf-8", "surrogateescape"):
+            at = body.find(b"Glossy Reflections\0")
+            at = body.find(b"int\0", at) if at >= 0 else -1
+            return None if at < 0 else struct.unpack_from(">I", body, at + 4)[0] != 0
+    return None
+
+
+def _read_index(body, at):
+    """(a point or polygon number, where the next value starts)"""
+    if body[at] == 0xFF:
+        return struct.unpack_from(">I", body, at)[0] & 0xFFFFFF, at + 4
+    return struct.unpack_from(">H", body, at)[0], at + 2
+
+
+def _map_name(body):
+    """(name, where the values start) of a VMAP or VMAD chunk"""
+    end = body.index(b"\0", 6)
+    return body[6:end].decode("utf-8", "surrogateescape"), end + 1 + (end + 1) % 2
+
+
+def uv_maps(data, surface, sample=2000):
+    """(every UV map of the object, those the surface's points are in, best first). Looks at
+    the surface's first `sample` polygons of each layer, and only when there is a choice."""
+    layers, tags, names = [{"maps": [], "polygons": []}], [], []
+    for tag, body in chunks(data):
+        if tag == b"TAGS":
+            at = 0
+            while at < len(body):
+                end = body.index(b"\0", at)
+                tags.append(body[at:end].decode("utf-8", "surrogateescape"))
+                at = end + 1 + (end + 1 - at) % 2
+        elif tag == b"LAYR":
+            layers.append({"maps": [], "polygons": []})
+        elif tag == b"POLS":
+            layers[-1]["polygons"].append([body, b""])
+        elif tag == b"PTAG" and body[:4] == b"SURF" and layers[-1]["polygons"]:
+            layers[-1]["polygons"][-1][1] = body
+        elif tag in (b"VMAP", b"VMAD") and body[:4] == b"TXUV":
+            name = _map_name(body)[0]
+            layers[-1]["maps"].append((name, tag, body))
+            if name not in names:
+                names.append(name)
+    if len(names) < 2 or surface not in tags:
+        return names, list(names)
+    wanted, hits = tags.index(surface), {}
+    for layer in layers:
+        used = set()
+        for body, owners in layer["polygons"]:
+            picked, at = set(), 4
+            while at < len(owners) and len(picked) < sample:
+                polygon, at = _read_index(owners, at)
+                if struct.unpack_from(">H", owners, at)[0] == wanted:
+                    picked.add(polygon)
+                at += 2
+            at, polygon, last = 4, 0, max(picked, default=-1)
+            while at < len(body) and polygon <= last:
+                count, at = struct.unpack_from(">H", body, at)[0] & 0x3FF, at + 2
+                for _ in range(count):
+                    point, at = _read_index(body, at)
+                    if polygon in picked:
+                        used.add(point)
+                polygon += 1
+        for name, tag, body in layer["maps"]:
+            at, found = _map_name(body)[1], set()
+            while used and at < len(body):
+                point, at = _read_index(body, at)
+                if tag == b"VMAD":
+                    _, at = _read_index(body, at)
+                at += 8
+                if point in used:
+                    found.add(point)
+            hits.setdefault(name, 0)
+            hits[name] += len(found)
+    return names, sorted((n for n in names if hits.get(n)), key=lambda n: -hits[n])
+
+
 # A texture layer's picture in a binary node graph: a number in the scene's list.
 _PICTURE = re.compile(rb"IMAG\x00\x02(..)", re.S)
 

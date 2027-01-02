@@ -73,6 +73,7 @@ and why.
 - `lw_mcp_snapshot.py` — used by `server.py` for `lw_snapshot` and `lw_preview_animation`: finds LightWave's command line renderer, rewrites a scene copy for it and builds the preview page. Not a plug-in.
 - `lw_mcp_lwo.py` — used by `server.py` for `lw_get_bounds`: reads object files. Not a plug-in.
 - `lw_mcp_instances.py` — used by `server.py` for the instancer tools: reads, builds and changes the built-in instancer's block in a scene file. Not a plug-in.
+- `lw_mcp_maps.py` — used by `server.py` for the texture map tools: reads map names from file names, finds blank maps and builds the material's node graph. Not a plug-in.
 - `lw_mcp_nodevalues.py` — used by `server.py` for the values of simple nodes (Color, Image, Gradient, textures) in a saved node graph. Not a plug-in.
 - `lw_mcp_projection.py` — used by `server.py` for `lw_set_light_projection`: edits the picture in a light's node graph. Not a plug-in.
 - `lw_mcp_fx.py` — used by `server.py` for the FX tools: which number in a plug-in block is which setting. Not a plug-in.
