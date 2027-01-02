@@ -4,6 +4,8 @@ import math
 
 import pytest
 
+import lw_mcp_contact as contact
+import lw_mcp_lwo
 import lw_mcp_ring as ring
 import lw_mcp_view as view
 
@@ -82,14 +84,23 @@ def test_outlines_say_where_things_are():
 
 # --- the tools ---------------------------------------------------------------------
 
+def block(left, right, bottom, top, near=-1, far=1):
+    corners = [(x, y, z) for z in (near, far) for y in (bottom, top) for x in (left, right)]
+    return [[corners[n] for n in face] for face in (
+        (0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5))]
+
+
 class Scene(object):
     """A camera, a box, a null that carries the box, and the null "lone". Positions are in
     the parent, which is twice as big as the world."""
 
     def __init__(self):
         self.frame, self.calls, self.stuck, self.type = 0, [], False, "Perspective"
-        self.at = {"cam": [0, 1, -10], "box": [1, 0, 0], "root": [0, 0, 4], "lone": [0, 0, 2]}
+        self.at = {"cam": [0, 1, -10], "box": [1, 0, 0], "root": [0, 0, 4], "lone": [0, 0, 2],
+                   "stairs": [0, 0, 0]}
         self.keys = {name: [[0, None]] for name in self.at}
+        self.solids = {"box": block(-1, 1, 0, 1), "stairs": [
+            face for n in range(4) for face in block(-5, 5, 0, n + 1, 2 * n - 4, 2 * n - 2)]}
         self.drift = {}         # item: world metres per frame
         self.controllers = {}
 
@@ -105,7 +116,7 @@ class Scene(object):
         big = [[2 * v for v in axis] for axis in PLAIN]
         found = {"name": ref, "id": ref, "kind": "object", "world_position": self.world(ref),
                  "position": list(self.at[ref]), "axes": PLAIN, "parents": [], "parent_axes": PLAIN,
-                 "family": [[ref, 8 if ref == "box" else 0]]}
+                 "family": [[ref, 8 if ref in self.solids else 0]]}
         if ref == "box":
             found.update(parents=["root"], parent_axes=big)
         if ref == "root":
@@ -131,11 +142,13 @@ def scene(server, monkeypatch):
             return {"result": {"items": [{"id": "cam", "target": "lone"}]}}
         return {"result": {"selected": ["lone"]}}
 
-    def shapes(ids, frames, deadline, also=()):
+    def shapes(ids, frames, deadline, also=(), read=None):
         found, places = {}, {}
         for frame in frames:
             state.frame = frame
-            found[frame] = {part: [[c + w for c, w in zip(corner, state.world(part))] for corner in BOX]
+            faces = read is server.lw_mcp_lwo.faces
+            found[frame] = {part: server._moved(state.solids[part], state.world(part)) if faces else
+                            [[c + w for c, w in zip(corner, state.world(part))] for corner in BOX]
                             for part in ids}
             places[frame] = {item: state.placement(item) for item in also}
         return found, places, None
@@ -195,7 +208,7 @@ def test_still_items_stay_still_and_moving_ones_get_a_key(server, scene):
 
 
 @pytest.mark.parametrize("options, words", [
-    ({"distance": 1, "ground": 0}, "not both"), ({"distance": 0}, "in front"), ({"ground": "a"}, "height"),
+    ({"distance": 1, "ground": 0}, "only one of"), ({"distance": 0}, "in front"), ({"ground": "a"}, "height"),
     ({"x": None}, "numbers"), ({"anchor": "top"}, "anchor"), ({"y": .1, "ground": 0}, "horizon"),
     ({"item": "cam"}, "carries the camera"), ({"item": "nobody"}, "not found"),
     ({"camera": "box"}, "not a camera"), ({"frame": "x"}, "frame must")])
@@ -261,9 +274,9 @@ def test_shapes_go_through_the_frames_once(server, fake_query, monkeypatch, tmp_
     monkeypatch.setattr(server, "_to_frame", lambda frame: went.append(frame) or True)
     monkeypatch.setattr(server.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(server, "_written_object", lambda path, until: b"data")
-    monkeypatch.setattr(server.lw_mcp_lwo, "points", lambda data: [(1, 2, 3)])
     fake_query.replies["get_placement"] = {"result": {"name": "cam"}}
-    found, places, why = server._shapes_at(["a"], [1, 2, 3], 1e12, ["cam"])
+    found, places, why = server._shapes_at(["a"], [1, 2, 3], 1e12, ["cam"],
+                                              lambda data: [(1, 2, 3)])
     assert why is None and went == [1, 2, 3] and sent == ["a"] and found[2] == {"a": [(1, 2, 3)]}
     assert places[3] == {"cam": {"name": "cam"}}
     monkeypatch.setattr(server, "_written_object", lambda path, until: None)
@@ -317,3 +330,95 @@ def test_the_ring_gives_axes_parents_and_family(monkeypatch):
     seen = ring._get_placement("")
     assert seen["name"] == "cam" and seen["fov"] == [1, 2] and seen["family"] == [["cam", 0]]
     assert "error" in ring._get_placement("nobody")
+
+
+# --- standing on objects -------------------------------------------------------------
+
+def test_the_first_face_seen_from_the_front_is_hit():
+    solid = block(-1, 1, 0, 1)
+    assert contact.hit(solid, [0, .5, -9], [0, 0, 2]) == (pytest.approx([0, .5, -1]), 90)
+    assert contact.hit(solid, [0, .5, 0], [0, 1, 0])[0][1] == 1         # only from behind
+    assert contact.hit(solid, [0, 5, 0], [0, -1, 0]) == ([0, 1, 0], 0)
+    assert contact.hit(solid, [5, 5, 0], [0, -1, 0]) is None
+    room = block(-5, 5, 0, 9, -5, 5)
+    assert contact.hit(room + solid, [0, .5, -9], [0, 0, 1])[0][2] == -5
+
+
+@pytest.mark.parametrize("low, ground, up, at", [
+    (3, block(-9, 9, 0, 1, -9, 9), -2, None),                           # flat on flat
+    (3, [[(0, 2, 0), (.1, 0, .1), (.1, 0, -.1)]], -1, [0, 2, 0]),         # on a tip
+    (3, [[(-9, 2, 0), (9, 2, 0), (9, 0, 3)]], -1, None),                  # an edge across it
+    (3, [[(0, 2, -9), (9, 0, -9), (9, 0, 9), (0, 2, 9)]], -1, None),
+    (.5, block(-9, 9, 0, 1, -9, 9), .5, None),                          # partly inside
+    (3, block(1, 9, 0, 2), None, None),                                 # right beside it
+    (3, block(5, 9, 0, 2), None, None),
+])
+def test_things_come_to_rest_where_they_touch_first(low, ground, up, at):
+    found = contact.rest(block(-1, 1, low, low + 1), ground, 99)
+    assert found is None if up is None else found[0] == pytest.approx(up, abs=1e-3)
+    assert at is None or found[1] == pytest.approx(at, abs=1e-3)
+
+
+def test_what_is_higher_than_the_ceiling_is_left_out():
+    table, lamp = block(-9, 9, 0, 1, -9, 9), block(-1, 1, 6, 7)
+    assert contact.rest(block(-1, 1, 3, 4), table + lamp, 4)[0] == pytest.approx(-2)
+    assert contact.rest(block(-1, 1, 3, 4), table + lamp, math.inf)[0] == pytest.approx(4)
+
+
+def test_legs_reach_past_a_bump():
+    legs = [face for x in (-3, 2) for face in block(x, x + 1, 2, 5)] + block(-3, 3, 5, 6)
+    assert contact.rest(legs, block(-9, 9, 0, .5) + block(-1, 1, 0, 2), 9)[0] == pytest.approx(-1.5)
+
+
+def test_faces_of_an_object_file():
+    data = lw_mcp_lwo.build([(0, 0, 0), (0, 0, 1), (1, 0, 0), (1, 1, 1)], [[0, 1, 2], [0, 1, 3, 2]], "s")
+    assert lw_mcp_lwo.faces(data) == [[(0, 0, 0), (0, 0, 1), (1, 0, 0)],
+                                      [(0, 0, 0), (0, 0, 1), (1, 1, 1), (1, 0, 0)]]
+
+
+def test_standing_on_the_step_seen_at_a_spot(server, scene):
+    scene.at["cam"] = [0, 6, -10]
+    eye = camera((0, 6, -10))
+    x, y, _ = view.spot(eye, [1, 2, -1])          # the middle of the second step
+    out = result(server.lw_place_in_view("box", x, y, on="stairs"))
+    assert scene.world("box") == pytest.approx([1, 2, -1], abs=1e-3)
+    assert out["stands"]["slope"] == 0 and out["stands"]["raised"] == pytest.approx(0, abs=1e-3)
+    x, y, _ = view.spot(eye, [1, 2, -.5])         # half over the next one
+    out = result(server.lw_place_in_view("box", x, y, on=["stairs"]))
+    assert out["stands"]["raised"] == pytest.approx(1, abs=1e-3)
+    result(server.lw_place_in_view("box", x, y, on="stairs", anchor="base"))
+    assert scene.world("box") == pytest.approx([1, 2, -.5], abs=1e-3)
+    x, y, _ = view.spot(eye, [1, 1.5, -2])
+    assert "steep" in result(server.lw_place_in_view("box", x, y, on="stairs"))["warning"]
+
+
+def test_setting_down(server, scene):
+    scene.at["root"] = [0, 7, -3]                 # the box it carries is at x 2
+    out = result(server.lw_stand_on("root", "stairs"))
+    assert out["moved"] == pytest.approx([0, -6, 0], abs=1e-3) and out["contact"][1] == pytest.approx(1)
+    out = result(server.lw_stand_on("box", "stairs", x=0, z=3))
+    assert scene.world("box") == pytest.approx([0, 4, 3], abs=1e-3) and out["keyed_frames"] == [0]
+    result(server.lw_stand_on("box", "stairs", x=0, z=-3, below=2.5))
+    assert scene.world("box") == pytest.approx([0, 1, -3], abs=1e-3)
+    out = result(server.lw_stand_on("lone", "stairs", x=1, z=-1))
+    assert scene.world("lone") == pytest.approx([1, 2, -1], abs=1e-3)
+
+
+def test_refusals_of_standing(server, scene):
+    for options, words in (({"on": "nobody"}, "not found"), ({"on": "box"}, "itself"), ({"on": []}, "list"),
+                           ({"on": "lone"}, "no polygons"), ({"x": 50}, "nothing of stairs"),
+                           ({"x": "a"}, "numbers")):
+        assert words in json.loads(server.lw_stand_on(**dict({"item": "box", "on": "stairs"}, **options)))["error"]
+    scene.at["root"] = [0, -9, 0]
+    assert "lower than height -8" in json.loads(server.lw_stand_on("box", "stairs"))["error"]
+    assert "not seen" in json.loads(server.lw_place_in_view("box", .5, .99, on="stairs"))["error"]
+    assert not [one for one in scene.calls if one[0] != "select"]
+
+
+def test_what_it_stands_on_may_carry_it(server, scene, monkeypatch):
+    scene.solids["root"] = block(-9, 9, -1, 0, -9, 9)
+    scene.at["box"] = [0, 3, 0]
+    plain = scene.placement
+    monkeypatch.setattr(scene, "placement", lambda ref: dict(
+        plain(ref), family=[["root", 8], ["box", 8]]) if ref == "root" else plain(ref))
+    assert result(server.lw_stand_on("box", "root"))["moved"] == pytest.approx([0, -6, 0], abs=1e-3)

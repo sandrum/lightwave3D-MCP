@@ -408,7 +408,9 @@ Tools it needs, in order:
 - [x] **NormalMap picture**: `lw_set_node_input` sets it, marked linear, and reads and sets tile sets
       (PLAN.md "Pictures of Image and NormalMap nodes").
 - [x] **Place by view**: `lw_place_in_view`, `lw_fit_camera` and `lw_locate_in_view` (PLAN.md "Placing
-      by view"). Not yet: standing on another object's surface, orthographic and shift cameras.
+      by view"). Not yet: orthographic and shift cameras.
+- [x] **Standing on objects**: `lw_stand_on`, and `on=` of `lw_place_in_view` (PLAN.md "Standing on
+      objects"). Not yet: tilting an item to the slope, keys for a walk over uneven ground.
 - [ ] **Soft hair and cloth**: the recipes in PLAN.md as a tool for any strands and any body.
 
 The crash in `SaveObjectCopy` of Jan 1 2027 came from the node changes before it and is fixed (PLAN.md

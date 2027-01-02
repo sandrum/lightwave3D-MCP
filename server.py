@@ -62,6 +62,7 @@ import lw_mcp_audio  # WAV files
 import lw_mcp_catalog  # a folder of objects
 import lw_mcp_compare  # a picture against the scene
 import lw_mcp_config  # shared ports/exchange folder - see .env.example
+import lw_mcp_contact  # standing one object on another
 import lw_mcp_fx  # FX settings and windows
 import lw_mcp_instances  # the built-in instancer's settings
 import lw_mcp_lwo  # reading object files for lw_get_bounds
@@ -12996,8 +12997,8 @@ def _to_frame(frame):
             return False
 
 
-def _shapes_at(ids, frames, deadline, also=()):
-    """({frame: {object id: its points in the world}}, {frame: {id: placement}} for the items in
+def _shapes_at(ids, frames, deadline, also=(), read=lw_mcp_lwo.points):
+    """({frame: {object id: its points in the world, or what `read` makes of the file}}, {frame: {id: placement}} for the items in
     `also`, None) or (None, None, why). Goes through the frames once, as each step redraws."""
     folder = tempfile.mkdtemp(prefix="lwmcp_")
     found, places = {frame: {} for frame in frames}, {frame: {} for frame in frames}
@@ -13021,18 +13022,19 @@ def _shapes_at(ids, frames, deadline, also=()):
                 if data is None:
                     return None, None, ("Layout did not export %s at frame %g in time - a dialog may be open, "
                                         "or raise timeout_seconds" % (item_id, frame))
-                found[frame][item_id] = lw_mcp_lwo.points(data)
+                found[frame][item_id] = read(data)
                 os.remove(path)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return found, places, None
 
 
-def _family_shapes(items, children, frames, deadline, also=()):
+def _family_shapes(items, children, frames, deadline, also=(), faces=False):
     """Where items are at each of `frames`: ([(placement, {frame: points})], {frame: {id:
     placement}} of the ids in `also`, None) or (None, None, why). Without `children` what is
     parented to an item is left out. An item with nothing to measure, such as a null, counts as
-    the one point it stands at."""
+    the one point it stands at. With `faces` there are polygons instead of points, and the later
+    items leave out what belongs to the first: a cup on a table may be parented to it."""
     places = []
     for item in items:
         place, why = _placement(str(item))
@@ -13041,12 +13043,50 @@ def _family_shapes(items, children, frames, deadline, also=()):
         places.append(place)
     parts = [[part for part, points in place["family"] if points and (children or part == place["id"])]
              for place in places]
+    if faces:
+        first = {part for part, _ in places[0]["family"]}
+        parts[1:] = [[part for part in own if part not in first] for own in parts[1:]]
     shapes, there, why = _shapes_at(list(dict.fromkeys(part for own in parts for part in own)), frames,
-                                    deadline, list(dict.fromkeys(list(also) + [place["id"] for place in places])))
+                                    deadline, list(dict.fromkeys(list(also) + [place["id"] for place in places])),
+                                    lw_mcp_lwo.faces if faces else lw_mcp_lwo.points)
     if why:
         return None, None, why
-    return [(place, {frame: [point for part in own for point in shapes[frame][part]]
-                     or [there[frame][place["id"]]["world_position"]] for frame in frames}) for place, own in zip(places, parts)], there, None
+    found = []
+    for place, own in zip(places, parts):
+        here = {}
+        for frame in frames:
+            alone = there[frame][place["id"]]["world_position"]
+            here[frame] = [one for part in own for one in shapes[frame][part]] or [[alone] if faces else alone]
+        found.append((place, here))
+    return found, there, None
+
+
+def _standing(item, on, children, frame, timeout_seconds):
+    """(placement of the item, its polygons, those of what it is to stand on) at `frame`."""
+    names = [on] if isinstance(on, str) else on
+    if not isinstance(names, list) or not names:
+        raise ValueError("on must be an object's name or a list of names")
+    found = _or_raise(_family_shapes([item] + names, children, [frame], time.monotonic() + timeout_seconds,
+                                     faces=True))[0]
+    place, shape = found[0]
+    for other, polygons in found[1:]:
+        if other["id"] == place["id"]:
+            raise ValueError("%s can't stand on itself" % place["name"])
+        if len(polygons[frame][0]) < 3:
+            raise ValueError("%s has no polygons to stand on" % other["name"])
+    return place, shape[frame], [polygon for _, polygons in found[1:] for polygon in polygons[frame]]
+
+
+def _moved(shape, move):
+    return [[[p + m for p, m in zip(point, move)] for point in polygon] for polygon in shape]
+
+
+def _set_down(shape, ground, ceiling):
+    """(metres up, what to tell about it) for `shape` to stand on `ground`."""
+    found = lw_mcp_contact.rest(shape, ground, ceiling)
+    if found is None:
+        return None, None
+    return found[0], {"contact": [round(v, 5) for v in found[1]]}
 
 
 def _position_keys(item_id, first, last):
@@ -13153,15 +13193,21 @@ def lw_locate_in_view(items: list, camera: str = None, frame: int = None, childr
 
 @mcp.tool()
 def lw_place_in_view(item: str, x: float, y: float, distance: float = None, ground: float = None,
-                     anchor: str = None, camera: str = None, frame: int = None,
+                     on: Union[str, list] = None, anchor: str = None, camera: str = None, frame: int = None,
                      children: bool = True, timeout_seconds: int = 120) -> str:
     """Put an item at a spot of the camera's picture: `x` from 0 (left edge) to 1 (right), `y` from 0
     (top) to 1 (bottom). Only its position changes, and what is parented to it comes along.
 
     How far away is one of: `distance`, in metres straight ahead of the camera; `ground`, a height (0 is
-    the grid): it stands on that level where the spot shows it; or neither, and it stays as far away
-    as it is. `anchor` is the part that goes to the spot: "center" of its box, "base" (middle of the
-    box's underside, the default with `ground`) or "pivot". Spots outside 0 to 1 are out of the picture.
+    the grid): it stands on that level where the spot shows it; `on`, an object or a list of them
+    (terrain, stairs, a table): it stands on their surface where the spot shows it, other things
+    that may hide it not counted; or none, and it stays as far away as it is.
+
+    With `on` it is set down until it touches, so nothing of it is inside the surface and on a slope
+    it stands on one point (`stands`: the `spot` and its `slope` in degrees, the `contact` point, and how
+    much higher than the spot its underside is, `raised`). It is not tilted. `anchor` is the part that goes to the spot: "center" of its box, "base" (middle of the
+    box's underside, the default with `ground`) or "pivot"; with `on` these put that part on the spot
+    itself instead of setting it down. Spots outside 0 to 1 are out of the picture.
 
     The position is keyed. An item that stands still stays still: its own keys are changed. One that
     moves gets a key at `frame` (the present one if left out), and its other keys stay. The answer is
@@ -13170,18 +13216,23 @@ def lw_place_in_view(item: str, x: float, y: float, distance: float = None, grou
     def work(at):
         if not all(_is_number(v) and math.isfinite(v) for v in (x, y)):
             raise ValueError("x and y must be numbers, parts of the picture from 0 to 1")
-        if distance is not None and ground is not None:
-            raise ValueError("give distance or ground, not both")
+        if sum(one is not None for one in (distance, ground, on)) > 1:
+            raise ValueError("give only one of distance, ground and on")
         if distance is not None and not (_is_number(distance) and 0 < distance < math.inf):
             raise ValueError("distance must be metres in front of the camera")
         if ground is not None and not (_is_number(ground) and math.isfinite(ground)):
             raise ValueError("ground must be a height in metres")
-        part = anchor or ("base" if ground is not None else "center")
+        part = anchor or ("base" if ground is not None or on is not None else "center")
         if part not in ("center", "base", "pivot"):
             raise ValueError("anchor must be center, base or pivot")
         eye, view = _or_raise(_camera_view(camera))
-        place, shape = _or_raise(_family_shapes([item], children, [at],
-                                                time.monotonic() + timeout_seconds))[0][0]
+        stands = None
+        if on is not None:
+            place, solid, under = _standing(item, on, children, at, timeout_seconds)
+            shape = {at: [point for polygon in solid for point in polygon]}
+        else:
+            place, shape = _or_raise(_family_shapes([item], children, [at],
+                                                    time.monotonic() + timeout_seconds))[0][0]
         if place["id"] in [eye["id"]] + eye["parents"]:
             raise ValueError("%s carries the camera, so moving it moves the picture too" % place["name"])
         low, high = lw_mcp_lwo.bounds(shape[at])
@@ -13195,6 +13246,19 @@ def lw_place_in_view(item: str, x: float, y: float, distance: float = None, grou
                 raise ValueError("the level at height %g is not seen at that spot: it is at or beyond the "
                                  "horizon. Take a spot nearer the %s of the picture"
                                  % (ground, "bottom" if eye["world_position"][1] > ground else "top"))
+        elif on is not None:
+            found = lw_mcp_contact.hit(under, view["eye"], lw_mcp_view.ray(view, x, y))
+            if found is None:
+                raise ValueError("%s is not seen at that spot of the picture; lw_locate_in_view tells where it "
+                                 "is" % (on if isinstance(on, str) else " or ".join(map(str, on))))
+            goal = found[0]
+            stands = {"spot": [round(v, 5) for v in goal], "slope": round(found[1], 1)}
+            if anchor is None:
+                set_at = _moved(solid, [g - h for g, h in zip(goal, held)])
+                up, told = _set_down(set_at, under, goal[1] + max(high[1] - low[1], .001))
+                if up is not None:
+                    goal[1] += up
+                    stands.update(told, raised=round(up, 5) + 0.0)
         else:
             depth = distance if distance is not None else lw_mcp_view.seen(view, held)[2]
             if depth <= 0:
@@ -13209,8 +13273,54 @@ def lw_place_in_view(item: str, x: float, y: float, distance: float = None, grou
                   "position": [round(v, 5) for v in now["position"]],
                   "world_position": [round(v, 5) for v in now["world_position"]],
                   "keyed_frames": keys, "in_picture": lw_mcp_view.outline(view, points)}
+        if stands:
+            result["stands"] = stands
+            if stands["slope"] > 60:
+                result["warning"] = ("the surface is steep at that spot (%g degrees), more a wall than a floor; "
+                                     "see lw_snapshot" % stands["slope"])
         if moves:
             result["note"] = ("it has keys with other positions, so it is at this spot only at frame %g" % at)
+        return result
+    return _view_call(frame, work)
+
+
+@mcp.tool()
+def lw_stand_on(item: str, on: Union[str, list], x: float = None, z: float = None, below: float = None,
+                frame: int = None, children: bool = True, timeout_seconds: int = 120) -> str:
+    """Set an item down on other objects: terrain, stairs, a table. It goes straight down, or up when
+    it is partly inside them, until it just touches; it is not turned or tilted, so on a slope it stands
+    on one point. `on` is an object or a list of them, with all that is parented to them.
+
+    `x` and `z` are where in the world the middle of its base goes first; left out, it stays above
+    the place it is at. Only what is lower than the height `below` counts, such as 2.4 for the floor
+    of a room with its ceiling at 2.5. Left out, that is the item's top where it is now, or no limit
+    with x or z: then it comes from above everything, roofs too. The real polygons are used as
+    Layout shows them, height maps and subpatches included.
+
+    `moved` is how far it went, `contact` where it touches. The position is keyed as in
+    lw_place_in_view, for the present frame or `frame`. What is parented to the item comes along
+    and is measured with it, unless `children` is False."""
+    def work(at):
+        if any(v is not None and not (_is_number(v) and math.isfinite(v)) for v in (x, z, below)):
+            raise ValueError("x, z and below must be numbers, in metres")
+        place, solid, under = _standing(item, on, children, at, timeout_seconds)
+        low, high = lw_mcp_lwo.bounds([point for polygon in solid for point in polygon])
+        aside = [0 if x is None else x - (low[0] + high[0]) / 2, 0,
+                 0 if z is None else z - (low[2] + high[2]) / 2]
+        top = (below if below is not None else math.inf if x is not None or z is not None else high[1])
+        up, told = _set_down(_moved(solid, aside), under, top)
+        if up is None:
+            raise ValueError("there is nothing of %s under %s%s" % (
+                on if isinstance(on, str) else " or ".join(map(str, on)), place["name"],
+                " there" if top == math.inf else " lower than height %.4g" % top))
+        move = [aside[0], up, aside[2]]
+        now, keys, moves = _or_raise(_put_in_world(
+            place, [w + m for w, m in zip(place["world_position"], move)], at))
+        result = dict({"item": place["name"], "frame": at, "position": [round(v, 5) for v in now["position"]],
+                       "world_position": [round(v, 5) for v in now["world_position"]],
+                       "moved": [round(v, 5) + 0.0 for v in move], "keyed_frames": keys}, **told)
+        if moves:
+            result["note"] = "it has keys with other positions, so it stands there only at frame %g" % at
         return result
     return _view_call(frame, work)
 

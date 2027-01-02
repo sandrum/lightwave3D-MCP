@@ -121,6 +121,26 @@ def polygons(data, surface):
     return found
 
 
+def faces(data):
+    """Every polygon of every layer as its points, [(x, y, z), ...]. Curves and single points
+    are left out."""
+    found, own = [], []
+    for tag, body in chunks(data):
+        if tag == b"PNTS":
+            own = [struct.unpack_from(">fff", body, at) for at in range(0, len(body) - 11, 12)]
+        elif tag == b"POLS" and body[:4] in (b"FACE", b"PTCH", b"SUBD"):
+            at = 4
+            while at < len(body):
+                count, at = struct.unpack_from(">H", body, at)[0] & 0x3FF, at + 2
+                polygon = []
+                for _ in range(count):
+                    point, at = _read_index(body, at)
+                    polygon.append(own[point])
+                if count > 2:
+                    found.append(polygon)
+    return found
+
+
 def uv_maps(data, surface, sample=2000):
     """(every UV map of the object, those the surface's points are in, best first). Looks at
     the surface's first `sample` polygons of each layer, and only when there is a choice."""

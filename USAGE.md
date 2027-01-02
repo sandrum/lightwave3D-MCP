@@ -279,7 +279,8 @@ and then shows the importer's window: "Import Joints as" LightWave Bones. Someon
 | `lw_create_object(filename, kind=, size=, sides=, color=, points=, polygons=)` | Make a box, plane, sphere, cylinder, cone or custom mesh, save it as an object file and load it. |
 | `lw_get_bounds(items=)` | Each object's size and position in the world (bounding box) at the current frame, and which boxes overlap. |
 | `lw_locate_in_view(items, camera=, frame=)` | Where items are in a camera's picture, without rendering: their edges as parts of the picture and how far ahead they are. |
-| `lw_place_in_view(item, x, y, distance= or ground=, anchor=, camera=, frame=)` | Put an item at a spot of the picture, e.g. `("Robot", 0.3, 0.8, ground=0)`: a third from the left, standing on the grid. `distance` is metres ahead of the camera. |
+| `lw_place_in_view(item, x, y, distance= or ground= or on=, anchor=, camera=, frame=)` | Put an item at a spot of the picture, e.g. `("Robot", 0.3, 0.8, ground=0)`: a third from the left, standing on the grid. `distance` is metres ahead of the camera; `on="Terrain"` stands it on the surface seen at that spot. |
+| `lw_stand_on(item, on, x=, z=, below=)` | Set an item down on other objects (terrain, stairs, a table) until it just touches, where it is or at a place in the world. |
 | `lw_fit_camera(items, camera=, frames=, margin=)` | Move the camera, still looking the same way, until the items just fill its picture, also over a range such as `frames=[0, 60]`. |
 | `lw_get_render_outputs()` | Read Render Properties > Output: every buffer's save flag, output path, filename, file format and colour space. |
 | `lw_set_render_output(buffer=, output_path=, filename=, file_format=, save=, use_preferences_output=)` | Set where a buffer's render is saved. `lw_render_scene` then writes the files; `lw_render_frame` never saves. |

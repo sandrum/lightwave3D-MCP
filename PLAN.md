@@ -6565,3 +6565,22 @@ ground (`min y` 0); a fit over 31 frames of a turning, travelling item, which to
 - Positions are read back. An item that isn't where it was sent (dynamics, a motion plug-in) is an error.
 
 **Not tried:** limited region, overscan, a parent with negative scale, instances (they aren't counted), FX objects.
+
+## Standing on objects
+
+Jan 1 2027. `lw_stand_on`, and `on=` of `lw_place_in_view`; the maths is in `lw_mcp_contact.py`. Both shapes are read from
+`SaveTransformed` files as polygons, so height maps, subpatches and deformation are in them.
+
+- **First contact.** Two shapes coming together straight down touch first at a point of one of them or where two
+  edges cross. All those places are looked at, and the highest decides. Against sampling on 8 random landscapes with turned boxes it was
+  never lower and at most .02 m higher, which is the sampling's own step.
+- **A spot in the picture** is the first face the line of sight meets from its front. Faces seen from behind aren't drawn, so they
+  count only when there is nothing else; a double-sided surface can therefore be missed.
+- **Ceilings:** only ground lower than a limit counts. By view that is the spot plus the item's height.
+- **Flush against a wall** the wall would count as ground. The shape is taken .01 % narrower for that. On stairs in Layout: a box as
+  deep as the tread stayed on it, and 1 cm further in it came to stand on the next step.
+- Measured again in Layout afterwards, the gap left was 0.00000 m on a height map of 62,500 polygons, turned, tilted and
+  scaled, on stairs, and on subpatches. Reading, working out and keying took 5 s there.
+- On a slope an item stands on one point and looks as if it floats at the other end. `anchor="base"` puts the middle of its
+  underside on the spot instead, which sinks the uphill side.
+- **Not tried:** objects moved by FX, instances.
