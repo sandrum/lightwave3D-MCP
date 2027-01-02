@@ -217,7 +217,7 @@ and then shows the importer's window: "Import Joints as" LightWave Bones. Someon
 | Tool | Description |
 | --- | --- |
 | `lw_get_surface_info(name)` | Get a surface's color/diffuse/luminosity/specularity/glossiness/etc. |
-| `lw_set_surface(surface, color=, diffuse=, luminosity=, specularity=, glossiness=, reflection=, transparency=)` | Set a surface's basic properties, through its shader node. A Principled BSDF has only color, luminosity, specularity and transparency. |
+| `lw_set_surface(surface, color=, diffuse=, luminosity=, specularity=, glossiness=, reflection=, transparency=, smoothing=)` | Set a surface's basic properties, through its shader node; `smoothing` is an angle in degrees (0 gives facets). A Principled BSDF has only color, luminosity, specularity and transparency. |
 | `lw_get_surface_nodes(surface=)` | List every node in a surface's node graph. |
 | `lw_get_node_inputs(surface=, node=)` | List a specific node's real parameter names. |
 | `lw_get_node_channel(surface=, node=, channel=)` | Read a node parameter's actual keyframe data. |
@@ -1177,7 +1177,7 @@ suggestive (not yet confirmed) link to item 3's unexplained
 `SelectItem 40010000`.
 
 **Surface/material writes** - `lw_set_surface(surface, color=, diffuse=,
-luminosity=, specularity=, glossiness=, reflection=, transparency=)` is the write
+luminosity=, specularity=, glossiness=, reflection=, transparency=, smoothing=)` is the write
 side of `lw_get_surface_info`. It sets the inputs of the surface's shader node,
 all in one step, and reports what LightWave holds afterwards.
 
@@ -1186,8 +1186,10 @@ all in one step, and reports what LightWave holds afterwards.
   Metallic with `lw_set_node_input`. `lw_get_surface_info` doesn't show a
   Principled shader's Luminous, so check that with `lw_get_node_values`.
 - An animated input is refused, and nothing is changed.
-- `smoothing` is refused: the only call that sets it crashes Layout. Use the
-  Surface Editor or Modeler.
+- `smoothing` is not part of the shader, so any surface has it. It is an angle in
+  degrees: polygons meeting at less than that are shaded as one curve. 89.5 suits
+  round shapes, 40 keeps a cylinder's rims sharp, 0 gives facets.
+  `lw_get_surface_info` reads it in degrees too. Needs the current `lw_mcp_ring.py`.
 - The change is in the scene until `lw_save_object` writes the object file.
 
 **Light/object visibility linking** (ROADMAP2.md item 1) -

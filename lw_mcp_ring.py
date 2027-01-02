@@ -1288,7 +1288,8 @@ def _get_surface_info(name):
 
 # There is no set_surface command any more: LWSurfaceFuncs.setFlt, called from
 # here, crashes Layout (PLAN.md "lw_set_surface without the crash"). The server
-# edits the shader node's inputs through import_node_graph instead.
+# edits the shader node's inputs through import_node_graph instead. Smoothing is
+# not in the graph; _set_smoothing below sets it from the generic plug-in.
 
 
 def _probe_channels(name):
@@ -3066,8 +3067,9 @@ def _answer(text):
     return payload
 
 
-# Commands that load a node graph. They run in the generic plug-in below, not in the ring.
-_GRAPH_COMMANDS = ("add_node", "connect_nodes", "disconnect_nodes", "remove_node",
+# Commands that change a surface. They run in the generic plug-in below, not in the ring.
+# All but set_smoothing load a node graph.
+_GRAPH_COMMANDS = ("set_smoothing", "add_node", "connect_nodes", "disconnect_nodes", "remove_node",
                    "move_node", "set_node_input", "import_node_graph")
 
 
@@ -3083,6 +3085,18 @@ def _announce_change(surf_name):
         sf.setInt(surf, lwsdk.SURF_SIDE, sf.getInt(surf, lwsdk.SURF_SIDE))
 
 
+def _set_smoothing(arg):
+    """arg is "<surface>|<radians>". Never call this from the ring: setFlt crashes
+    Layout from there, so _answer doesn't know the command."""
+    name, angle = arg.rsplit("|", 1)
+    sf = lwsdk.LWSurfaceFuncs()
+    found = sf.byName(name, None)
+    if not found:
+        return {"error": "surface not found: %s" % name}
+    sf.setFlt(found[0], lwsdk.SURF_SMAN, float(angle))
+    return {"result": {"surface": name, "smoothing": sf.getFlt(found[0], lwsdk.SURF_SMAN)}}
+
+
 def _change_graph():
     """Run the command server.py left in GRAPH_REQUEST_PATH and announce the change
     before anything can redraw."""
@@ -3095,6 +3109,8 @@ def _change_graph():
             arg = arg.encode("utf-8")
         if command not in _GRAPH_COMMANDS:
             return {"error": "not a graph command: %s" % command}
+        if command == "set_smoothing":
+            return _set_smoothing(arg)
         try:
             return _answer(command + " " + arg)
         finally:

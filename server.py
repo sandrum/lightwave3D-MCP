@@ -3805,6 +3805,17 @@ def _put_graph_back(name, kept):
     return _same_graph(kept, _whole_graph(name))
 
 
+def _set_smoothing(name, angle):
+    """Set a surface's smoothing angle, in radians. None when it is held afterwards,
+    otherwise what went wrong."""
+    reply = _query("set_smoothing", "%s|%.17g" % (name, angle))
+    held = (reply.get("result") or {}).get("smoothing")
+    if held is None:
+        why = str(reply.get("error", "no reply"))
+        return _OLD_RING if "not a graph command" in why else why
+    return None if abs(held - angle) < 1e-6 else "LightWave holds %s radians" % held
+
+
 def _is_as_saved(path, copy):
     """True when an object in the scene, saved to `copy`, is what its file holds."""
     try:
@@ -3872,6 +3883,12 @@ def _restore_unsaved(text, folder, kept):
             if not _same_graph(graph, _whole_graph(name)):
                 touched.append(path)
                 if not _put_graph_back(name, graph):
+                    failed.add(path)
+            smoothing, held = (lw_mcp_lwo.smoothing(_read_bytes(found[path]), name)
+                               for found in (copies, now))
+            if held != smoothing:
+                touched.append(path)
+                if _set_smoothing(name, smoothing):
                     failed.add(path)
         if touched:
             time.sleep(1.0)
@@ -8032,10 +8049,11 @@ def lw_set_item_state(item: str, active: bool = None, locked: bool = None,
 _MAX_UNDO_STEPS = 50
 
 
-# Changes to a node graph, which lw_mcp_ring.py makes through the LightWave SDK.
+# Changes to a surface, which lw_mcp_ring.py makes through the LightWave SDK.
 _RING_WRITE_COMMANDS = frozenset({"add_node", "connect_nodes",
                                   "disconnect_nodes", "remove_node", "move_node",
-                                  "set_node_input", "import_node_graph"})
+                                  "set_node_input", "import_node_graph",
+                                  "set_smoothing"})
 
 
 def _undo_redo(command, steps):
@@ -9483,6 +9501,10 @@ def _file_version(path):
     return found.st_mtime_ns, found.st_ino, found.st_size
 
 
+_OLD_RING = ("Layout has an older lw_mcp_ring.py loaded. Reload it: in Master Plugins remove the "
+             "listener, add the file through Add Plugins, then add LW MCP Ring4 again")
+
+
 def _ask_ring(command, arg="", timeout=5.0):
     """Read path over LWComRing. Requires lw_mcp_ring.py to be loaded AND
     activated (Utilities > Master Plugins) in the current Layout session -
@@ -9493,9 +9515,7 @@ def _ask_ring(command, arg="", timeout=5.0):
         # Layout opens an Error window at a plug-in command it doesn't know.
         ready = _ask_ring("graph_ready")
         if ready.get("result") is not True:
-            return ({"error": "Layout has an older lw_mcp_ring.py loaded. Reload it: in Master "
-                              "Plugins remove the listener, add the file through Add Plugins, then "
-                              "add LW MCP Ring4 again"}
+            return ({"error": _OLD_RING}
                     if "unknown command" in str(ready.get("error")) else ready)
     _settle()
     before = _file_version(RESPONSE_PATH)
@@ -9720,8 +9740,16 @@ def lw_get_surface_info(name: str) -> str:
     Editor's 200/200/200 - colors are 0.0-1.0 fraction here, 0-255 in
     the UI, same convention as lw_set_light's LightColor), glossiness
     0.4 (40%), diffuse 1.0 (100%), everything else 0.0 - exact match to
-    the visible UI panel."""
-    return json.dumps(_query("get_surface_info", name))
+    the visible UI panel.
+
+    `smoothing` is the largest angle in degrees between two polygons that are
+    still shaded as one curve (`smoothing_unit`); 0 or less means facets."""
+    reply = _query("get_surface_info", name)
+    found = reply.get("result")
+    if isinstance(found, dict) and _is_number(found.get("smoothing")):
+        reply = dict(reply, result=dict(found, smoothing=round(math.degrees(found["smoothing"]), 4),
+                                        smoothing_unit="degrees"))
+    return json.dumps(reply)
 
 
 # Which input of each shader holds a flat surface property. Setting these through
@@ -9754,16 +9782,16 @@ def lw_set_surface(surface: str, color: list = None, diffuse: float = None,
                    glossiness: float = None, reflection: float = None,
                    transparency: float = None, smoothing: float = None) -> str:
     """Set a surface's basic properties, the ones lw_get_surface_info reads.
-    `color` is [r, g, b], each 0-1; the others are fractions (0.4 is 40%).
+    `color` is [r, g, b], each 0-1; the others are fractions (0.4 is 40%), except
+    `smoothing`, an angle in degrees: polygons that meet at less than that are
+    shaded as one curve. 89.5 suits round shapes, 40 keeps the rims of a cylinder
+    sharp, and 0 gives facets. Any surface has it, whatever its shader.
 
-    They are inputs of the surface's shader node, and that is what this sets, all
+    The rest are inputs of the surface's shader node, and that is what this sets, all
     in one step. A Standard shader has them all. A Principled BSDF has color,
     luminosity (its Luminous), specularity and transparency; it has no diffuse,
     glossiness or reflection, so use lw_set_node_input with its Roughness or
     Metallic for those looks. For any other shader use lw_set_node_input.
-
-    `smoothing` is refused: the only call that sets it crashes Layout. Change it
-    in the Surface Editor or Modeler.
 
     Nothing is changed when any of the inputs is missing or animated. Reports the
     values LightWave holds afterwards, with a `warning` when a wire feeds one of
@@ -9772,16 +9800,18 @@ def lw_set_surface(surface: str, color: list = None, diffuse: float = None,
     def fail(message):
         return json.dumps({"error": message})
 
-    if smoothing is not None:
-        return fail("nothing was changed: smoothing can't be set from here, because the only "
-                    "call that sets it crashes Layout. Use the Surface Editor or Modeler, and "
-                    "leave smoothing out to set the rest")
+    if smoothing is not None and not (_is_number(smoothing) and -180 <= smoothing <= 180):
+        return fail("smoothing must be an angle in degrees, 0 to 180")
     props = {key: value for key, value in (
         ("color", color), ("diffuse", diffuse), ("luminosity", luminosity),
         ("specularity", specularity), ("glossiness", glossiness),
         ("reflection", reflection), ("transparency", transparency)) if value is not None}
-    if not props:
+    if not props and smoothing is None:
         return fail("nothing to set")
+    if not props:
+        why = _set_smoothing(surface, math.radians(smoothing))
+        return fail(why) if why else json.dumps(
+            {"result": {"surface": surface, "values": {"smoothing": smoothing}}})
     wanted = {}
     for key, value in props.items():
         numbers = list(value) if key == "color" and isinstance(value, (list, tuple)) else [value]
@@ -9844,6 +9874,12 @@ def lw_set_surface(surface: str, color: list = None, diffuse: float = None,
     if fed:
         result["warning"] = ("a wire feeds %s, so it overrides the value set here"
                              % ", ".join(fed))
+    if smoothing is not None:
+        why = _set_smoothing(surface, math.radians(smoothing))
+        if why:
+            return json.dumps({"error": "smoothing was not set: %s. The rest was" % why,
+                               "values": result["values"]})
+        result["values"]["smoothing"] = smoothing
     return json.dumps({"result": result})
 
 

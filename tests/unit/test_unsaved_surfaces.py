@@ -167,13 +167,16 @@ def test_objects_are_compared_by_content():
             body += lwo._chunk(b"FORM", b"SURF    " + (2).to_bytes(4, "big") + name + b"\0" + data
                                + lwo._chunk(b"FORM", b"NODS" + graph))
         return b"FORM" + len(body).to_bytes(4, "big") + body
-    smooth, colour = (b"SMAN", b"\1\1"), (b"COLR", b"\2\2")
+    smooth, colour = (b"SMAN", b"\1\1"), (b"VCOL", b"\2\2")
     before = lwo3([b"one."], [(b"s", [smooth], b"1234")])
     more = lwo3([b"two.", b"one."], [(b"s", [colour, smooth], b"5678")])
     assert lwo.same_besides_graphs(before, more, ["s"])
     assert not lwo.same_besides_graphs(before, more, [])
     assert not lwo.same_besides_graphs(before, lwo3([], [(b"s", [colour], b"1234")]), ["s"])
     assert not lwo.same_besides_graphs(before, lwo3([], [(b"s", [smooth], b"1234")], b"\1" * 12), ["s"])
+    old, new = (lwo3([], [(b"s", [smooth, (b"COLR", value)], b"1234")]) for value in (b"\3\3", b"\4\4"))
+    assert lwo.same_besides_graphs(old, new, ["s"]) and lwo.same_besides_graphs(old, before, ["s"])
+    assert not lwo.same_besides_graphs(old, new, [])
 
 
 @pytest.fixture
@@ -274,3 +277,30 @@ def test_a_failed_load_says_where_the_objects_are(scene):
     scene.load_result = "LightWave did not load the edited scene"
     stopped, _ = scene.reload()
     assert "objects as they were" in stopped["error"] and len(scene.kept()) == 2
+
+
+@pytest.mark.parametrize("why", [None, "no reply"])
+def test_smoothing_is_put_back_too(scene, server, monkeypatch, why):
+    """It is not in the node graph. Here it is what follows the @."""
+    def put(name, angle):
+        if why is None:
+            scene.live["ball"][name] = b"grey@%g" % angle
+        return why
+    scene.disk["ball"]["skin"], scene.live["ball"]["skin"] = b"grey@0", b"grey@0.5"
+    monkeypatch.setattr(server, "_same_graph", lambda a, b: True)
+    monkeypatch.setattr(lwo, "smoothing", lambda data, name: 0.5 if b"@0.5" in data else 0.0)
+    monkeypatch.setattr(server, "_set_smoothing", put)
+    _, warning = scene.reload()
+    assert scene.imports() == []
+    if why is None:
+        assert scene.live["ball"]["skin"] == b"grey@0.5"
+        assert "ball.lwo were put back" in warning and "LOST" not in warning
+    else:
+        assert "CHANGES LOST: unsaved changes in ball.lwo" in warning
+
+
+def test_smoothing_in_an_object():
+    surface = lwo._chunk(b"FORM", b"SURF    \0\0\0\2s\0" + lwo._chunk(b"SIDE", b"\0\3")
+                         + lwo._chunk(b"SMAN", b"\x3f\0\0\0"))
+    data = b"FORM" + (4 + len(surface)).to_bytes(4, "big") + b"LWO3" + surface
+    assert lwo.smoothing(data, "s") == 0.5 and lwo.smoothing(data, "other") == 0.0

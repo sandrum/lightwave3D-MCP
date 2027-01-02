@@ -173,6 +173,13 @@ def _sorted_out(data):
     return rest, surfaces
 
 
+def smoothing(data, name):
+    """A surface's smoothing angle in radians, in an object as LightWave 2019 saves it."""
+    plain = _sorted_out(data)[1].get(name, ([], []))[0]
+    return next((struct.unpack_from(">f", chunk, 8)[0] for chunk in plain
+                 if chunk[:4] == b"SMAN"), 0.0)
+
+
 def same_as_file(saved, copy):
     """True when LightWave's copy of an object in the scene says what its file does, so
     reading the file again would lose nothing. Only sure for objects whose nodes
@@ -188,13 +195,20 @@ def same_as_file(saved, copy):
     return held(saved) == held(copy)
 
 
+_SHADER_NOTES = (b"COLR", b"LUMI", b"DIFF", b"SPEC", b"GLOS", b"REFL", b"TRAN")
+
+
 def same_besides_graphs(before, after, checked):
     """True when two copies of an object say the same. For the surfaces in `checked`,
     whose node graphs were compared already, only their other settings count, and
-    LightWave may have written some more of those."""
+    LightWave may have written some more of those. Not counted are its notes of what
+    the shader node held when something last read the surface: they can be out of date."""
+    def own(plain):
+        return {chunk for chunk in plain if chunk[:4] not in _SHADER_NOTES}
+
     (rest, old), (now, new) = _sorted_out(before), _sorted_out(after)
     return rest == now and set(old) == set(new) and all(
-        set(old[name][0]) <= set(new[name][0]) if name in checked else old[name] == new[name]
+        own(old[name][0]) <= own(new[name][0]) if name in checked else old[name] == new[name]
         for name in old)
 
 

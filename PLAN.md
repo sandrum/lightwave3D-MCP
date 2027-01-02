@@ -5358,12 +5358,27 @@ in a row with object saves in between. An animated Diffuse kept its keys when th
 colour was set. `lw_get_surface_info` reads the new values, except a Principled
 shader's Luminous, which it shows as 0.
 
-**Smoothing** is not in the node graph, so the tool refuses it. Not tried:
-calling `setFlt` from a separate generic plug-in instead of the ring.
+**Smoothing** is not in the node graph; see the next section.
 
 The ring's `set_surface` command is removed. A ring loaded earlier still has it,
 but nothing sends it. The older notes above that blame "an Undo after
 `lw_set_surface`" probably saw this crash.
+
+## Smoothing
+
+Jan 1 2027. `LWSurfaceFuncs.setFlt(surf, SURF_SMAN, radians)` works from the generic plug-in `LW_MCP_Graph`. From
+the ring the same call crashed Layout every time. Live: about 50 changes in textured view, some between picture
+changes, saves and undos, no crash.
+
+- **The value** is an angle in radians, `SMAN` in the object. Rendered on a sphere whose faces meet at about 30
+  degrees: smooth at 89.5, facets at 20, 0 and -89.5. Modeler's boxes have -89.5, so a negative angle is taken to be the
+  Smoothing box switched off. The tools use degrees.
+- The ring doesn't know `set_smoothing`, only the plug-in does, so nothing can send it the crashing way.
+- **Across a scene reload** an unsaved angle is put back, like the node graphs ("Unsaved surface changes").
+- **A false "CHANGES LOST" is fixed.** Reading a surface with `getFlt` makes LightWave write `COLR`, `LUMI`, `DIFF`, `SPEC`,
+  `GLOS`, `REFL` and `TRAN` into the object from then on, with what the shader held at that moment. After another
+  change they are out of date, and the check after a reload took that for a loss. It now leaves them out when the
+  graph itself was compared.
 
 ## Recent Scenes
 

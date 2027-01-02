@@ -163,6 +163,21 @@ def test_the_graph_plug_in_runs_graph_commands_only(run_graph, fake_lwsdk_scene)
     assert fake_lwsdk_scene._surfaces["Paint"].announced == []
 
 
+def test_smoothing_is_set_by_the_plug_in(run_graph, fake_lwsdk_scene, template_graph):
+    fake_lwsdk_scene.add_surface("a|b", template_graph)
+    assert run_graph("set_smoothing", "a|b|0.5")["result"] == {"surface": "a|b", "smoothing": 0.5}
+    assert fake_lwsdk_scene._surfaces["a|b"].smoothing == 0.5
+    assert fake_lwsdk_scene._surfaces["a|b"].loads == 0
+    assert "surface not found" in run_graph("set_smoothing", "Nobody|0.5")["error"]
+
+
+def test_the_ring_itself_never_sets_smoothing(ring, fake_lwsdk_scene, template_graph):
+    """From there the call crashes Layout."""
+    paint = fake_lwsdk_scene.add_surface("Paint", template_graph)
+    assert "unknown command" in ring._answer("set_smoothing Paint|0.5")["error"]
+    assert paint.smoothing == 0.0
+
+
 def test_server_and_plug_in_agree_on_the_graph_commands(ring, server):
     assert set(ring._GRAPH_COMMANDS) == set(server._RING_WRITE_COMMANDS)
     names = [name for name, _ in ring.ServerRecord]

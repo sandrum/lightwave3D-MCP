@@ -36,7 +36,8 @@ def test_the_crashing_ring_command_is_gone(server, ring):
 @pytest.mark.parametrize("props,said", [
     ({}, "nothing to set"),
     ({"glossiness": 0.5, "color": [1, 0, 0]}, "no glossiness"),
-    ({"smoothing": 0.5, "color": [1, 0, 0]}, "smoothing"),
+    ({"smoothing": 181, "color": [1, 0, 0]}, "0 to 180"),
+    ({"smoothing": "on"}, "0 to 180"),
     ({"color": [1, 0]}, "[r, g, b]"),
     ({"color": 1}, "[r, g, b]"),
     ({"luminosity": [1]}, "a number"),
@@ -78,3 +79,51 @@ def test_a_change_that_did_not_take_is_an_error(server, lw):
 
 def test_an_unknown_surface(server, lw):
     assert "surface not found" in json.loads(server.lw_set_surface("nope", diffuse=1))["error"]
+
+
+# --- smoothing ----------------------------------------------------------------
+
+@pytest.fixture
+def smooth(server, lw, monkeypatch):
+    """The ring's two smoothing commands on top of the graph ones."""
+    graph, state = server._query, {"angle": 0.0, "reply": None}
+
+    def query(command, arg="", timeout=5.0):
+        if command == "set_smoothing":
+            state["angle"] = float(arg.rsplit("|", 1)[1])
+            return state["reply"] or {"result": {"smoothing": state["angle"]}}
+        if command == "get_surface_info":
+            return {"result": {"name": arg, "smoothing": state["angle"]}}
+        return graph(command, arg, timeout)
+    monkeypatch.setattr(server, "_query", query)
+    return state
+
+
+def test_smoothing_alone_leaves_the_nodes_alone(server, lw, smooth):
+    lw.text = "a shader this tool does not know"
+    assert call(server, smoothing=90)["result"]["values"] == {"smoothing": 90}
+    assert smooth["angle"] == pytest.approx(1.5707963) and lw.imports == 0
+    read = json.loads(server.lw_get_surface_info("CONNECTOR"))["result"]
+    assert (read["smoothing"], read["smoothing_unit"]) == (90, "degrees")
+
+
+def test_smoothing_together_with_a_color(server, lw, smooth):
+    out = call(server, smoothing=40, color=[1, 0, 0])["result"]
+    assert out["values"] == {"color": [1, 0, 0], "smoothing": 40} and lw.imports == 1
+
+
+@pytest.mark.parametrize("answer, said", [
+    ({"error": "not a graph command: set_smoothing"}, "older lw_mcp_ring.py"),
+    ({"error": "surface not found: x"}, "surface not found"),
+    ({"result": {"smoothing": 0.1}}, "LightWave holds 0.1")])
+def test_smoothing_that_did_not_take_is_an_error(server, lw, smooth, answer, said):
+    smooth["reply"] = answer
+    assert said in call(server, smoothing=40)["error"]
+    both = call(server, smoothing=40, color=[1, 0, 0])
+    assert said in both["error"] and "The rest was" in both["error"]
+    assert both["values"] == {"color": [1, 0, 0]}
+
+
+def test_a_surface_that_is_not_there_is_passed_on(server, fake_query):
+    fake_query.replies["get_surface_info"] = {"result": {"error": "surface not found: x"}}
+    assert "surface not found" in json.loads(server.lw_get_surface_info("x"))["result"]["error"]

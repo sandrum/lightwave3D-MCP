@@ -72,8 +72,7 @@ Cmd History check.
   (`lw_get_particles`, PLAN.md "Particles in snapshots") and items on them (PLAN.md
   "Hard bodies and FX_Link in snapshots"). SoftFX, HardFX, wind and particles
   have named settings too (PLAN.md "Settings of the other FX plug-ins").
-- **Gap**: a surface's smoothing can't be set. The only call for it crashes
-  Layout (PLAN.md "lw_set_surface without the crash").
+- A surface's smoothing can be set again (PLAN.md "Smoothing").
 - **#4 UI freeze**: only worth chasing if it happens again.
 - **`RenderMode(renderintegrator)`**: nothing in the UI to check it against.
 - **Reconstruction filter**: read-only. It's a per-buffer setting that

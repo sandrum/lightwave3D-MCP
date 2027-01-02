@@ -35,7 +35,7 @@ def MasterFactory(name, cls):
 
 
 GenericFactory = MasterFactory
-AFUNC_OK, SURF_SIDE = 0, "Sidedness"
+AFUNC_OK, SURF_SIDE, SURF_SMAN = 0, "Sidedness", "SmoothingAngle"
 
 
 SRVTAG_USERNAME = 1
@@ -80,6 +80,7 @@ class Surface(object):
         # keys are kept sorted by time; a key's ID is its index
         self.loads = 0           # how many times a graph was loaded into it
         self.side = 3
+        self.smoothing = 0.0
         self.announced = []      # (setting, value, loads so far) of every setInt
 
 
@@ -146,6 +147,14 @@ class LWSurfaceFuncs(object):
 
     def getInt(self, surf, setting):
         return _surfaces[surf].side
+
+    def getFlt(self, surf, setting):
+        return _surfaces[surf].smoothing
+
+    def setFlt(self, surf, setting, value):
+        assert setting == SURF_SMAN
+        _surfaces[surf].smoothing = value
+        return 1
 
     def setInt(self, surf, setting, value):
         _surfaces[surf].announced.append((setting, value, _surfaces[surf].loads))
