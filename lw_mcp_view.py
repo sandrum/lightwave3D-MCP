@@ -37,6 +37,48 @@ def into(axes, move):
             dot(move, cross(right, up)) / size]
 
 
+def own_axes(angles):
+    """An item's axes in its parent for heading, pitch and bank in radians."""
+    (sh, ch), (sp, cp), (sb, cb) = ((math.sin(v), math.cos(v)) for v in angles)
+    right, up = [ch, 0, -sh], [sh * sp, cp, ch * sp]
+    return [[cb * r + sb * u for r, u in zip(right, up)], [cb * u - sb * r for r, u in zip(right, up)],
+            [sh * cp, -sp, ch * cp]]
+
+
+def own_angles(axes, near):
+    """Heading, pitch and bank of such axes, each within half a turn of `near`. Every position has two
+    sets of angles, and the one closer to `near` is taken, so that keys blend the short way."""
+    right, up, ahead = axes
+    pitch = -math.asin(max(-1, min(1, ahead[1])))
+    if math.hypot(ahead[0], ahead[2]) < 1e-6:       # straight up or down: heading and bank are one
+        side = [v * math.cos(near[0]) for v in (1, 0, 0)]
+        side[2] = -math.sin(near[0])
+        bank = math.atan2(dot(side, [-v for v in up]), dot(side, right))
+        sets = [[near[0], pitch, bank]]
+    else:
+        heading, bank = math.atan2(ahead[0], ahead[2]), math.atan2(right[1], up[1])
+        sets = [[heading, pitch, bank], [heading + math.pi, math.pi - pitch, bank + math.pi]]
+    sets = [[v - 2 * math.pi * round((v - n) / (2 * math.pi)) for v, n in zip(one, near)] for one in sets]
+    return min(sets, key=lambda one: sum(abs(v - n) for v, n in zip(one, near)))
+
+
+def turned_angles(angles, parent, turn, pivot=(0, 0, 0)):
+    """The heading, pitch and bank an item needs after being turned in the world by `turn` (a
+    function of a vector), in a parent with these axes. The pivot's own rotation comes between
+    the parent's and the item's (measured)."""
+    sizes = [math.sqrt(dot(axis, axis)) for axis in parent]
+    if max(sizes) - min(sizes) > 1e-4 * max(sizes) or any(
+            abs(dot(parent[i], parent[j])) > 1e-4 * max(sizes) ** 2 for i, j in ((0, 1), (0, 2), (1, 2))):
+        raise ValueError("it is parented to something scaled unevenly, which skews what is turned in it")
+    parent = [unit(axis) for axis in parent]
+    parent = [along([0, 0, 0], *zip(parent, axis)) for axis in own_axes(pivot)]
+    found = []
+    for axis in own_axes(angles):
+        world = turn(along([0, 0, 0], *zip(parent, axis)))
+        found.append([dot(world, one) for one in parent])
+    return own_angles(found, angles)
+
+
 def view(place, lens):
     """The camera as the functions below take it: `place` has its world_position and axes,
     `lens` its field of view (radians, across and down)."""

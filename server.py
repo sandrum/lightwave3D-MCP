@@ -13081,44 +13081,71 @@ def _moved(shape, move):
     return [[[p + m for p, m in zip(point, move)] for point in polygon] for polygon in shape]
 
 
-def _set_down(shape, ground, ceiling):
-    """(metres up, what to tell about it) for `shape` to stand on `ground`."""
-    found = lw_mcp_contact.rest(shape, ground, ceiling)
+def _set_down(shape, ground, ceiling, base, tilt):
+    """(metres up, how it turns about `base` or None, what to tell about it) for `shape` to stand
+    on `ground`, all None with nothing under it."""
+    def rounded(point):
+        return [round(v, 5) + 0.0 for v in point]
+    if not tilt:
+        found = lw_mcp_contact.rest(shape, ground, ceiling)
+        return (found[0], None, {"contact": rounded(found[1])}) if found else (None, None, None)
+    found = lw_mcp_contact.settle(shape, ground, ceiling, base)
     if found is None:
-        return None, None
-    return found[0], {"contact": [round(v, 5) for v in found[1]]}
+        return None, None, None
+    turn, up, contacts, why = found
+    told = {"tilted": round(math.degrees(math.acos(min(1, turn[1][1]))), 2), "contact": [
+        rounded(one) for one in contacts]}
+    if why:
+        told["not_tilted"] = why
+    return up, None if why else turn, told
 
 
-def _position_keys(item_id, first, last):
+def _position_keys(item_id, first, last, kinds=("Position.",)):
     """(the frames to key when an item is put somewhere from `first` to `last`, whether it
     moves, None) or (None, None, why). One that stands still keeps doing so: the keys it has
-    are changed."""
+    are changed. `kinds` adds its rotation to what counts."""
     channels, error = _channel_keys(item_id)
     if channels is None:
         return None, None, "could not read its keys: %s" % json.loads(error).get("error")
-    keys = [channels.get("Position." + axis) or [] for axis in "XYZ"]
+    keys = [keys for name, keys in channels.items() if name.startswith(kinds) and keys]
     frames = {key["frame"] for own in keys for key in own}
     if any(abs(key["value"] - own[0]["value"]) > 1e-6 for own in keys for key in own):
         return sorted({first, last} | {frame for frame in frames if first < frame < last}), True, None
     return sorted(frames) or [first], False, None
 
 
-def _put_in_world(place, goal, frame, last=None):
+def _put_in_world(place, goal, frame, last=None, turn=None):
     """Move an item so that it stands at `goal` at `frame`, or from there to frame `last`,
-    whatever it is parented to.
+    whatever it is parented to. `turn` (matrix rows) also turns it, as seen in the world.
     (its placement as read back, frames keyed, whether it moves, None) or (None, .., why)."""
-    driven = _driven_channels(place["id"], position=True)
+    driven = _driven_channels(place["id"], position=True, rotation=True if turn else None)
     if driven:
         return None, None, None, ("%s doesn't follow keys here: %s. Move what drives it, or change that "
                                   "with lw_set_channel_controller" % (place["name"], ", ".join(driven)))
-    keys, moves, why = _position_keys(place["id"], frame, frame if last is None else last)
+    keys, moves, why = _position_keys(place["id"], frame, frame if last is None else last,
+                                      ("Position.", "Rotation.") if turn else ("Position.",))
     if why:
         return None, None, None, why
-    for turn in range(4):
+    rotation = axes = None
+    if turn:
+        try:
+            angles = lw_mcp_view.turned_angles(
+                _query("get_transform", place["id"])["result"]["rotation"], place["parent_axes"],
+                lambda way: lw_mcp_contact.turned(turn, way),
+                (_read_motion(place["id"]) or {}).get("pivot_rotation") or (0, 0, 0))
+        except (ValueError, KeyError) as exc:
+            return None, None, None, "%s can't be tilted: %s" % (place["name"], exc)
+        rotation = [math.degrees(v) for v in angles]
+        axes = [lw_mcp_contact.turned(turn, axis) for axis in place["axes"]]
+    turn_left = True
+    for tries in range(4):
         move = [g - w for g, w in zip(goal, place["world_position"])]
-        if max(map(abs, move)) <= 1e-5 * (1 + max(map(abs, goal))):
-            return place, keys if turn else [], moves, None
-        if turn == 3:
+        if max(map(abs, move)) <= 1e-5 * (1 + max(map(abs, goal))) and not (rotation and turn_left):
+            if axes and any(math.dist(a, b) > 1e-3 * math.hypot(*a) for a, b in zip(axes, place["axes"])):
+                return None, None, None, ("%s was keyed, but is not turned as it should be: something else "
+                                          "turns it as well" % place["name"])
+            return place, keys if tries else [], moves, None
+        if tries == 3:
             break
         try:
             position = [p + m for p, m in zip(place["position"],
@@ -13126,9 +13153,10 @@ def _put_in_world(place, goal, frame, last=None):
         except ValueError as exc:
             return None, None, None, str(exc)
         for key in keys:
-            reply = json.loads(lw_set_keyframe(place["id"], key, position=position))
+            reply = json.loads(lw_set_keyframe(place["id"], key, position=position, rotation=rotation))
             if "error" in reply:
                 return None, None, None, reply["error"]
+        turn_left = False
         _to_frame(frame)
         place, why = _placement(place["id"])
         if why:
@@ -13136,6 +13164,12 @@ def _put_in_world(place, goal, frame, last=None):
     return None, None, None, ("%s was keyed, but stands %.4g m from where it should: something else, such as "
                               "dynamics or a motion plug-in, moves it as well"
                               % (place["name"], max(map(abs, move))))
+
+
+def _rotation_of(item_id):
+    """Heading, pitch and bank in degrees as read back."""
+    found = (_query("get_transform", item_id).get("result") or {}).get("rotation")
+    return [round(math.degrees(v), 4) + 0.0 for v in found] if found else None
 
 
 def _view_call(frame, work):
@@ -13193,7 +13227,7 @@ def lw_locate_in_view(items: list, camera: str = None, frame: int = None, childr
 
 @mcp.tool()
 def lw_place_in_view(item: str, x: float, y: float, distance: float = None, ground: float = None,
-                     on: Union[str, list] = None, anchor: str = None, camera: str = None, frame: int = None,
+                     on: Union[str, list] = None, tilt: bool = False, anchor: str = None, camera: str = None, frame: int = None,
                      children: bool = True, timeout_seconds: int = 120) -> str:
     """Put an item at a spot of the camera's picture: `x` from 0 (left edge) to 1 (right), `y` from 0
     (top) to 1 (bottom). Only its position changes, and what is parented to it comes along.
@@ -13205,7 +13239,8 @@ def lw_place_in_view(item: str, x: float, y: float, distance: float = None, grou
 
     With `on` it is set down until it touches, so nothing of it is inside the surface and on a slope
     it stands on one point (`stands`: the `spot` and its `slope` in degrees, the `contact` point, and how
-    much higher than the spot its underside is, `raised`). It is not tilted. `anchor` is the part that goes to the spot: "center" of its box, "base" (middle of the
+    much higher than the spot its underside is, `raised`). `tilt` lets it lean with the ground
+    as in lw_stand_on. `anchor` is the part that goes to the spot: "center" of its box, "base" (middle of the
     box's underside, the default with `ground`) or "pivot"; with `on` these put that part on the spot
     itself instead of setting it down. Spots outside 0 to 1 are out of the picture.
 
@@ -13222,11 +13257,13 @@ def lw_place_in_view(item: str, x: float, y: float, distance: float = None, grou
             raise ValueError("distance must be metres in front of the camera")
         if ground is not None and not (_is_number(ground) and math.isfinite(ground)):
             raise ValueError("ground must be a height in metres")
+        if tilt and (on is None or anchor is not None):
+            raise ValueError("tilt goes with on, and without anchor")
         part = anchor or ("base" if ground is not None or on is not None else "center")
         if part not in ("center", "base", "pivot"):
             raise ValueError("anchor must be center, base or pivot")
         eye, view = _or_raise(_camera_view(camera))
-        stands = None
+        stands = turn = None
         if on is not None:
             place, solid, under = _standing(item, on, children, at, timeout_seconds)
             shape = {at: [point for polygon in solid for point in polygon]}
@@ -13255,7 +13292,7 @@ def lw_place_in_view(item: str, x: float, y: float, distance: float = None, grou
             stands = {"spot": [round(v, 5) for v in goal], "slope": round(found[1], 1)}
             if anchor is None:
                 set_at = _moved(solid, [g - h for g, h in zip(goal, held)])
-                up, told = _set_down(set_at, under, goal[1] + max(high[1] - low[1], .001))
+                up, turn, told = _set_down(set_at, under, goal[1] + max(high[1] - low[1], .001), goal, tilt)
                 if up is not None:
                     goal[1] += up
                     stands.update(told, raised=round(up, 5) + 0.0)
@@ -13264,15 +13301,19 @@ def lw_place_in_view(item: str, x: float, y: float, distance: float = None, grou
             if depth <= 0:
                 raise ValueError("%s is behind the camera, so give a distance or ground" % place["name"])
             goal = lw_mcp_view.at_depth(view, x, y, depth)
-        move = [g - h for g, h in zip(goal, held)]
-        now, keys, moves = _or_raise(_put_in_world(
-            place, [w + m for w, m in zip(place["world_position"], move)], at))
-        moved = [b - a for a, b in zip(place["world_position"], now["world_position"])]
-        points = [[p + m for p, m in zip(point, moved)] for point in shape[at]]
+        def after(point):
+            point = lw_mcp_contact.turned(turn, point, held) if turn else point
+            return [p + g - h for p, g, h in zip(point, goal, held)]
+        aim = after(place["world_position"])
+        now, keys, moves = _or_raise(_put_in_world(place, aim, at, turn=turn))
+        off = [b - a for a, b in zip(aim, now["world_position"])]
+        points = [[p + m for p, m in zip(after(point), off)] for point in shape[at]]
         result = {"item": place["name"], "camera": eye["name"], "frame": at, "anchor": part,
                   "position": [round(v, 5) for v in now["position"]],
                   "world_position": [round(v, 5) for v in now["world_position"]],
                   "keyed_frames": keys, "in_picture": lw_mcp_view.outline(view, points)}
+        if turn:
+            result["rotation"] = _rotation_of(now["id"])
         if stands:
             result["stands"] = stands
             if stands["slope"] > 60:
@@ -13286,10 +13327,12 @@ def lw_place_in_view(item: str, x: float, y: float, distance: float = None, grou
 
 @mcp.tool()
 def lw_stand_on(item: str, on: Union[str, list], x: float = None, z: float = None, below: float = None,
-                frame: int = None, children: bool = True, timeout_seconds: int = 120) -> str:
+                tilt: bool = False, frame: int = None, children: bool = True, timeout_seconds: int = 120) -> str:
     """Set an item down on other objects: terrain, stairs, a table. It goes straight down, or up when
-    it is partly inside them, until it just touches; it is not turned or tilted, so on a slope it stands
-    on one point. `on` is an object or a list of them, with all that is parented to them.
+    it is partly inside them, until it just touches. Without `tilt` it isn't turned, so on a slope it
+    stands on one point. With it, it leans until it rests on three, as a crate, a rock or a car would:
+    `tilted` is by how many degrees, and `not_tilted` says why it was left as it was (its middle is
+    over an edge). For people, trees and houses leave it off. `on` is an object or a list of them, with all that is parented to them.
 
     `x` and `z` are where in the world the middle of its base goes first; left out, it stays above
     the place it is at. Only what is lower than the height `below` counts, such as 2.4 for the floor
@@ -13297,7 +13340,7 @@ def lw_stand_on(item: str, on: Union[str, list], x: float = None, z: float = Non
     with x or z: then it comes from above everything, roofs too. The real polygons are used as
     Layout shows them, height maps and subpatches included.
 
-    `moved` is how far it went, `contact` where it touches. The position is keyed as in
+    `moved` is how far the middle of its base went, `contact` where it touches. The position is keyed as in
     lw_place_in_view, for the present frame or `frame`. What is parented to the item comes along
     and is measured with it, unless `children` is False."""
     def work(at):
@@ -13308,17 +13351,22 @@ def lw_stand_on(item: str, on: Union[str, list], x: float = None, z: float = Non
         aside = [0 if x is None else x - (low[0] + high[0]) / 2, 0,
                  0 if z is None else z - (low[2] + high[2]) / 2]
         top = (below if below is not None else math.inf if x is not None or z is not None else high[1])
-        up, told = _set_down(_moved(solid, aside), under, top)
+        base = [(low[0] + high[0]) / 2 + aside[0], low[1], (low[2] + high[2]) / 2 + aside[2]]
+        up, turn, told = _set_down(_moved(solid, aside), under, top, base, tilt)
         if up is None:
             raise ValueError("there is nothing of %s under %s%s" % (
                 on if isinstance(on, str) else " or ".join(map(str, on)), place["name"],
                 " there" if top == math.inf else " lower than height %.4g" % top))
         move = [aside[0], up, aside[2]]
-        now, keys, moves = _or_raise(_put_in_world(
-            place, [w + m for w, m in zip(place["world_position"], move)], at))
+        aim = [w + a for w, a in zip(place["world_position"], aside)]
+        aim = list(lw_mcp_contact.turned(turn, aim, base)) if turn else aim
+        aim[1] += up
+        now, keys, moves = _or_raise(_put_in_world(place, aim, at, turn=turn))
         result = dict({"item": place["name"], "frame": at, "position": [round(v, 5) for v in now["position"]],
                        "world_position": [round(v, 5) for v in now["world_position"]],
                        "moved": [round(v, 5) + 0.0 for v in move], "keyed_frames": keys}, **told)
+        if turn:
+            result["rotation"] = _rotation_of(now["id"])
         if moves:
             result["note"] = "it has keys with other positions, so it stands there only at frame %g" % at
         return result

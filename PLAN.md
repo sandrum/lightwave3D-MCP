@@ -6584,3 +6584,20 @@ Jan 1 2027. `lw_stand_on`, and `on=` of `lw_place_in_view`; the maths is in `lw_
 - On a slope an item stands on one point and looks as if it floats at the other end. `anchor="base"` puts the middle of its
   underside on the spot instead, which sinks the uphill side.
 - **Not tried:** objects moved by FX, instances.
+
+### Tilting to the ground
+
+Jan 2 2027. `tilt=True` of both tools. The item settles: of all planes that no contact is above, the one lowest under the middle of
+its base goes through three contacts around that middle. The item is turned to it, which changes what is under what, and so on
+until it stays. Copying the slope at one spot instead would leave corners in the air.
+
+- **The weight is at the middle of the base**, not of the body. With the body's middle 25 of 60 random boxes on steep bumps fell
+  over, which is right for a tall box and not what placing a thing is for. With the base's all 60 came to rest.
+- **On a smooth hilltop** it can rock between small faces for ever. After 12 steps the turns are halved; the calmest place is taken if
+  it is within 5 degrees of rest.
+- **Over an edge**, with its middle held on one side only, it is left untilted and the reply says so.
+- **Heading, pitch and bank:** an item's axes in the world are its parent's, turned by the pivot's rotation, turned by its own
+  (measured with three rotations). An unevenly scaled parent skews what is turned in it, so that is refused.
+- The turn is the smallest one, so the heading stays about the same. The middle of the base stays over the same place.
+- Measured again in Layout: no gap and 4 to 8 places touching on the height map, also in a turned, scaled parent and with a moved,
+  turned pivot.

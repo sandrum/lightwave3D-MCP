@@ -101,6 +101,7 @@ class Scene(object):
         self.keys = {name: [[0, None]] for name in self.at}
         self.solids = {"box": block(-1, 1, 0, 1), "stairs": [
             face for n in range(4) for face in block(-5, 5, 0, n + 1, 2 * n - 4, 2 * n - 2)]}
+        self.angles = {name: [0, 0, 0] for name in self.at}
         self.drift = {}         # item: world metres per frame
         self.controllers = {}
 
@@ -119,6 +120,7 @@ class Scene(object):
                  "family": [[ref, 8 if ref in self.solids else 0]]}
         if ref == "box":
             found.update(parents=["root"], parent_axes=big)
+        found["axes"] = view.own_axes(self.angles[ref])
         if ref == "root":
             found["family"].append(["box", 8])
         if ref == "cam":
@@ -138,6 +140,8 @@ def scene(server, monkeypatch):
             return {"result": {"channels": [{"name": "Position." + axis, "keys": [
                 {"frame": frame, "value": state.at[arg][n] if value is None else value}
                 for frame, value in own]} for n, axis in enumerate("XYZ")]}}
+        if command == "get_transform":
+            return {"result": {"rotation": state.angles[arg]}}
         if command == "get_hierarchy":
             return {"result": {"items": [{"id": "cam", "target": "lone"}]}}
         return {"result": {"selected": ["lone"]}}
@@ -153,10 +157,12 @@ def scene(server, monkeypatch):
             places[frame] = {item: state.placement(item) for item in also}
         return found, places, None
 
-    def key(item, frame, position):
+    def key(item, frame, position, rotation=None):
         state.calls.append((item, frame))
         if not state.stuck:
             state.at[item] = list(position)
+            if rotation:
+                state.angles[item] = [math.radians(v) for v in rotation]
         return json.dumps({"result": "ok"})
 
     def go(frame):
@@ -422,3 +428,86 @@ def test_what_it_stands_on_may_carry_it(server, scene, monkeypatch):
     monkeypatch.setattr(scene, "placement", lambda ref: dict(
         plain(ref), family=[["root", 8], ["box", 8]]) if ref == "root" else plain(ref))
     assert result(server.lw_stand_on("box", "root"))["moved"] == pytest.approx([0, -6, 0], abs=1e-3)
+
+
+# --- tilting ------------------------------------------------------------------------
+
+def ramp(degrees, size=20):
+    rise = math.tan(math.radians(degrees)) * size
+    return [[(-size, -rise, -size), (-size, -rise, size), (size, rise, size), (size, rise, -size)]]
+
+
+def settled(shape, ground):
+    """(tilt in degrees, gap left, how many contacts, why not)"""
+    low = min(point[1] for polygon in shape for point in polygon)
+    turn, up, _, why = contact.settle(shape, ground, 99, [0, low, 0])
+    now = [[[v + up * (k == 1) for k, v in enumerate(contact.turned(turn, point, (0, low, 0)))]
+            for point in polygon] for polygon in shape]
+    near = contact.touches(now, ground, 99, 1e-3)
+    return math.degrees(math.acos(min(1, turn[1][1]))), max(one[0] for one in near), \
+        len({(round(at[0], 1), round(at[2], 1)) for _, at in near}), why
+
+
+def test_a_crate_leans_with_a_ramp():
+    tilt, gap, contacts, why = settled(block(-1, 1, 5, 6), ramp(25))
+    assert tilt == pytest.approx(25) and gap == pytest.approx(0, abs=1e-6) and contacts >= 4 and not why
+    assert settled(block(-1, 1, 5, 6), ramp(0))[0] == 0
+
+
+def test_uneven_ground_is_touched_in_three_places():
+    bumps = [[(x, h, z), (x + .5, 0, z), (x, 0, z + .5)] for x, h, z in
+             ((-.8, .2, -.7), (.7, .5, -.6), (.1, .3, .8), (-.3, .1, .1))]
+    tilt, gap, contacts, why = settled(block(-1, 1, 5, 6), bumps)
+    assert tilt > 5 and gap == pytest.approx(0, abs=1e-6) and contacts >= 3 and not why
+
+
+def test_over_an_edge_it_stays_level():
+    tilt, gap, _, why = settled(block(-1, 1, 5, 6), block(.3, 9, 0, 1, -9, 9))
+    assert tilt == 0 and gap == pytest.approx(0, abs=1e-6) and "edge" in why
+
+
+@pytest.mark.parametrize("angles", [(0, 0, 0), (.5, .3, -.4), (-2, 1.2, 3), (4, -.7, .2), (.3, 2, 0),
+                                    (.6, math.pi / 2, .5)])
+def test_angles_and_axes_belong_together(angles):
+    found = view.own_angles(view.own_axes(angles), angles)
+    assert sum(view.own_axes(found), []) == pytest.approx(sum(view.own_axes(angles), []), abs=1e-6)
+    if abs(angles[1]) != math.pi / 2:
+        assert found == pytest.approx(angles)
+
+
+def test_turning_inside_a_turned_parent():
+    parent = [[2 * v for v in axis] for axis in view.own_axes((1, .4, .2))]
+    lean = contact._upright_to(view.unit([.3, 1, -.2]))
+    pivot = (.4, -.3, .6)
+    found = view.turned_angles((.5, .1, 0), parent, lambda way: contact.turned(lean, way), pivot)
+
+    def world(angles):
+        between = [view.along([0, 0, 0], *zip(parent, axis)) for axis in view.own_axes(pivot)]
+        return [view.along([0, 0, 0], *zip(between, axis)) for axis in view.own_axes(angles)]
+    for now, then in zip(world(found), world((.5, .1, 0))):
+        assert now == pytest.approx(contact.turned(lean, then))
+    with pytest.raises(ValueError):
+        view.turned_angles((0, 0, 0), [[1, 0, 0], [0, 2, 0], [0, 0, 1]], lambda way: way)
+
+
+def test_the_tools_tilt(server, scene):
+    scene.solids["stairs"] = ramp(20)
+    scene.at["box"] = [0, 3, -2]
+    out = result(server.lw_stand_on("box", "stairs", tilt=True))
+    assert out["tilted"] == pytest.approx(20, abs=.01) and "not_tilted" not in out
+    assert sorted(map(abs, out["rotation"])) == pytest.approx([0, 0, 20], abs=.01) and len(out["contact"]) == 3
+    scene.angles["box"] = [0, 0, 0]
+    out = result(server.lw_place_in_view("box", .5, .6, on="stairs", tilt=True))
+    assert out["stands"]["tilted"] == pytest.approx(20, abs=.01)
+    assert scene.world("box") == pytest.approx(out["stands"]["spot"], abs=1e-3)
+    for text in (server.lw_place_in_view("box", .5, .6, ground=0, tilt=True),
+                 server.lw_place_in_view("box", .5, .6, on="stairs", tilt=True, anchor="base")):
+        assert "tilt goes with on" in json.loads(text)["error"]
+
+
+def test_tilting_what_cannot_be_turned(server, scene):
+    scene.solids["stairs"] = ramp(20)
+    scene.at["box"] = [0, 3, -2]
+    scene.controllers[("box", "rotation")] = ["targeting", "keyframes", "keyframes"]
+    assert "targeting" in json.loads(server.lw_stand_on("box", "stairs", tilt=True))["error"]
+    assert "tilted" not in result(server.lw_stand_on("box", "stairs"))
