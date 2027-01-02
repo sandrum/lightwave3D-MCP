@@ -407,8 +407,8 @@ Tools it needs, in order:
       from texture maps"). Not yet: tiles named u1_v1.
 - [x] **NormalMap picture**: `lw_set_node_input` sets it, marked linear, and reads and sets tile sets
       (PLAN.md "Pictures of Image and NormalMap nodes").
-- [ ] **Place by view**: put an object at a spot in the camera's picture, at a given distance or
-      standing on the ground, and fit the camera around chosen items over a frame range.
+- [x] **Place by view**: `lw_place_in_view`, `lw_fit_camera` and `lw_locate_in_view` (PLAN.md "Placing
+      by view"). Not yet: standing on another object's surface, orthographic and shift cameras.
 - [ ] **Soft hair and cloth**: the recipes in PLAN.md as a tool for any strands and any body.
 
 The crash in `SaveObjectCopy` of Jan 1 2027 came from the node changes before it and is fixed (PLAN.md

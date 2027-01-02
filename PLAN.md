@@ -6533,3 +6533,35 @@ Jan 1 2027. `lw_set_node_input` already set a single picture on a NormalMap node
 - **A normal map is marked linear** (`Color_Space_RGB 0 0`) and loaded with the graph, as `LoadClip` would give it the color
   space for files first. Another picture keeps the linear mark of the one it replaces.
 - LightWave answers a request for one tile with the loaded set. The tool then puts the old picture back and says so.
+
+## Placing by view
+
+Jan 1 2027. `lw_locate_in_view`, `lw_place_in_view` and `lw_fit_camera`; the maths is in `lw_mcp_view.py`, the read is
+`get_placement` in the ring.
+
+**What LightWave gives.** `LWIP_RIGHT`, `LWIP_UP` and `LWIP_FORWARD` are an item's own axes as they are in the world, with all
+parents and scales in them. The `LWIP_W_` ones are the inverse of that, not the world's. A child stands at its parent's
+`W_POSITION` plus the parent's axes times (its position - the parent's pivot); a turned pivot changes nothing. So a move in the
+world, put into the parent's axes, is a change of `Position`, and the pivot doesn't matter.
+
+**The picture.** `fovAngles` are the full angles across and down, with the picture's shape and the pixel aspect in them. Under
+a parent scaled unevenly the camera's axes are skewed. Four ways of reading them were compared with a render: LightWave keeps the
+way ahead and squares the picture up from the up axis (edges .081 .350 .124 .384 worked out, .081 .350 .125 .383 drawn).
+
+**Camera types.** `LWItemInfo.server(camera, "CameraHandler", 1)` names it. `fovAngles` answers for an orthographic camera as well,
+where it means nothing, so only Perspective and Classic are taken.
+
+**Checked against renders** (red box, edges found in the pixels, all within .003 of the picture): turned and banked camera; item
+under a turned, unevenly scaled parent with a moved pivot; camera under such a parent; 600 x 900; pixels twice as wide; on the
+ground (`min y` 0); a fit over 31 frames of a turning, travelling item, which touched both sides in the first and last frame.
+
+**How it behaves.**
+
+- An item that stands still has its own keys changed. A new key at another frame would have made it move.
+- The fit uses the real points and is exact: opposite edges of the picture are planes, and the camera stands where they meet.
+- A camera on the targeting controller only goes along its line of sight, and not past the target, where it would turn round.
+- Over a range the camera must stand still. The playhead goes through once: each step redraws, about a second in
+  textured view. 7 frames of one object took 28 s with three passes and 14 s with one.
+- Positions are read back. An item that isn't where it was sent (dynamics, a motion plug-in) is an error.
+
+**Not tried:** limited region, overscan, a parent with negative scale, instances (they aren't counted), FX objects.

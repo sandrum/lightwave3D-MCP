@@ -70,6 +70,7 @@ import lw_mcp_nodevalues  # values of simple nodes in a saved graph
 import lw_mcp_projection  # the picture in a light's node graph
 import lw_mcp_scenefile  # items in a scene file, for lw_load_from_scene
 import lw_mcp_snapshot  # scene rewriting for lw_snapshot
+import lw_mcp_view  # where things are in a camera's picture
 
 HOST = lw_mcp_config.HOST
 PORT = lw_mcp_config.LAYOUT_PORT
@@ -12951,6 +12952,355 @@ def lw_snapshot(frame: int = None, camera: str = None, width: int = 480,
         info["frame"] = number
         return [json.dumps({"result": info}), Image(data=_read_bytes(path), format="png")]
     return _with_renderer(width, timeout_seconds, render)
+
+
+# Cameras that draw straight lines from one point, which is what lw_mcp_view works out.
+_PLAIN_CAMERAS = ("Perspective", "Classic", "", None)
+
+
+def _placement(item):
+    """(the ring's get_placement of an item, None) or (None, why)."""
+    reply = _query("get_placement", item or "", timeout=15.0)
+    result = reply.get("result")
+    if isinstance(result, dict) and "error" not in result:
+        return result, None
+    why = str((result or reply).get("error") or reply)
+    return None, _OLD_RING if "unknown command" in why else why
+
+
+def _camera_view(camera):
+    """(placement, view for lw_mcp_view, None) of a camera, or (None, None, why)."""
+    place, why = _placement(camera)
+    if why:
+        return None, None, why
+    if "fov" not in place:
+        return None, None, "%s is not a camera" % place["name"]
+    if place["camera_type"] not in _PLAIN_CAMERAS:
+        return None, None, ("%s is a camera of type %s, and only Perspective and Classic are worked out "
+                            "here" % (place["name"], place["camera_type"]))
+    try:
+        return place, lw_mcp_view.view(place, place["fov"]), None
+    except ValueError as exc:
+        return None, None, str(exc)
+
+
+def _to_frame(frame):
+    """Move the playhead and wait until it is there; whether it got there."""
+    _layout().GoToFrame(int(frame) if frame == int(frame) else frame)
+    deadline = time.monotonic() + 20
+    while True:
+        now = _timing()
+        if now and abs(now["frame"] - frame) < 1e-3:
+            return True
+        if time.monotonic() > deadline:
+            return False
+
+
+def _shapes_at(ids, frames, deadline, also=()):
+    """({frame: {object id: its points in the world}}, {frame: {id: placement}} for the items in
+    `also`, None) or (None, None, why). Goes through the frames once, as each step redraws."""
+    folder = tempfile.mkdtemp(prefix="lwmcp_")
+    found, places = {frame: {} for frame in frames}, {frame: {} for frame in frames}
+    lw, selected = _layout(), None
+    try:
+        for number, frame in enumerate(frames):
+            if len(frames) > 1 and not _to_frame(frame):
+                return None, None, "Layout did not go to frame %g" % frame
+            for item_id in also:
+                places[frame][item_id], why = _placement(item_id)
+                if why:
+                    return None, None, why
+            for item_id in ids:
+                if item_id != selected:
+                    lw.SelectItem(item_id)
+                    time.sleep(0.5)
+                    selected = item_id
+                path = os.path.join(folder, "%s_%d.lwo" % (item_id, number))
+                lw.SaveTransformed(path)
+                data = _written_object(path, min(deadline, time.monotonic() + _SHAPE_SECONDS))
+                if data is None:
+                    return None, None, ("Layout did not export %s at frame %g in time - a dialog may be open, "
+                                        "or raise timeout_seconds" % (item_id, frame))
+                found[frame][item_id] = lw_mcp_lwo.points(data)
+                os.remove(path)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return found, places, None
+
+
+def _family_shapes(items, children, frames, deadline, also=()):
+    """Where items are at each of `frames`: ([(placement, {frame: points})], {frame: {id:
+    placement}} of the ids in `also`, None) or (None, None, why). Without `children` what is
+    parented to an item is left out. An item with nothing to measure, such as a null, counts as
+    the one point it stands at."""
+    places = []
+    for item in items:
+        place, why = _placement(str(item))
+        if why:
+            return None, None, why
+        places.append(place)
+    parts = [[part for part, points in place["family"] if points and (children or part == place["id"])]
+             for place in places]
+    shapes, there, why = _shapes_at(list(dict.fromkeys(part for own in parts for part in own)), frames,
+                                    deadline, list(dict.fromkeys(list(also) + [place["id"] for place in places])))
+    if why:
+        return None, None, why
+    return [(place, {frame: [point for part in own for point in shapes[frame][part]]
+                     or [there[frame][place["id"]]["world_position"]] for frame in frames}) for place, own in zip(places, parts)], there, None
+
+
+def _position_keys(item_id, first, last):
+    """(the frames to key when an item is put somewhere from `first` to `last`, whether it
+    moves, None) or (None, None, why). One that stands still keeps doing so: the keys it has
+    are changed."""
+    channels, error = _channel_keys(item_id)
+    if channels is None:
+        return None, None, "could not read its keys: %s" % json.loads(error).get("error")
+    keys = [channels.get("Position." + axis) or [] for axis in "XYZ"]
+    frames = {key["frame"] for own in keys for key in own}
+    if any(abs(key["value"] - own[0]["value"]) > 1e-6 for own in keys for key in own):
+        return sorted({first, last} | {frame for frame in frames if first < frame < last}), True, None
+    return sorted(frames) or [first], False, None
+
+
+def _put_in_world(place, goal, frame, last=None):
+    """Move an item so that it stands at `goal` at `frame`, or from there to frame `last`,
+    whatever it is parented to.
+    (its placement as read back, frames keyed, whether it moves, None) or (None, .., why)."""
+    driven = _driven_channels(place["id"], position=True)
+    if driven:
+        return None, None, None, ("%s doesn't follow keys here: %s. Move what drives it, or change that "
+                                  "with lw_set_channel_controller" % (place["name"], ", ".join(driven)))
+    keys, moves, why = _position_keys(place["id"], frame, frame if last is None else last)
+    if why:
+        return None, None, None, why
+    for turn in range(4):
+        move = [g - w for g, w in zip(goal, place["world_position"])]
+        if max(map(abs, move)) <= 1e-5 * (1 + max(map(abs, goal))):
+            return place, keys if turn else [], moves, None
+        if turn == 3:
+            break
+        try:
+            position = [p + m for p, m in zip(place["position"],
+                                              lw_mcp_view.into(place["parent_axes"], move))]
+        except ValueError as exc:
+            return None, None, None, str(exc)
+        for key in keys:
+            reply = json.loads(lw_set_keyframe(place["id"], key, position=position))
+            if "error" in reply:
+                return None, None, None, reply["error"]
+        _to_frame(frame)
+        place, why = _placement(place["id"])
+        if why:
+            return None, None, None, why
+    return None, None, None, ("%s was keyed, but stands %.4g m from where it should: something else, such as "
+                              "dynamics or a motion plug-in, moves it as well"
+                              % (place["name"], max(map(abs, move))))
+
+
+def _view_call(frame, work):
+    """Run work(frame), at the present frame if None, then put the playhead and the selection
+    back. work returns a result or raises ValueError."""
+    if not _host_is_local():
+        return json.dumps({"error": "this measures objects through files, which needs LightWave on the "
+                                    "same machine as the server"})
+    timing = _timing()
+    if timing is None:
+        return json.dumps({"error": "could not read the scene timing"})
+    start = timing["frame"]
+    if frame is not None and not (_is_number(frame) and math.isfinite(frame)):
+        return json.dumps({"error": "frame must be a number"})
+    selected = (_query("get_selection").get("result") or {}).get("selected") or []
+    try:
+        if frame is not None and frame != start and not _to_frame(frame):
+            raise ValueError("Layout did not go to frame %g" % frame)
+        return json.dumps({"result": work(start if frame is None else frame)})
+    except Exception as exc:  # noqa: BLE001
+        return json.dumps({"error": str(exc)})
+    finally:
+        if (_timing() or {}).get("frame") != start:
+            _to_frame(start)
+        _restore_selection(selected)
+
+
+def _or_raise(answer):
+    """The values of an (..., why) answer, or ValueError(why)."""
+    if answer[-1]:
+        raise ValueError(answer[-1])
+    return answer[0] if len(answer) == 2 else answer[:-1]
+
+
+@mcp.tool()
+def lw_locate_in_view(items: list, camera: str = None, frame: int = None, children: bool = True,
+                      timeout_seconds: int = 120) -> str:
+    """Where items are in a camera's picture, without rendering. For each: `left`, `right`, `top`,
+    `bottom` as parts of the picture (0 left/top edge, 1 right/bottom), `where` (inside, partly
+    outside, outside, behind the camera) and how far ahead its `nearest` and `farthest` points are,
+    in metres. Things that hide each other are not worked out.
+
+    Items are names or ids; what is parented to them counts too unless `children` is False. A null,
+    light or camera counts as a point. `camera` is the one that renders if left out, `frame` the
+    present one. Perspective and Classic cameras. About a second per object."""
+    def work(at):
+        if not isinstance(items, list) or not items:
+            raise ValueError("items must be a list of names or ids")
+        place, view = _or_raise(_camera_view(camera))
+        found = _or_raise(_family_shapes(items, children, [at], time.monotonic() + timeout_seconds))[0]
+        return {"camera": place["name"], "frame": at, "items": [
+            dict({"item": one["name"]}, **lw_mcp_view.outline(view, points[at])) for one, points in found]}
+    return _view_call(frame, work)
+
+
+@mcp.tool()
+def lw_place_in_view(item: str, x: float, y: float, distance: float = None, ground: float = None,
+                     anchor: str = None, camera: str = None, frame: int = None,
+                     children: bool = True, timeout_seconds: int = 120) -> str:
+    """Put an item at a spot of the camera's picture: `x` from 0 (left edge) to 1 (right), `y` from 0
+    (top) to 1 (bottom). Only its position changes, and what is parented to it comes along.
+
+    How far away is one of: `distance`, in metres straight ahead of the camera; `ground`, a height (0 is
+    the grid): it stands on that level where the spot shows it; or neither, and it stays as far away
+    as it is. `anchor` is the part that goes to the spot: "center" of its box, "base" (middle of the
+    box's underside, the default with `ground`) or "pivot". Spots outside 0 to 1 are out of the picture.
+
+    The position is keyed. An item that stands still stays still: its own keys are changed. One that
+    moves gets a key at `frame` (the present one if left out), and its other keys stay. The answer is
+    read back: `in_picture` as from lw_locate_in_view. Not for items whose position IK, a parent's
+    scale of 0 or dynamics decides."""
+    def work(at):
+        if not all(_is_number(v) and math.isfinite(v) for v in (x, y)):
+            raise ValueError("x and y must be numbers, parts of the picture from 0 to 1")
+        if distance is not None and ground is not None:
+            raise ValueError("give distance or ground, not both")
+        if distance is not None and not (_is_number(distance) and 0 < distance < math.inf):
+            raise ValueError("distance must be metres in front of the camera")
+        if ground is not None and not (_is_number(ground) and math.isfinite(ground)):
+            raise ValueError("ground must be a height in metres")
+        part = anchor or ("base" if ground is not None else "center")
+        if part not in ("center", "base", "pivot"):
+            raise ValueError("anchor must be center, base or pivot")
+        eye, view = _or_raise(_camera_view(camera))
+        place, shape = _or_raise(_family_shapes([item], children, [at],
+                                                time.monotonic() + timeout_seconds))[0][0]
+        if place["id"] in [eye["id"]] + eye["parents"]:
+            raise ValueError("%s carries the camera, so moving it moves the picture too" % place["name"])
+        low, high = lw_mcp_lwo.bounds(shape[at])
+        held = list(place["world_position"]) if part == "pivot" else [
+            (a + b) / 2 for a, b in zip(low, high)]
+        if part == "base":
+            held[1] = low[1]
+        if ground is not None:
+            goal = lw_mcp_view.on_height(view, x, y, ground)
+            if goal is None:
+                raise ValueError("the level at height %g is not seen at that spot: it is at or beyond the "
+                                 "horizon. Take a spot nearer the %s of the picture"
+                                 % (ground, "bottom" if eye["world_position"][1] > ground else "top"))
+        else:
+            depth = distance if distance is not None else lw_mcp_view.seen(view, held)[2]
+            if depth <= 0:
+                raise ValueError("%s is behind the camera, so give a distance or ground" % place["name"])
+            goal = lw_mcp_view.at_depth(view, x, y, depth)
+        move = [g - h for g, h in zip(goal, held)]
+        now, keys, moves = _or_raise(_put_in_world(
+            place, [w + m for w, m in zip(place["world_position"], move)], at))
+        moved = [b - a for a, b in zip(place["world_position"], now["world_position"])]
+        points = [[p + m for p, m in zip(point, moved)] for point in shape[at]]
+        result = {"item": place["name"], "camera": eye["name"], "frame": at, "anchor": part,
+                  "position": [round(v, 5) for v in now["position"]],
+                  "world_position": [round(v, 5) for v in now["world_position"]],
+                  "keyed_frames": keys, "in_picture": lw_mcp_view.outline(view, points)}
+        if moves:
+            result["note"] = ("it has keys with other positions, so it is at this spot only at frame %g" % at)
+        return result
+    return _view_call(frame, work)
+
+
+@mcp.tool()
+def lw_fit_camera(items: list, camera: str = None, frames: list = None, margin: float = 0.05,
+                  children: bool = True, samples: int = 5, timeout_seconds: int = 120) -> str:
+    """Move a camera so that items just fill its picture. It keeps looking the same way and keeps its
+    lens, so turn it first (lw_set_keyframe rotation, lw_set_target). A camera that aims at a target
+    only moves towards or away from it.
+
+    `margin` is the part of the picture left free on each side (0 to 0.45). `frames` [first, last] fits
+    everything the items do in between, looked at on `samples` frames spread evenly (or every frame
+    when there are fewer); without it, the present frame. Something that swings out between two of those
+    can still leave the picture: raise `samples`. The camera must stand still over `frames`.
+
+    Items are names or ids, with all that is parented to them unless `children` is False. The fit is
+    to their real points, not to boxes. Position is keyed as in lw_place_in_view. The answer
+    says where each item then is in the picture, over all frames looked at. Things in
+    between may still hide them: see lw_snapshot. With `frames` it takes one to two seconds per frame
+    looked at, and half a second more for each further object."""
+    def work(at):
+        if not isinstance(items, list) or not items:
+            raise ValueError("items must be a list of names or ids")
+        if not _is_number(margin) or not 0 <= margin <= .45:
+            raise ValueError("margin must be from 0 to 0.45")
+        looked = [at]
+        if frames is not None:
+            if not isinstance(samples, int) or not 2 <= samples <= 200:
+                raise ValueError("samples must be from 2 to 200")
+            count = min(samples, frames[1] - frames[0] + 1)
+            looked = sorted({round(frames[0] + (frames[1] - frames[0]) * n / max(1, count - 1))
+                             for n in range(count)})
+        eye, view = _or_raise(_camera_view(camera))
+        turning = (_read_motion(eye["id"]) or {}).get("rotation", {}).get("controller") or []
+        aims = "targeting" in turning[:2]
+
+        def still(places):
+            for one in looked[1:]:
+                first, now = places[looked[0]][eye["id"]], places[one][eye["id"]]
+                if any(abs(a - b) > 1e-4 * (1 + abs(a)) for a, b in zip(
+                        first["world_position"] + sum(first["axes"], []) + first["fov"],
+                        now["world_position"] + sum(now["axes"], []) + now["fov"])):
+                    return ("%s moves, turns or zooms between frames %g and %g, so no one place fits them all. "
+                            "Fit single frames instead" % (eye["name"], looked[0], one))
+            return None
+        found, places = _or_raise(_family_shapes(items, children, looked,
+                                                 time.monotonic() + timeout_seconds, [eye["id"]]))
+        if still(places):
+            raise ValueError(still(places))
+        if len(looked) > 1:
+            _to_frame(at)
+        inside = {part for place, _ in found for part, _ in place["family"]}
+        if inside & set([eye["id"]] + eye["parents"]):
+            raise ValueError("%s is parented to one of these items, or is one of them" % eye["name"])
+        points = [point for _, shape in found for frame in looked for point in shape[frame]]
+        goal = lw_mcp_view.fit(view, points, margin, straight=aims)
+        if aims:
+            reached = lw_mcp_view.seen(view, goal)[2]
+            target = _query("get_hierarchy").get("result") or {}
+            target = next((row.get("target") for row in target.get("items") or []
+                           if row.get("id") == eye["id"]), None)
+            if target and lw_mcp_view.seen(view, _or_raise(_placement(target))["world_position"])[2] \
+                    <= reached:
+                raise ValueError("to fit these the camera would pass its target %s and turn round. Aim it at "
+                                 "the items first" % target)
+        now, keys, moves = _or_raise(_put_in_world(eye, goal, at, looked[-1]))
+        now, view = _or_raise(_camera_view(eye["id"]))
+        result = {"camera": now["name"], "frames": looked,
+                  "position": [round(v, 5) for v in now["position"]],
+                  "world_position": [round(v, 5) for v in now["world_position"]], "keyed_frames": keys,
+                  "in_picture": lw_mcp_view.outline(view, points), "items": [
+                      dict({"item": place["name"]}, **lw_mcp_view.outline(
+                          view, [point for frame in looked for point in shape[frame]]))
+                      for place, shape in found]}
+        if moves:
+            result["note"] = ("the camera has keys with other positions, so this holds only for frames %g to %g"
+                              % (looked[0], looked[-1]))
+        if result["in_picture"]["where"] != "inside":
+            raise ValueError("the camera was moved, but the items do not fit as worked out: %s"
+                             % json.dumps(result))
+        if moves and len(looked) > 1:       # its other keys may still bend the way in between
+            why = still(_or_raise(_shapes_at([], looked, 0, [eye["id"]]))[1])
+            if why:
+                result["warning"] = "after the move, " + why
+        return result
+    if frames is not None and not (isinstance(frames, list) and len(frames) == 2 and all(
+            isinstance(one, int) and not isinstance(one, bool) for one in frames) and frames[0] <= frames[1]):
+        return json.dumps({"error": "frames must be [first, last], whole frame numbers"})
+    return _view_call(frames[0] if frames else None, work)
 
 
 @mcp.tool()

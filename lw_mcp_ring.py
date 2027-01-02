@@ -1254,6 +1254,50 @@ def _get_transform(name):
     }
 
 
+def _get_placement(name):
+    """Where an item (name or id; blank for the camera that renders) stands in the world,
+    for placing things by view. LWIP_RIGHT/UP/FORWARD are the item's own axes as they are in
+    the world, parents and scale included; the LWIP_W_ ones are the inverse. `parent_axes`
+    turn a move in the world into one of the item's position. `family` is the item and
+    everything parented to it, also through bones, each with its number of points."""
+    ii = lwsdk.LWItemInfo()
+    t = _current_time()
+    item = _find_item_or_bone(name) if name else lwsdk.LWSceneInfo().renderCamera(t)
+    if item is None:
+        return {"error": "item not found: %s" % name}
+    text = lwsdk.itemid_to_str
+
+    def axes(of):
+        return [_vec_to_list(ii.param(of, getattr(lwsdk, "LWIP_" + way), t))
+                for way in ("RIGHT", "UP", "FORWARD")]
+
+    def above(of):
+        found = []
+        of = ii.parent(of)
+        while of != lwsdk.LWITEM_NULL and len(found) < 1000:
+            found.append(of)
+            of = ii.parent(of)
+        return found
+
+    parents = above(item)
+    result = {"name": ii.name(item), "id": text(item),
+              "world_position": _vec_to_list(ii.param(item, lwsdk.LWIP_W_POSITION, t)),
+              "position": _vec_to_list(ii.param(item, lwsdk.LWIP_POSITION, t)),
+              "axes": axes(item), "parents": [text(one) for one in parents],
+              "parent_axes": axes(parents[0]) if parents else [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+              "family": []}
+    for kind, one in _each_item(_ITEM_KINDS):
+        if text(one) == result["id"]:
+            result["kind"] = kind
+        if result["id"] in [text(other) for other in [one] + above(one)]:
+            result["family"].append([text(one), lwsdk.LWObjectInfo().numPoints(one)
+                                     if kind == "object" else 0])
+    if result.get("kind") == "camera":
+        result["fov"] = list(lwsdk.LWCameraInfo().fovAngles(item, t))
+        result["camera_type"] = ii.server(item, "CameraHandler", 1)
+    return result
+
+
 def _get_surface_info(name):
     """Surface/material info via LWSurfaceFuncs(). Real-world Python
     plugin code (OD_CopyPasteExternal on GitHub, found via web search)
@@ -2986,6 +3030,8 @@ def _answer(text):
             payload = {"result": _get_light_info(arg or "Light")}
         elif command == "get_transform":
             payload = {"result": _get_transform(arg or "TransformTest")}
+        elif command == "get_placement":
+            payload = {"result": _get_placement(arg)}
         elif command == "get_surface_info":
             payload = {"result": _get_surface_info(arg)}
         elif command == "probe_channels":

@@ -76,6 +76,7 @@ and why.
 - `lw_mcp_maps.py` — used by `server.py` for the texture map tools: reads map names from file names, finds blank maps and builds the material's node graph. Not a plug-in.
 - `lw_mcp_nodevalues.py` — used by `server.py` for the values of simple nodes (Color, Image, Gradient, textures) in a saved node graph. Not a plug-in.
 - `lw_mcp_projection.py` — used by `server.py` for `lw_set_light_projection`: edits the picture in a light's node graph. Not a plug-in.
+- `lw_mcp_view.py` — used by `server.py` for placing by view: where points are in a camera's picture, and where the camera has to stand. Not a plug-in.
 - `lw_mcp_fx.py` — used by `server.py` for the FX tools: which number in a plug-in block is which setting. Not a plug-in.
 - `.env.example` — documented template for `.env` (see [GETTING_STARTED.md](GETTING_STARTED.md#configuration-optional)).
 - `server.py` — MCP server Claude Desktop launches. Layout writes/reads, animation, render/camera automation, hierarchy queries, and Modeler writes all work; Modeler reads do not (see above).
